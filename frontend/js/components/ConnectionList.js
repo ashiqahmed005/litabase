@@ -18,16 +18,21 @@ export class ConnectionList extends Component {
     if (!items.length)  { ul.appendChild(emptyStateEl('⊕', 'No connections yet.')); return ul; }
 
     items.forEach(conn => {
+      const tablesPanel = h('div', { class: 'conn-tables hidden', id: `conn-tables-${conn.id}` });
       ul.appendChild(
-        h('li', { class: 'list-item', role: 'listitem' },
-          h('div', { class: 'list-item-main' },
-            h('div', { class: 'list-item-title' }, conn.name),
-            h('div', { class: 'list-item-sub' }, `${conn.type} · ${conn.host || conn.database_name || ''}`),
+        h('li', { class: 'list-item list-item-stack', role: 'listitem' },
+          h('div', { class: 'list-item-row' },
+            h('div', { class: 'list-item-main' },
+              h('div', { class: 'list-item-title' }, conn.name),
+              h('div', { class: 'list-item-sub' }, `${conn.type} · ${conn.host || conn.database_name || ''}`),
+            ),
+            h('div', { class: 'list-item-actions' },
+              h('button', { type: 'button', class: 'btn btn-sm btn-secondary', onClick: () => this.props.onShowTables(conn.id) }, 'Tables'),
+              h('button', { type: 'button', class: 'btn btn-sm btn-secondary', onClick: () => this.props.onTest(conn.id) }, 'Test'),
+              h('button', { type: 'button', class: 'btn btn-sm btn-danger',    onClick: () => this.props.onDelete(conn.id) }, 'Delete'),
+            ),
           ),
-          h('div', { class: 'list-item-actions' },
-            h('button', { type: 'button', class: 'btn btn-sm btn-secondary', onClick: () => this.props.onTest(conn.id) }, 'Test'),
-            h('button', { type: 'button', class: 'btn btn-sm btn-danger',    onClick: () => this.props.onDelete(conn.id) }, 'Delete'),
-          ),
+          tablesPanel,
         ),
       );
     });

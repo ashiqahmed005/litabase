@@ -1,12 +1,58 @@
 require('dotenv').config();
 const express = require('express');
 const cors    = require('cors');
+const helmet  = require('helmet');
 const path    = require('path');
 const { AppError } = require('./errors/AppError');
 
 const app = express();
 
-app.use(cors({ origin: process.env.FRONTEND_URL || '*', credentials: true }));
+// Behind a reverse proxy (nginx in prod compose) trust X-Forwarded-* so
+// express-rate-limit sees real client IPs instead of the proxy's.
+app.set('trust proxy', process.env.TRUST_PROXY === '1');
+
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc:  ["'self'"],
+      styleSrc:   ["'self'", "'unsafe-inline'"], // CodeMirror/Chart.js inject inline styles
+      imgSrc:     ["'self'", 'data:'],
+      fontSrc:    ["'self'"],
+      connectSrc: ["'self'"],
+      objectSrc:  ["'none'"],
+      frameAncestors: ["'self'"],
+    },
+  },
+  crossOriginEmbedderPolicy: false,
+}));
+
+// CORS allowlist. FRONTEND_URL may list several origins comma-separated.
+// In non-production, localhost dev origins are allowed out of the box.
+const allowedOrigins = (process.env.FRONTEND_URL || '')
+  .split(',')
+  .map(origin => origin.trim().replace(/\/$/, ''))
+  .filter(Boolean);
+if (process.env.NODE_ENV !== 'production') {
+  allowedOrigins.push(
+    'http://localhost:5173', // vite dev
+    'http://localhost:4173', // vite preview
+    'http://localhost:3000',
+  );
+}
+
+app.use(cors({
+  origin: (origin, callback) => {
+    // No Origin header = same-origin request, curl, or server-to-server: allow.
+    if (!origin || allowedOrigins.includes(origin.replace(/\/$/, ''))) {
+      callback(null, true);
+    } else {
+      callback(null, false); // no CORS headers — browser will refuse
+    }
+  },
+  credentials: true,
+}));
+
 app.use(express.json({ limit: '10mb' }));
 
 app.use('/api/auth',        require('./routes/auth'));

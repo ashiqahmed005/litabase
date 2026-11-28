@@ -5,6 +5,7 @@ import { Modal } from './ui/modal.js';
 import { Router } from './core/router.js';
 import { AuthFeature } from './features/auth.js';
 import { EditorFeature } from './features/editor.js';
+import { BuilderFeature } from './features/builder.js';
 import { ConnectionsFeature } from './features/connections.js';
 import { QueriesFeature } from './features/queries.js';
 import { SchedulesFeature } from './features/schedules.js';
@@ -20,6 +21,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // Each feature registers its own DOM events and Router.onEnter hooks.
   AuthFeature.init();
   EditorFeature.init();
+  BuilderFeature.init();
   ConnectionsFeature.init();
   QueriesFeature.init();
   SchedulesFeature.init();
@@ -34,12 +36,49 @@ document.addEventListener('DOMContentLoaded', () => {
     btn.addEventListener('click', (e) => { e.preventDefault(); Router.navigate(btn.dataset.page); });
   });
 
-  // Sidebar toggle — persist state across page refreshes.
+  // Sidebar toggle — desktop collapses; mobile opens as overlay.
   const _sidebar = document.getElementById('sidebar');
-  if (localStorage.getItem('sidebar:collapsed') === '1') _sidebar.classList.add('collapsed');
+  const _backdrop = document.getElementById('sidebar-backdrop');
+  const _mobileMq = window.matchMedia('(max-width: 760px)');
+
+  function _syncSidebar() {
+    const mobile = _mobileMq.matches;
+    if (mobile) {
+      _sidebar.classList.remove('collapsed');
+      _sidebar.classList.remove('mobile-open');
+      _backdrop?.classList.add('hidden');
+    } else {
+      _sidebar.classList.remove('mobile-open');
+      _backdrop?.classList.add('hidden');
+      _sidebar.classList.toggle('collapsed', localStorage.getItem('sidebar:collapsed') === '1');
+    }
+  }
+
+  _syncSidebar();
+  _mobileMq.addEventListener?.('change', _syncSidebar);
+
   document.getElementById('sidebar-toggle')?.addEventListener('click', () => {
+    if (_mobileMq.matches) {
+      const open = _sidebar.classList.toggle('mobile-open');
+      _backdrop?.classList.toggle('hidden', !open);
+      return;
+    }
     const collapsed = _sidebar.classList.toggle('collapsed');
     localStorage.setItem('sidebar:collapsed', collapsed ? '1' : '0');
+  });
+
+  _backdrop?.addEventListener('click', () => {
+    _sidebar.classList.remove('mobile-open');
+    _backdrop.classList.add('hidden');
+  });
+
+  document.querySelectorAll('.nav-item[data-page]').forEach(item => {
+    item.addEventListener('click', () => {
+      if (_mobileMq.matches) {
+        _sidebar.classList.remove('mobile-open');
+        _backdrop?.classList.add('hidden');
+      }
+    });
   });
 
   // Kick off auth check — this is the single entry point for the app.

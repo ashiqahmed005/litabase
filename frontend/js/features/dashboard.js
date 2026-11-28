@@ -6,6 +6,7 @@ import { Store } from '../core/store.js';
 import { Router } from '../core/router.js';
 import { Modal } from '../ui/modal.js';
 import { Toast } from '../ui/toast.js';
+import { Utils } from '../core/utils.js';
 import { DashboardGrid } from '../components/DashboardGrid.js';
 import { DashboardService } from '../services/dashboard.service.js';
 import { WidgetsFeature } from './widgets.js';
@@ -50,6 +51,8 @@ async function _open(id) {
     const dash = await DashboardService.get(id);
     activeName$.set(dash.name);
     document.getElementById('dashboard-title').textContent = dash.name;
+    const filterInput = document.getElementById('dashboard-widget-filter');
+    if (filterInput) filterInput.value = '';
     WidgetsFeature.render(dash.widgets);
   } catch(err) { Toast.error(err.message); }
 }
@@ -110,5 +113,13 @@ export const DashboardFeature = {
 
     document.getElementById('new-dashboard-btn').addEventListener('click', _openNewModal);
     document.getElementById('delete-dashboard-btn').addEventListener('click', _deleteCurrent);
+    document.getElementById('refresh-dashboard-btn').addEventListener('click', () => {
+      WidgetsFeature.refresh();
+      Toast.info('Refreshing dashboard widgets...');
+    });
+
+    document.getElementById('dashboard-widget-filter').addEventListener('input', Utils.debounce((e) => {
+      WidgetsFeature.setFilter(e.target.value);
+    }, 150));
   },
 };

@@ -28,7 +28,7 @@ jest.mock('better-sqlite3', () =>
 // Set encryption key so crypto.js doesn't throw
 process.env.ENCRYPTION_KEY = 'test-key-exactly-32-chars-xxxxxx';
 
-const { runQuery } = require('../../src/services/queryRunner');
+const { runQuery, listColumns, normalizeColumnType } = require('../../src/services/queryRunner');
 
 const pgConn = {
   type: 'postgres', host: 'localhost', port: 5432,
@@ -147,5 +147,84 @@ describe('runQuery — unsupported type', () => {
   it('throws for an unknown connection type', async () => {
     await expect(runQuery({ type: 'oracle' }, 'SELECT 1'))
       .rejects.toThrow('Unsupported connection type: oracle');
+  });
+});
+
+// ─── listColumns ─────────────────────────────────────────────────────────────
+
+describe('listColumns', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it('returns normalized postgres column metadata', async () => {
+    mockPgClient.query.mockResolvedValue({
+      fields: [{ name: 'name' }],
+      rows: [[
+        'id', 'integer', 'int4', false, null, 1, true,
+      ], [
+        'created_at', 'timestamp without time zone', 'timestamp', true, 'now()', 2, false,
+      ]],
+    });
+
+    const result = await listColumns(pgConn, { schema: 'public', table: 'users' });
+
+    expect(mockPgClient.query.mock.calls[0][0]).toContain("table_schema = 'public'");
+    expect(mockPgClient.query.mock.calls[0][0]).toContain("table_name = 'users'");
+    expect(result).toEqual([
+      {
+        name: 'id',
+        data_type: 'integer',
+        normalized_type: 'number',
+        nullable: false,
+        default: null,
+        ordinal_position: 1,
+        is_primary_key: true,
+      },
+      {
+        name: 'created_at',
+        data_type: 'timestamp without time zone',
+        normalized_type: 'date',
+        nullable: true,
+        default: 'now()',
+        ordinal_position: 2,
+        is_primary_key: false,
+      },
+    ]);
+  });
+
+  it('returns null when postgres table has no columns (not found)', async () => {
+    mockPgClient.query.mockResolvedValue({ fields: [], rows: [] });
+    const result = await listColumns(pgConn, { schema: 'public', table: 'missing' });
+    expect(result).toBeNull();
+  });
+
+  it('returns sqlite column metadata and primary key flags', async () => {
+    mockSqliteStmt.all
+      .mockReturnValueOnce([{ 0: 'users' }])
+      .mockReturnValueOnce([
+        { 0: 0, 1: 'id', 2: 'INTEGER', 3: 1, 4: null, 5: 1 },
+        { 0: 1, 1: 'name', 2: 'TEXT', 3: 0, 4: null, 5: 0 },
+      ]);
+
+    const result = await listColumns(sqliteConn, { table: 'users' });
+
+    expect(result).toEqual([
+      { name: 'id', data_type: 'INTEGER', normalized_type: 'number', nullable: false, default: null, ordinal_position: 1, is_primary_key: true },
+      { name: 'name', data_type: 'TEXT', normalized_type: 'string', nullable: true, default: null, ordinal_position: 2, is_primary_key: false },
+    ]);
+  });
+
+  it('rejects unsafe identifiers', async () => {
+    await expect(listColumns(pgConn, { schema: 'public', table: 'users; DROP TABLE users' }))
+      .rejects.toThrow('Invalid table name');
+  });
+});
+
+describe('normalizeColumnType', () => {
+  it('maps common types', () => {
+    expect(normalizeColumnType('varchar')).toBe('string');
+    expect(normalizeColumnType('integer')).toBe('number');
+    expect(normalizeColumnType('boolean')).toBe('boolean');
+    expect(normalizeColumnType('timestamp')).toBe('date');
+    expect(normalizeColumnType('jsonb')).toBe('json');
   });
 });

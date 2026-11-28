@@ -67,12 +67,35 @@ async function addWidget(dashboardId, { query_id, title, chart_type, chart_confi
   return rows[0];
 }
 
-async function updateWidget(dashboardId, widgetId, { title, chart_type, chart_config, position }) {
+async function updateWidget(dashboardId, widgetId, data) {
+  const allowed = ['query_id', 'title', 'chart_type', 'chart_config', 'position'];
+  const sets = [];
+  const values = [];
+  let idx = 1;
+
+  for (const key of allowed) {
+    if (Object.prototype.hasOwnProperty.call(data, key)) {
+      let value = data[key];
+      if ((key === 'chart_config' || key === 'position') && value !== undefined) {
+        value = JSON.stringify(value ?? {});
+      }
+      sets.push(`${key}=$${idx++}`);
+      values.push(value);
+    }
+  }
+
+  if (sets.length === 0) {
+    const { rows } = await db.query(
+      'SELECT * FROM widgets WHERE id = $1 AND dashboard_id = $2',
+      [widgetId, dashboardId]
+    );
+    return rows[0] ?? null;
+  }
+
+  values.push(widgetId, dashboardId);
   const { rows } = await db.query(
-    `UPDATE widgets SET title=$1, chart_type=$2, chart_config=$3, position=$4
-     WHERE id=$5 AND dashboard_id=$6 RETURNING *`,
-    [title, chart_type, JSON.stringify(chart_config ?? {}), JSON.stringify(position ?? {}),
-     widgetId, dashboardId]
+    `UPDATE widgets SET ${sets.join(', ')} WHERE id=$${idx++} AND dashboard_id=$${idx} RETURNING *`,
+    values
   );
   return rows[0] ?? null;
 }

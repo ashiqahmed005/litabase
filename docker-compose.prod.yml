@@ -17,6 +17,11 @@ services:
       target: prod
     environment:
       NODE_ENV: production
+      # Behind the bundled nginx proxy — trust X-Forwarded-For for rate limiting
+      TRUST_PROXY: "1"
+      # Allowed browser origin (comma-separated list supported).
+      # Must match the origin users browse to, e.g. https://bi.example.com
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost}
       # NODE_ENV=production enables SSL for managed cloud DBs (RDS, Cloud SQL, etc.)
       # If using the bundled postgres container (no SSL), override DATABASE_URL with
       # ?sslmode=disable or set NODE_ENV=staging.

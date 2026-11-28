@@ -15,11 +15,13 @@ A lightweight self-hosted BI dashboard inspired from metabase. Connect to your d
 
 - **Multi-database connections** — PostgreSQL, MySQL, SQLite
 - **SQL editor** — write and run ad-hoc queries with live results
+- **Visual query builder** — assemble SELECTs with filters, aggregates, GROUP BY, and sorting without writing SQL; hand off to the editor to run
 - **Saved queries** — name, describe, and reuse queries across dashboards
 - **Dashboards** — drag-and-drop widget grid with bar, line, pie, scatter, and table charts
 - **Scheduled reports** — cron-based email delivery with HTML + CSV attachments
 - **Role-based access** — Admin / Editor / Viewer permissions
 - **Encrypted credentials** — connection passwords stored with AES-256-CBC
+- **Security hardening** — rate limiting, Helmet headers, strict CORS allowlist, and schema-validated request bodies
 
 ---
 
@@ -29,23 +31,25 @@ A lightweight self-hosted BI dashboard inspired from metabase. Connect to your d
 litabase/
 ├── backend/                Node.js / Express API
 │   └── src/
-│       ├── app.js          Express app (middleware + routes)
-│       ├── server.js       Entry point (migrate → scheduler → listen)
+│       ├── app.js          Express app (helmet · CORS allowlist · routes)
+│       ├── server.js       Entry point (env check → migrate → scheduler → listen)
+│       ├── config/         Production environment validation
 │       ├── controllers/    Business logic — one file per domain
 │       ├── repositories/   All SQL — one file per domain entity
-│       ├── routes/         HTTP verb + auth wiring only
+│       ├── routes/         HTTP verb + auth + rate limit + validation wiring
 │       ├── services/       crypto · emailer · queryRunner · scheduler
-│       ├── middleware/      auth (JWT) · asyncHandler
+│       ├── middleware/     auth (JWT) · rateLimit · validate · asyncHandler
+│       ├── validation/     Joi schemas for request bodies
 │       ├── errors/         Typed AppError subclasses
 │       └── db/             Pool, migration, schema.sql
 │
 ├── frontend/               Vanilla JS, no framework dependencies
 │   └── js/
 │       ├── framework/      Signals, reactive Component base class
-│       ├── core/           Router, HTTP client, DOM builder (h()), store
+│       ├── core/           Router, HTTP client, DOM builder (h()), store, sqlBuilder
 │       ├── ui/             Modal, Toast, state elements
 │       ├── components/     DashboardGrid, QueryList, …
-│       └── features/       auth · connections · editor · dashboard · schedules · widgets
+│       └── features/       auth · connections · editor · builder · dashboard · schedules · widgets
 │
 ├── docker-compose.yml       Base Compose config
 ├── docker-compose.dev.yml   Dev overrides (native node + hot-reload)
@@ -100,6 +104,9 @@ chmod +x dev.sh
 ```dotenv
 PORT=3000
 NODE_ENV=development
+
+# Allowed browser origin for CORS (localhost dev origins are allowed automatically)
+FRONTEND_URL=http://localhost:5173
 
 DATABASE_URL=postgresql://litabase:devpassword@localhost:5432/litabase
 
@@ -168,6 +175,7 @@ Coverage is collected for `js/core/`, `js/framework/`, and `js/ui/`. Feature and
 export POSTGRES_PASSWORD=<strong-password>
 export JWT_SECRET=<64-char-random-string>
 export ENCRYPTION_KEY=<exactly-32-chars>
+export FRONTEND_URL=https://your-domain.example.com
 export SMTP_HOST=smtp.example.com
 export SMTP_USER=reports@example.com
 export SMTP_PASS=<smtp-password>
@@ -198,6 +206,17 @@ CI publishes the backend image to GitHub Container Registry on every push to `ma
 docker pull ghcr.io/your-org/litabase/backend:main
 docker pull ghcr.io/your-org/litabase/backend:v1.2.3
 ```
+
+---
+
+## Security
+
+- **Encrypted credentials** — connection passwords are encrypted with AES-256-CBC; boot fails fast in production if `ENCRYPTION_KEY` is missing or shorter than 32 chars
+- **Rate limiting** — login/register: 20 per 15 min · query runs: 60/user/min · metadata (tables/columns/test): 120/user/min — all tunable via env
+- **Security headers** — Helmet with a strict Content-Security-Policy (`default-src 'self'`, no framing, no objects)
+- **CORS** — explicit origin allowlist from `FRONTEND_URL`; no wildcard fallback, unknown origins get no CORS headers
+- **Request validation** — Joi schemas on every write endpoint (400 with field-level error messages, unknown keys stripped)
+- **Access control** — JWT auth with Admin/Editor/Viewer roles enforced per route
 
 ---
 
@@ -265,7 +284,11 @@ Dependabot opens weekly batched PRs for npm (backend + frontend) and GitHub Acti
 | `ENCRYPTION_KEY` | Yes | Exactly 32 characters, used for AES-256 |
 | `PORT` | No | API listen port (default `3000`) |
 | `NODE_ENV` | No | `development` or `production` |
-| `FRONTEND_URL` | No | CORS origin (default `*`) |
+| `FRONTEND_URL` | Prod | Allowed browser origin(s) for CORS, comma-separated. **Required in production** — localhost dev origins are allowed automatically |
+| `TRUST_PROXY` | No | Set to `1` behind a reverse proxy so rate limiting sees real client IPs |
+| `AUTH_RATE_LIMIT_MAX` | No | Login/register attempts per 15 min (default `20`) |
+| `QUERY_RATE_LIMIT_MAX` | No | Query runs per user per minute (default `60`) |
+| `METADATA_RATE_LIMIT_MAX` | No | Tables/columns calls per user per minute (default `120`) |
 | `SMTP_HOST` | No* | SMTP server for scheduled report emails |
 | `SMTP_PORT` | No | SMTP port (default `587`) |
 | `SMTP_USER` | No* | SMTP username |

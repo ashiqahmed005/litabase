@@ -1,10 +1,24 @@
 const crypto = require('crypto');
 
 const ALGORITHM = 'aes-256-cbc';
-// AES-256 requires exactly 32 bytes — pad or truncate whatever is provided
+// AES-256 requires exactly 32 bytes — pad or truncate whatever is provided.
+// The hardcoded fallback key is a DEV convenience only: in production the boot
+// check below refuses to run without a real ENCRYPTION_KEY, because falling
+// back would make stored passwords decryptable by anyone with the source.
+const DEV_FALLBACK_KEY = 'fallback-key-32-chars-xxxxxxxxxx';
+
+if (process.env.NODE_ENV === 'production') {
+  const key = process.env.ENCRYPTION_KEY || '';
+  if (Buffer.from(key, 'utf8').length < 32) {
+    throw new Error(
+      'ENCRYPTION_KEY must be set to at least 32 characters in production — refusing to fall back to the dev key.'
+    );
+  }
+}
+
 const KEY = (() => {
   const buf = Buffer.alloc(32);
-  Buffer.from(process.env.ENCRYPTION_KEY || 'fallback-key-32-chars-xxxxxxxxxx', 'utf8').copy(buf);
+  Buffer.from(process.env.ENCRYPTION_KEY || DEV_FALLBACK_KEY, 'utf8').copy(buf);
   return buf;
 })();
 

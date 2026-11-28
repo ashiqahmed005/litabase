@@ -26,12 +26,25 @@
       <span id="dashboard-title" class="panel-bc-current"></span>
     </div>
     <div class="panel-actions">
+      <button type="button" class="btn btn-secondary btn-sm" id="refresh-dashboard-btn">Refresh</button>
       <button type="button" class="btn btn-secondary" id="add-widget-btn">+ Add Widget</button>
       <button type="button" class="btn btn-danger" id="delete-dashboard-btn">Delete</button>
     </div>
   </div>
   <div class="panel-body">
-    <div id="dashboard-widgets" class="widgets-grid"></div>
+    <div class="dashboard-toolbar">
+      <input type="search" id="dashboard-widget-filter" class="search-input dashboard-filter-input"
+             placeholder="Filter widgets by title…" aria-label="Filter dashboard widgets" />
+      <label for="dashboard-density" class="sr-only">Widget columns</label>
+      <select id="dashboard-density" class="select select-sm dashboard-density-select" aria-label="Widget columns">
+        <option value="">Auto layout</option>
+        <option value="2">2 columns</option>
+        <option value="3">3 columns</option>
+        <option value="4">4 columns</option>
+      </select>
+      <div id="dashboard-active-filter" class="dashboard-active-filter hidden" aria-live="polite"></div>
+    </div>
+    <div id="dashboard-widgets"></div>
   </div>
 </section>
 
@@ -46,13 +59,14 @@
     <div class="panel-actions">
       <label for="connection-select" class="sr-only">Connection</label>
       <select id="connection-select" class="select select-sm"></select>
-      <button type="button" class="btn btn-primary btn-sm" id="run-query-btn">▶ Run</button>
-      <button type="button" class="btn btn-secondary btn-sm" id="save-query-btn">Save Query</button>
+      <button type="button" class="btn btn-primary btn-sm" id="run-query-btn">Run Query</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="save-query-btn">Save</button>
       <span id="exec-time" class="exec-time" aria-live="polite"></span>
     </div>
   </div>
   <div class="panel-body">
     <div class="editor-layout">
+      <div id="table-suggestions" class="table-suggestions hidden" aria-live="polite"></div>
       <div id="sql-editor" class="sql-editor-wrap" role="textbox" aria-multiline="true"
            aria-label="SQL editor"></div>
       <div id="results-section" class="results-section hidden" aria-live="polite" aria-atomic="false">
@@ -81,6 +95,22 @@
       </div>
     </div>
   </div>
+</section>
+
+<!-- Query Builder -->
+<section id="page-builder" class="page hidden" aria-labelledby="heading-builder">
+  <div class="panel-topbar">
+    <div class="panel-breadcrumb">
+      <span class="panel-bc-root">◈ Litabase</span>
+      <span class="panel-bc-sep">/</span>
+      <span id="heading-builder" class="panel-bc-current">Query Builder</span>
+    </div>
+    <div class="panel-actions">
+      <button type="button" class="btn btn-secondary btn-sm" id="builder-copy-btn" disabled>Copy SQL</button>
+      <button type="button" class="btn btn-primary btn-sm" id="builder-run-btn" disabled>Run in Editor</button>
+    </div>
+  </div>
+  <div class="panel-body" id="builder-body"></div>
 </section>
 
 <!-- Saved Queries -->

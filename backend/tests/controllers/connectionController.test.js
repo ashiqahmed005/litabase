@@ -4,7 +4,7 @@ jest.mock('../../src/services/queryRunner');
 
 const connRepo     = require('../../src/repositories/connectionRepository');
 const { encrypt }  = require('../../src/services/crypto');
-const { runQuery } = require('../../src/services/queryRunner');
+const { runQuery, listTables, listColumns } = require('../../src/services/queryRunner');
 const ctrl         = require('../../src/controllers/connectionController');
 const { ValidationError, NotFoundError } = require('../../src/errors/AppError');
 
@@ -75,15 +75,79 @@ describe('test()', () => {
       .rejects.toBeInstanceOf(NotFoundError);
   });
 
-  it('runs a test query and returns success', async () => {
+  it('runs a test query and returns success with tables', async () => {
     connRepo.findById.mockResolvedValue(conn);
     runQuery.mockResolvedValue({});
+    listTables.mockResolvedValue([{ schema: 'public', name: 'users', type: 'table' }]);
 
     const res = makeRes();
     await ctrl.test({ params: { id: 'c1' } }, res);
 
     expect(runQuery).toHaveBeenCalledWith(conn, 'SELECT 1 AS test');
-    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: true }));
+    expect(listTables).toHaveBeenCalledWith(conn);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      success: true,
+      tables: [{ schema: 'public', name: 'users', type: 'table' }],
+    }));
+  });
+});
+
+// ─── tables ──────────────────────────────────────────────────────────────────
+
+describe('tables()', () => {
+  it('throws NotFoundError when connection does not exist', async () => {
+    connRepo.findById.mockResolvedValue(null);
+    await expect(ctrl.tables({ params: { id: 'nope' } }, makeRes()))
+      .rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('returns table metadata for the connection', async () => {
+    connRepo.findById.mockResolvedValue(conn);
+    listTables.mockResolvedValue([{ schema: 'public', name: 'orders', type: 'table' }]);
+
+    const res = makeRes();
+    await ctrl.tables({ params: { id: 'c1' } }, res);
+
+    expect(listTables).toHaveBeenCalledWith(conn);
+    expect(res.json).toHaveBeenCalledWith({
+      tables: [{ schema: 'public', name: 'orders', type: 'table' }],
+    });
+  });
+});
+
+// ─── columns ─────────────────────────────────────────────────────────────────
+
+describe('columns()', () => {
+  it('throws ValidationError when table is missing', async () => {
+    connRepo.findById.mockResolvedValue(conn);
+    await expect(ctrl.columns({ params: { id: 'c1' }, query: {} }, makeRes()))
+      .rejects.toBeInstanceOf(ValidationError);
+  });
+
+  it('returns column metadata for a table', async () => {
+    connRepo.findById.mockResolvedValue(conn);
+    listColumns.mockResolvedValue([
+      { name: 'id', data_type: 'integer', normalized_type: 'number', nullable: false, ordinal_position: 1, is_primary_key: true },
+    ]);
+
+    const res = makeRes();
+    await ctrl.columns({ params: { id: 'c1' }, query: { schema: 'public', table: 'orders' } }, res);
+
+    expect(listColumns).toHaveBeenCalledWith(conn, { schema: 'public', table: 'orders' });
+    expect(res.json).toHaveBeenCalledWith({
+      schema: 'public',
+      table: 'orders',
+      columns: [
+        { name: 'id', data_type: 'integer', normalized_type: 'number', nullable: false, ordinal_position: 1, is_primary_key: true },
+      ],
+    });
+  });
+
+  it('throws NotFoundError when table is not found', async () => {
+    connRepo.findById.mockResolvedValue(conn);
+    listColumns.mockResolvedValue(null);
+    await expect(ctrl.columns({ params: { id: 'c1' }, query: { table: 'missing' } }, makeRes()))
+      .rejects.toBeInstanceOf(NotFoundError);
   });
 });
 

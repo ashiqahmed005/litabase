@@ -5,3 +5,7 @@ node_modules/
 *.sqlite
 *.db
 .claude
+.commandcode
+.DS_Store
+coverage/
+dist/

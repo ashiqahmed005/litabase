@@ -129,7 +129,35 @@ describe('updateWidget()', () => {
       title: 'Updated', chart_type: 'line', chart_config: {}, position: {},
     });
 
+    expect(db.query).toHaveBeenCalledWith(
+      expect.stringContaining('UPDATE widgets SET'),
+      ['Updated', 'line', '{}', '{}', 'w1', 'd1']
+    );
     expect(result).toEqual(updated);
+  });
+
+  it('supports partial updates without clobbering unspecified fields', async () => {
+    const updated = { ...widget, title: 'Renamed' };
+    db.query.mockResolvedValue({ rows: [updated] });
+
+    await repo.updateWidget('d1', 'w1', { title: 'Renamed' });
+
+    expect(db.query).toHaveBeenCalledWith(
+      expect.stringContaining('SET title=$1'),
+      ['Renamed', 'w1', 'd1']
+    );
+  });
+
+  it('returns the existing widget when no fields are provided', async () => {
+    db.query.mockResolvedValue({ rows: [widget] });
+
+    const result = await repo.updateWidget('d1', 'w1', {});
+
+    expect(db.query).toHaveBeenCalledWith(
+      expect.stringContaining('SELECT * FROM widgets'),
+      ['w1', 'd1']
+    );
+    expect(result).toEqual(widget);
   });
 
   it('returns null when widget is not found in this dashboard', async () => {

@@ -1,0 +1,115 @@
+// ===== Validation Schemas =====
+// One schema per write payload. Constraints are deliberately loose about
+// optionality (partial updates are allowed) but strict about types, enums,
+// and length caps on user-controlled strings.
+const Joi = require('joi');
+
+const uuid = Joi.string().uuid({ version: ['uuidv4'] });
+
+const name = Joi.string().trim().min(1).max(120);
+const shortText = Joi.string().trim().allow('').max(500);
+
+// ── Auth ──────────────────────────────────────────────────────────────────────
+const register = Joi.object({
+  name: name.required(),
+  email: Joi.string().trim().email().max(200).required(),
+  password: Joi.string().min(8).max(128).required(),
+});
+
+const login = Joi.object({
+  email: Joi.string().trim().email().max(200).required(),
+  password: Joi.string().min(1).max(128).required(),
+});
+
+// ── Connections ───────────────────────────────────────────────────────────────
+const connectionFields = {
+  name,
+  type: Joi.string().valid('postgres', 'mysql', 'sqlite').required(),
+  host: Joi.string().trim().allow('').max(255),
+  port: Joi.number().integer().min(1).max(65535),
+  database_name: Joi.string().trim().allow('').max(255),
+  username: Joi.string().trim().allow('').max(255),
+  password: Joi.string().max(512),
+  ssl_enabled: Joi.boolean(),
+};
+const connectionCreate = Joi.object(connectionFields);
+const connectionUpdate = Joi.object(connectionFields).min(1);
+
+// ── Queries ───────────────────────────────────────────────────────────────────
+const queryCreate = Joi.object({
+  name: name.required(),
+  description: shortText,
+  sql_text: Joi.string().min(1).max(100_000).required(),
+  connection_id: uuid.required(),
+});
+const queryUpdate = Joi.object({
+  name,
+  description: shortText,
+  sql_text: Joi.string().min(1).max(100_000),
+  connection_id: uuid,
+}).min(1);
+const queryRun = Joi.object({
+  connection_id: uuid.required(),
+  sql: Joi.string().min(1).max(100_000).required(),
+});
+
+// ── Dashboards & widgets ──────────────────────────────────────────────────────
+const CHART_TYPES = ['table', 'bar', 'line', 'pie', 'scatter'];
+const WIDGET_SIZES = ['sm', 'md', 'lg'];
+
+const dashboardCreate = Joi.object({
+  name: name.required(),
+  description: shortText,
+});
+const dashboardUpdate = Joi.object({
+  name,
+  description: shortText,
+  layout: Joi.any(),
+}).min(1);
+
+const widgetPosition = Joi.object({
+  size: Joi.string().valid(...WIDGET_SIZES),
+  cols: Joi.number().integer().min(1).max(12),
+  h: Joi.number().integer().min(100).max(2000),
+}).unknown(true).allow(null);
+
+const widgetAdd = Joi.object({
+  query_id: uuid.required(),
+  title: Joi.string().trim().allow('').max(120),
+  chart_type: Joi.string().valid(...CHART_TYPES),
+  chart_config: Joi.object().unknown(true).allow(null),
+  position: widgetPosition,
+});
+const widgetUpdate = Joi.object({
+  query_id: uuid,
+  title: Joi.string().trim().allow('').max(120),
+  chart_type: Joi.string().valid(...CHART_TYPES),
+  chart_config: Joi.object().unknown(true).allow(null),
+  position: widgetPosition,
+}).min(1);
+
+// ── Schedules ─────────────────────────────────────────────────────────────────
+const scheduleFields = {
+  name,
+  dashboard_id: uuid,
+  cron_expression: Joi.string().trim().min(9).max(100),
+  recipients: Joi.array().items(Joi.string().trim().email()).min(1).max(20),
+  format: Joi.string().valid('email', 'csv').default('email'),
+  is_active: Joi.boolean(),
+};
+const scheduleCreate = Joi.object({
+  ...scheduleFields,
+  name: scheduleFields.name.required(),
+  dashboard_id: scheduleFields.dashboard_id.required(),
+  cron_expression: scheduleFields.cron_expression.required(),
+  recipients: scheduleFields.recipients.required(),
+});
+const scheduleUpdate = Joi.object(scheduleFields).min(1);
+
+module.exports = {
+  register, login,
+  connectionCreate, connectionUpdate,
+  queryCreate, queryUpdate, queryRun,
+  dashboardCreate, dashboardUpdate, widgetAdd, widgetUpdate,
+  scheduleCreate, scheduleUpdate,
+};

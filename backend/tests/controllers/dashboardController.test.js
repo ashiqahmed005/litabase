@@ -108,9 +108,14 @@ describe('addWidget()', () => {
 });
 
 describe('updateWidget()', () => {
+  it('throws ValidationError when no editable fields are provided', async () => {
+    await expect(ctrl.updateWidget({ params: { id: 'd1', widgetId: 'w1' }, body: {} }, makeRes()))
+      .rejects.toBeInstanceOf(ValidationError);
+  });
+
   it('throws NotFoundError when widget is not found', async () => {
     dashRepo.updateWidget.mockResolvedValue(null);
-    await expect(ctrl.updateWidget({ params: { id: 'd1', widgetId: 'nope' }, body: {} }, makeRes()))
+    await expect(ctrl.updateWidget({ params: { id: 'd1', widgetId: 'nope' }, body: { title: 'X' } }, makeRes()))
       .rejects.toBeInstanceOf(NotFoundError);
   });
 
@@ -119,6 +124,7 @@ describe('updateWidget()', () => {
     dashRepo.updateWidget.mockResolvedValue(updated);
     const res = makeRes();
     await ctrl.updateWidget({ params: { id: 'd1', widgetId: 'w1' }, body: { title: 'New' } }, res);
+    expect(dashRepo.updateWidget).toHaveBeenCalledWith('d1', 'w1', { title: 'New' });
     expect(res.json).toHaveBeenCalledWith(updated);
   });
 });

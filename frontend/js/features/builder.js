@@ -1,0 +1,487 @@
+// ===== Visual Query Builder Feature =====
+// Builds a single-table SELECT client-side from connection metadata
+// (/tables, /columns) and hands the generated SQL to the SQL editor.
+// No backend changes: SQL generation lives in core/sqlBuilder.js (pure),
+// and the SQL stays fully visible/editable before running.
+import { Events } from '../framework/events.js';
+import { Router } from '../core/router.js';
+import { Toast } from '../ui/toast.js';
+import { ConnectionService } from '../services/connection.service.js';
+import { generateSelect, aggAlias } from '../core/sqlBuilder.js';
+import { h } from '../core/dom.js';
+
+// ── State ─────────────────────────────────────────────────────────────────────
+let _connections = [];
+let _tables = [];
+let _columns = [];
+let _tableContext = null; // { connection, table }
+
+const _state = {
+  columns: new Set(),      // selected column names; empty = *
+  distinct: false,
+  conjunction: 'AND',
+  filters: [],             // { col, op, value }
+  aggregates: [],          // { fn, col }  — col may be '*'
+  groupBy: new Set(),      // column names
+  orderBy: [],             // { col, dir }
+  limit: '100',
+};
+
+const _columnCache = new Map(); // `${connId}:${schema}:${name}` → columns[]
+
+const FILTER_OPS = [
+  { value: 'eq',        label: '= / equals' },
+  { value: 'ne',        label: '≠ / not equals' },
+  { value: 'gt',        label: '> / greater than' },
+  { value: 'ge',        label: '≥ / at least' },
+  { value: 'lt',        label: '< / less than' },
+  { value: 'le',        label: '≤ / at most' },
+  { value: 'like',      label: 'contains (LIKE)' },
+  { value: 'nlike',     label: 'not contains' },
+  { value: 'in',        label: 'in list (a, b, c)' },
+  { value: 'notin',     label: 'not in list' },
+  { value: 'isnull',    label: 'is empty (NULL)' },
+  { value: 'isnotnull', label: 'is not empty' },
+  { value: 'between',   label: 'between (a, b)' },
+];
+
+const AGG_FNS = ['COUNT', 'SUM', 'AVG', 'MIN', 'MAX'];
+
+// ── UI helpers ────────────────────────────────────────────────────────────────
+function _tableLabel(t) {
+  return t.schema && t.schema !== 'public' && t.schema !== 'main'
+    ? `${t.schema}.${t.name}`
+    : t.name;
+}
+
+function _columnOptions(selectEl, { includeAll = false } = {}) {
+  selectEl.replaceChildren();
+  if (includeAll) selectEl.appendChild(h('option', { value: '*' }, '(all rows) *'));
+  _columns.forEach(c => selectEl.appendChild(h('option', { value: c.name }, c.name)));
+}
+
+function _chip(label, checked, onChange) {
+  const input = h('input', { type: 'checkbox', class: 'builder-chip-input' });
+  input.checked = checked;
+  input.addEventListener('change', () => onChange(input.checked));
+  return h('label', { class: `builder-chip${checked ? ' builder-chip--on' : ''}` }, input, h('span', {}, label));
+}
+
+// ── Generation (delegates to pure sqlBuilder) ─────────────────────────────────
+function _generate() {
+  if (!_tableContext) {
+    return { sql: '', notes: ['Pick a connection and table to start building.'] };
+  }
+  const { connection, table } = _tableContext;
+  return generateSelect({
+    connectionType: connection.type,
+    schema: table.schema,
+    tableName: table.name,
+    columns: _columns,
+    state: {
+      selectedColumns: [..._state.columns],
+      distinct: _state.distinct,
+      conjunction: _state.conjunction,
+      filters: _state.filters,
+      aggregates: _state.aggregates,
+      groupBy: [..._state.groupBy],
+      orderBy: _state.orderBy,
+      limit: _state.limit,
+    },
+  });
+}
+
+// ── Table loading ─────────────────────────────────────────────────────────────
+async function _loadTables(connectionId) {
+  _tables = [];
+  _columns = [];
+  _tableContext = null;
+  _resetTableDependentState();
+
+  const tableSelect = _els.tableSelect;
+  tableSelect.replaceChildren(h('option', { value: '' }, 'Loading tables…'));
+  tableSelect.disabled = true;
+  _els.columnsBox.replaceChildren(h('div', { class: 'builder-hint' }, 'Pick a table.'));
+  _els.groupBox.replaceChildren();
+  _els.resetFilterRows();
+  _els.resetSortRows();
+  _updatePreview();
+
+  try {
+    const res = await ConnectionService.tables(connectionId);
+    _tables = res.tables || [];
+  } catch (err) {
+    Toast.error(err.message);
+  }
+
+  tableSelect.replaceChildren();
+  if (!_tables.length) {
+    tableSelect.appendChild(h('option', { value: '' }, 'No tables found'));
+    _updatePreview();
+    return;
+  }
+  _tables.forEach((t, i) => tableSelect.appendChild(h('option', { value: String(i) }, _tableLabel(t))));
+  tableSelect.disabled = false;
+  _updatePreview();
+}
+
+async function _loadColumns() {
+  const connection = _tableContext?.connection;
+  const table = _tableContext?.table;
+  if (!connection || !table) return;
+
+  const cacheKey = `${connection.id}:${table.schema || ''}:${table.name}`;
+  _els.columnsBox.replaceChildren(h('div', { class: 'builder-hint' }, 'Loading columns…'));
+  try {
+    if (_columnCache.has(cacheKey)) _columns = _columnCache.get(cacheKey);
+    else {
+      const res = await ConnectionService.columns(connection.id, { schema: table.schema, table: table.name });
+      _columns = res.columns || [];
+      _columnCache.set(cacheKey, _columns);
+    }
+  } catch (err) {
+    _columns = [];
+    Toast.error(err.message);
+  }
+  _renderColumnsCard();
+  _renderGroupCard();
+  _els.resetFilterRows();
+  _els.resetSortRows();
+  _updatePreview();
+}
+
+// ── Section renderers ─────────────────────────────────────────────────────────
+let _els = {};
+
+function _renderSourceCard() {
+  const connSelect = h('select', { class: 'select', id: 'builder-connection' });
+  const tableSelect = h('select', { class: 'select', id: 'builder-table' });
+  tableSelect.disabled = true;
+  _els.connSelect = connSelect;
+  _els.tableSelect = tableSelect;
+
+  connSelect.addEventListener('change', () => _loadTables(connSelect.value));
+  tableSelect.addEventListener('change', async () => {
+    const idx = parseInt(tableSelect.value, 10);
+    if (!Number.isFinite(idx) || !_tables[idx]) { _tableContext = null; _updatePreview(); return; }
+    const connection = _connections.find(c => c.id === connSelect.value);
+    const table = _tables[idx];
+    _tableContext = connection ? { connection, table } : null;
+    _resetTableDependentState();
+    await _loadColumns();
+  });
+
+  return h('div', { class: 'builder-card' },
+    h('div', { class: 'builder-card-title' }, '1 · Source'),
+    h('div', { class: 'builder-fields' },
+      h('div', { class: 'builder-field' }, h('label', {}, 'Connection'), connSelect),
+      h('div', { class: 'builder-field' }, h('label', {}, 'Table'), tableSelect),
+    ),
+  );
+}
+
+function _renderColumnsCard() {
+  const box = _els.columnsBox;
+  box.replaceChildren();
+  if (!_tableContext) {
+    box.appendChild(h('div', { class: 'builder-hint' }, 'Pick a table first.'));
+    return;
+  }
+  if (!_columns.length) {
+    box.appendChild(h('div', { class: 'builder-hint' }, 'No column metadata available — SQL will use SELECT *.'));
+    return;
+  }
+
+  const chips = h('div', { class: 'builder-chips' });
+  _columns.forEach(c => {
+    chips.appendChild(_chip(c.name, _state.columns.has(c.name), (on) => {
+      if (on) _state.columns.add(c.name); else _state.columns.delete(c.name);
+      _updatePreview();
+    }));
+  });
+  box.appendChild(chips);
+
+  const distinct = h('input', { type: 'checkbox', id: 'builder-distinct' });
+  distinct.checked = _state.distinct;
+  distinct.addEventListener('change', () => { _state.distinct = distinct.checked; _updatePreview(); });
+  box.appendChild(h('label', { class: 'builder-inline-check', for: 'builder-distinct' }, distinct, 'DISTINCT (unique rows)'));
+}
+
+// ── Filters ───────────────────────────────────────────────────────────────────
+function _filterRow(f, onRemove) {
+  const colSel = h('select', { class: 'select select-sm' });
+  _columnOptions(colSel);
+  colSel.value = f.col;
+  colSel.addEventListener('change', () => { f.col = colSel.value; _updatePreview(); });
+
+  const opSel = h('select', { class: 'select select-sm' },
+    FILTER_OPS.map(op => h('option', { value: op.value }, op.label)));
+  opSel.value = f.op;
+  opSel.addEventListener('change', () => { f.op = opSel.value; _updatePreview(); });
+
+  const valInput = h('input', { class: 'form-input builder-value-input', placeholder: 'value (a, b for lists/ranges)' });
+  valInput.value = f.value ?? '';
+  valInput.addEventListener('input', () => { f.value = valInput.value; _updatePreview(); });
+
+  return h('div', { class: 'builder-row' },
+    colSel, opSel, valInput,
+    h('button', { type: 'button', class: 'builder-row-remove', 'aria-label': 'Remove filter', onClick: onRemove }, '✕'),
+  );
+}
+
+function _renderFiltersCard() {
+  const rowsBox = h('div', { class: 'builder-rows' });
+
+  const addRow = (f) => {
+    if (!_tableContext) return;
+    const filter = f || { col: _columns[0]?.name || '', op: 'eq', value: '' };
+    _state.filters.push(filter);
+    const row = _filterRow(filter, () => {
+      _state.filters = _state.filters.filter(x => x !== filter);
+      row.remove();
+      _updatePreview();
+    });
+    rowsBox.appendChild(row);
+  };
+
+  const resetRows = () => {
+    rowsBox.replaceChildren();
+    if (!_state.filters.length && _tableContext) addRow();
+  };
+
+  const conjunction = h('select', { class: 'select select-sm', 'aria-label': 'Filter conjunction' },
+    h('option', { value: 'AND' }, 'match ALL (AND)'),
+    h('option', { value: 'OR' }, 'match ANY (OR)'),
+  );
+  conjunction.value = _state.conjunction;
+  conjunction.addEventListener('change', () => { _state.conjunction = conjunction.value; _updatePreview(); });
+
+  _els.filtersRows = rowsBox;
+  _els.addFilterRow = addRow;
+  _els.resetFilterRows = resetRows;
+
+  return h('div', { class: 'builder-card' },
+    h('div', { class: 'builder-card-title' }, '2 · Filters'),
+    h('div', { class: 'builder-toolbar-row' }, conjunction,
+      h('button', { type: 'button', class: 'btn btn-sm btn-secondary', onClick: () => addRow() }, '+ Add filter'),
+    ),
+    rowsBox,
+  );
+}
+
+// ── Group & aggregates ────────────────────────────────────────────────────────
+function _renderGroupCard() {
+  const box = _els.groupBox;
+  box.replaceChildren();
+  if (!_tableContext) return;
+
+  const rowsBox = h('div', { class: 'builder-rows' });
+  const addAggRow = (a = { fn: 'COUNT', col: _columns[0]?.name || '*' }) => {
+    _state.aggregates.push(a);
+    const colSel = h('select', { class: 'select select-sm' });
+    const rebuildCols = () => {
+      _columnOptions(colSel, { includeAll: a.fn === 'COUNT' });
+      if (a.fn !== 'COUNT' && a.col === '*') a.col = _columns[0]?.name || '*';
+      colSel.value = a.col;
+    };
+    rebuildCols();
+    colSel.addEventListener('change', () => { a.col = colSel.value; _updatePreview(); });
+    const fnSel = h('select', { class: 'select select-sm' },
+      AGG_FNS.map(fn => h('option', { value: fn }, fn)));
+    fnSel.value = a.fn;
+    fnSel.addEventListener('change', () => { a.fn = fnSel.value; rebuildCols(); _updatePreview(); });
+
+    const row = h('div', { class: 'builder-row' },
+      fnSel, colSel,
+      h('button', {
+        type: 'button', class: 'builder-row-remove', 'aria-label': 'Remove aggregate',
+        onClick: () => { _state.aggregates = _state.aggregates.filter(x => x !== a); row.remove(); _updatePreview(); },
+      }, '✕'),
+    );
+    rowsBox.appendChild(row);
+  };
+
+  const groupChips = h('div', { class: 'builder-chips' });
+  _columns.forEach(c => {
+    groupChips.appendChild(_chip(c.name, _state.groupBy.has(c.name), (on) => {
+      if (on) _state.groupBy.add(c.name); else _state.groupBy.delete(c.name);
+      _updatePreview();
+    }));
+  });
+
+  box.appendChild(h('div', { class: 'builder-subtitle' }, 'Aggregates'));
+  box.appendChild(rowsBox);
+  box.appendChild(h('button', {
+    type: 'button', class: 'btn btn-sm btn-secondary',
+    onClick: () => addAggRow(),
+  }, '+ Add aggregate'));
+  box.appendChild(h('div', { class: 'builder-subtitle' }, 'Group by (blank = group by selected columns when aggregating)'));
+  box.appendChild(groupChips);
+
+  if (!_state.aggregates.length) addAggRow({ fn: 'COUNT', col: '*' });
+  return box;
+}
+
+// ── Sort & limit ──────────────────────────────────────────────────────────────
+function _renderSortCard() {
+  const rowsBox = h('div', { class: 'builder-rows' });
+
+  const addRow = (o) => {
+    if (!_tableContext) return;
+    const order = o || { col: _columns[0]?.name || '', dir: 'asc' };
+    _state.orderBy.push(order);
+    const colSel = h('select', { class: 'select select-sm' });
+    const rebuild = () => {
+      colSel.replaceChildren();
+      _columns.forEach(c => colSel.appendChild(h('option', { value: c.name }, c.name)));
+      _state.aggregates.forEach(a => colSel.appendChild(h('option', { value: aggAlias(a.fn, a.col) }, `↩ ${aggAlias(a.fn, a.col)}`)));
+      colSel.value = order.col;
+    };
+    rebuild();
+    colSel.addEventListener('change', () => { order.col = colSel.value; _updatePreview(); });
+    const dirSel = h('select', { class: 'select select-sm' },
+      h('option', { value: 'asc' }, 'ascending'),
+      h('option', { value: 'desc' }, 'descending'));
+    dirSel.value = order.dir;
+    dirSel.addEventListener('change', () => { order.dir = dirSel.value; _updatePreview(); });
+
+    const row = h('div', { class: 'builder-row' },
+      colSel, dirSel,
+      h('button', {
+        type: 'button', class: 'builder-row-remove', 'aria-label': 'Remove sort',
+        onClick: () => { _state.orderBy = _state.orderBy.filter(x => x !== order); row.remove(); _updatePreview(); },
+      }, '✕'),
+    );
+    rowsBox.appendChild(row);
+  };
+
+  const resetRows = () => {
+    rowsBox.replaceChildren();
+    if (!_state.orderBy.length && _tableContext) addRow();
+  };
+
+  const limitInput = h('input', { class: 'form-input builder-limit-input', type: 'number', min: '1', placeholder: 'LIMIT' });
+  limitInput.value = _state.limit;
+  limitInput.addEventListener('input', () => { _state.limit = limitInput.value; _updatePreview(); });
+
+  _els.sortRows = rowsBox;
+  _els.resetSortRows = resetRows;
+
+  return h('div', { class: 'builder-card' },
+    h('div', { class: 'builder-card-title' }, '4 · Sort & Limit'),
+    h('div', { class: 'builder-toolbar-row' },
+      h('button', { type: 'button', class: 'btn btn-sm btn-secondary', onClick: () => addRow() }, '+ Add sort'),
+      h('div', { class: 'builder-limit' }, h('span', {}, 'LIMIT'), limitInput),
+    ),
+    rowsBox,
+  );
+}
+
+function _resetTableDependentState() {
+  _state.columns.clear();
+  _state.groupBy.clear();
+  _state.filters = [];
+  _state.aggregates = [];
+  _state.orderBy = [];
+}
+
+function _updatePreview() {
+  const { sql, notes } = _generate();
+  const pre = _els.preview;
+  if (!pre) return;
+  pre.replaceChildren();
+  notes.forEach(n => pre.appendChild(h('div', { class: 'builder-note' }, n)));
+  if (sql) pre.appendChild(h('code', {}, sql));
+  else pre.appendChild(h('span', { class: 'builder-hint' }, 'Configure the query to see SQL.'));
+  document.getElementById('builder-run-btn').disabled = !sql;
+  document.getElementById('builder-copy-btn').disabled = !sql;
+}
+
+// ── Actions ───────────────────────────────────────────────────────────────────
+function _runInEditor() {
+  const { sql } = _generate();
+  if (!sql || !_tableContext) return;
+  Events.emit('query:open-sql', {
+    sql,
+    connectionId: _tableContext.connection.id,
+    run: true,
+  });
+}
+
+async function _copySql() {
+  const { sql } = _generate();
+  if (!sql) return;
+  try { await navigator.clipboard.writeText(sql); Toast.success('SQL copied'); }
+  catch { Toast.error('Could not copy to clipboard'); }
+}
+
+// ── Page skeleton ─────────────────────────────────────────────────────────────
+function _renderPage() {
+  const body = document.getElementById('builder-body');
+  body.replaceChildren();
+
+  _els = {};
+  _els.columnsBox = h('div', {});
+  _els.groupBox = h('div', {});
+
+  const left = h('div', { class: 'builder-col' },
+    _renderSourceCard(),
+    h('div', { class: 'builder-card' },
+      h('div', { class: 'builder-card-title' }, '3 · Columns'),
+      _els.columnsBox,
+    ),
+    _renderFiltersCard(),
+    h('div', { class: 'builder-card' },
+      h('div', { class: 'builder-card-title' }, 'Group & Aggregate'),
+      _els.groupBox,
+    ),
+    _renderSortCard(),
+  );
+
+  _els.preview = h('pre', { class: 'builder-sql', 'aria-live': 'polite' });
+
+  const right = h('div', { class: 'builder-col builder-col--preview' },
+    h('div', { class: 'builder-card builder-preview-card' },
+      h('div', { class: 'builder-card-title' }, 'Generated SQL'),
+      _els.preview,
+      h('p', { class: 'builder-hint' },
+        'SQL is generated from the options on the left and opens fully editable in the SQL editor. Single-table queries (no joins) in this version.'),
+    ),
+  );
+
+  body.appendChild(h('div', { class: 'builder-layout' }, left, right));
+  _updatePreview();
+}
+
+// ── Public ────────────────────────────────────────────────────────────────────
+export const BuilderFeature = {
+  init() {
+    Router.onEnter('builder', async () => {
+      _renderPage();
+      const connSelect = _els.connSelect;
+      connSelect.disabled = true;
+      connSelect.replaceChildren(h('option', { value: '' }, 'Loading connections…'));
+      try {
+        _connections = await ConnectionService.list();
+      } catch (err) {
+        Toast.error(err.message);
+        _connections = [];
+      }
+      connSelect.replaceChildren();
+      if (!_connections.length) {
+        connSelect.appendChild(h('option', { value: '' }, 'No connections — add one first'));
+        _updatePreview();
+        return;
+      }
+      _connections.forEach(c =>
+        connSelect.appendChild(h('option', { value: c.id }, `${c.name} (${c.type})`)));
+      connSelect.disabled = false;
+      // Auto-load tables for the pre-selected connection — appending options
+      // does not fire 'change', so load explicitly (fixes empty table list).
+      await _loadTables(connSelect.value);
+    });
+
+    document.getElementById('builder-run-btn').addEventListener('click', _runInEditor);
+    document.getElementById('builder-copy-btn').addEventListener('click', _copySql);
+  },
+};

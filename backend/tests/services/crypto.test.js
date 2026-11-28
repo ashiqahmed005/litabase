@@ -35,3 +35,46 @@ describe('encrypt / decrypt', () => {
     expect(decrypt(encrypt(plain))).toBe(plain);
   });
 });
+
+// ─── Production key guard ─────────────────────────────────────────────────────
+// The module throws at import time under NODE_ENV=production without a real key.
+
+describe('crypto production key guard', () => {
+  const ORIGINAL_NODE_ENV = process.env.NODE_ENV;
+  const ORIGINAL_KEY = process.env.ENCRYPTION_KEY;
+
+  afterAll(() => {
+    process.env.NODE_ENV = ORIGINAL_NODE_ENV;
+    if (ORIGINAL_KEY === undefined) delete process.env.ENCRYPTION_KEY;
+    else process.env.ENCRYPTION_KEY = ORIGINAL_KEY;
+  });
+
+  function load() {
+    jest.resetModules();
+    return require('../../src/services/crypto');
+  }
+
+  it('throws at import in production when ENCRYPTION_KEY is missing', () => {
+    process.env.NODE_ENV = 'production';
+    delete process.env.ENCRYPTION_KEY;
+    expect(load).toThrow(/ENCRYPTION_KEY/);
+  });
+
+  it('throws at import in production when ENCRYPTION_KEY is shorter than 32 bytes', () => {
+    process.env.NODE_ENV = 'production';
+    process.env.ENCRYPTION_KEY = 'too-short';
+    expect(load).toThrow(/at least 32 characters/);
+  });
+
+  it('imports cleanly in production with a valid 32-char key', () => {
+    process.env.NODE_ENV = 'production';
+    process.env.ENCRYPTION_KEY = '0123456789abcdef0123456789abcdef';
+    expect(() => load()).not.toThrow();
+  });
+
+  it('falls back to the dev key outside production', () => {
+    process.env.NODE_ENV = 'test';
+    delete process.env.ENCRYPTION_KEY;
+    expect(() => load()).not.toThrow();
+  });
+});

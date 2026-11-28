@@ -102,12 +102,87 @@ async function _handleSave() {
   } catch(err) { Toast.error(err.message); }
 }
 
+function _tableLabel(t) {
+  return t.schema && t.schema !== 'public' && t.schema !== 'main'
+    ? `${t.schema}.${t.name}`
+    : t.name;
+}
+
+function _tableRef(connection, table) {
+  if (connection.type === 'mysql') return `\`${table.name}\``;
+  if (connection.type === 'sqlite') return `"${table.name}"`;
+  const schema = table.schema || 'public';
+  return `"${schema}"."${table.name}"`;
+}
+
+function _renderTablesPanel(container, connection, tables) {
+  container.replaceChildren();
+  if (!tables.length) {
+    container.appendChild(h('div', { class: 'conn-tables-empty' }, 'No tables found.'));
+    return;
+  }
+
+  container.appendChild(
+    h('div', { class: 'conn-tables-header' }, `Tables (${tables.length})`)
+  );
+  container.appendChild(
+    h('div', { class: 'conn-tables-hint' }, 'Click a table to preview data and query suggestions.')
+  );
+  const list = h('ul', { class: 'conn-tables-menu' });
+  tables.forEach(t => {
+    const label = _tableLabel(t);
+    list.appendChild(
+      h('li', { class: 'conn-tables-menu-item' },
+        h('button', {
+          type: 'button',
+          class: 'conn-table-btn',
+          onClick: () => Events.emit('connection:table-open', { connection, table: t }),
+        },
+          h('span', { class: 'conn-table-name' }, label),
+          h('span', { class: 'conn-table-type' }, t.type || 'table'),
+        ),
+      )
+    );
+  });
+  container.appendChild(list);
+}
+
 async function _test(id) {
   Toast.info('Testing connection...');
   try {
     const res = await ConnectionService.test(id);
     Toast.success(res.message);
+    if (Array.isArray(res.tables)) {
+      const panel = document.getElementById(`conn-tables-${id}`);
+      const conn = _allConns.find(c => c.id === id);
+      if (panel && conn) {
+        _renderTablesPanel(panel, conn, res.tables);
+        panel.classList.remove('hidden');
+        panel.dataset.loaded = 'true';
+      }
+    }
   } catch(err) { Toast.error(err.message); }
+}
+
+async function _showTables(id) {
+  const panel = document.getElementById(`conn-tables-${id}`);
+  const conn = _allConns.find(c => c.id === id);
+  if (!panel || !conn) return;
+
+  if (!panel.classList.contains('hidden') && panel.dataset.loaded === 'true') {
+    panel.classList.add('hidden');
+    return;
+  }
+
+  panel.classList.remove('hidden');
+  panel.replaceChildren(h('div', { class: 'conn-tables-empty' }, 'Loading tables...'));
+  try {
+    const res = await ConnectionService.tables(id);
+    _renderTablesPanel(panel, conn, res.tables || []);
+    panel.dataset.loaded = 'true';
+  } catch(err) {
+    panel.replaceChildren(h('div', { class: 'conn-tables-empty conn-tables-error' }, err.message));
+  }
 }
 
 function _delete(id) {
@@ -170,8 +245,9 @@ export const ConnectionsFeature = {
       _list?.destroy();
       _list = new ConnectionList({
         items$,
-        onTest:   id => _test(id),
-        onDelete: id => _delete(id),
+        onTest:       id => _test(id),
+        onShowTables: id => _showTables(id),
+        onDelete:     id => _delete(id),
       });
       _list.mount(document.getElementById('connections-list'));
       _loadPage();

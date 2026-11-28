@@ -40,7 +40,16 @@ async function addWidget(req, res) {
 }
 
 async function updateWidget(req, res) {
-  const widget = await dashRepo.updateWidget(req.params.id, req.params.widgetId, req.body);
+  const allowed = ['query_id', 'title', 'chart_type', 'chart_config', 'position'];
+  const data = {};
+  for (const key of allowed) {
+    if (Object.prototype.hasOwnProperty.call(req.body, key)) data[key] = req.body[key];
+  }
+  if (Object.keys(data).length === 0) {
+    throw new ValidationError('At least one widget field is required');
+  }
+
+  const widget = await dashRepo.updateWidget(req.params.id, req.params.widgetId, data);
   if (!widget) throw new NotFoundError('Widget not found');
   res.json(widget);
 }
