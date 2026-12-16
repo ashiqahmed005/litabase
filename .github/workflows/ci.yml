@@ -38,6 +38,9 @@ jobs:
       - name: Database permissions, TLS and credential migration
         run: node tests/security-integration.js
 
+      - name: PostgreSQL 14 legacy reader qualification
+        run: LITABASE_TEST_PG=14 node tests/security-integration.js
+
       - name: Production Compose smoke test
         run: sh tests/compose-smoke.sh
 

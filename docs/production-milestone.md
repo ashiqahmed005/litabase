@@ -32,3 +32,17 @@ SQLite uses a disposable child process per statement, with a 96 MiB V8 old space
 Open **Administration** as an admin. Create a one-time invitation, copy the code privately and revoke unused invitations under **Invitations**. Select **Access** on an editor or viewer to manage connections or dashboards respectively. Role changes discard both grant types. Suspension retains grants but invalidates tokens permanently. Sign in again after reactivation. Only a different admin can change an admin account. Removal leaves authored objects ownerless and disables delivery by removed owners.
 
 The **Audit log** shows the last 100 committed role, account, invitation, grant and publication events. PostgreSQL retains older events in admin_events. Restrict database access and define local retention for identifiers and invitation emails. Business SQL, password data and invitation codes are excluded. This log covers these administrative operations only.
+
+## S15 and S19
+
+For bundled PostgreSQL, leave DATABASE_URL and METADATA_TLS unset and provide POSTGRES_PASSWORD. For an external metadata database, set DATABASE_URL to a dedicated PostgreSQL application database with migration rights. Never use an analytics source as this target. Percent-encode URL credentials. Specify METADATA_TLS=verify and optionally METADATA_CA_FILE=/run/litabase-ca/metadata.pem. Mount only trusted CA certificates via docker/ca. The external URL does not move your old metadata. Back up, restore and verify the same encryption key first.
+
+After building frontend/dist and configuring production secrets, start external mode from the repo root. This explicitly skips the service dependencies. A plain compose up will also start the bundled database.
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up --build -d --no-deps backend frontend
+```
+
+The smoke test checks bundled startup and external container configuration without connecting to a real remote service. The integration suite connects to disposable TLS metadata and source databases. Default PostgreSQL 16 passes with a dedicated reader. On PostgreSQL 14, a reader inheriting public schema CREATE is refused. The isolated test removes that grant only in its fixture and verifies that the reader then works. Operators must decide how to scope schema privileges in their own deployments. No application code changes privileges on customer sources.
+
+Run `LITABASE_TEST_PG=14 node backend/tests/security-integration.js` and `node backend/tests/security-integration.js` from the repository root.

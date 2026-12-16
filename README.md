@@ -192,6 +192,8 @@ cd frontend && npm ci && npm run build && cd ..
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 ```
 
+For an external metadata database use the [external deployment instructions](docs/production-milestone.md#s15-and-s19) and start only backend and frontend with `--no-deps`. For the bundled stack, leave DATABASE_URL unset.
+
 Services started:
 
 | Service | Description |

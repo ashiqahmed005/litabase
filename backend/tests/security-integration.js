@@ -14,7 +14,7 @@ async function verify(port, password, cert) {
   Object.assign(process.env, {
     NODE_ENV: 'production', FRONTEND_URL: 'http://localhost',
     JWT_SECRET: random(), ENCRYPTION_KEY: random(), BOOTSTRAP_TOKEN: random(),
-    DOTENV_CONFIG_PATH: '/dev/null', METADATA_TLS: 'disable',
+    DOTENV_CONFIG_PATH: '/dev/null', METADATA_TLS: 'verify', METADATA_CA_FILE: cert,
     DATABASE_URL: `postgresql://postgres:${password}@127.0.0.1:${port}/postgres`,
   });
   const db = require('../src/db');
@@ -63,7 +63,14 @@ async function verify(port, password, cert) {
     delete process.env.SOURCE_CA_FILE;
     await assert.rejects(runQuery(secure, 'SELECT 1'), /self.signed/i);
     process.env.SOURCE_CA_FILE = cert;
+    const version = Number((await db.query('SHOW server_version_num')).rows[0].server_version_num);
+    if (version < 150000) {
+      // Only change this disposable fixture. Never alter a user's source.
+      await assert.rejects(runQuery(secure, 'SELECT 1'), /restricted/);
+      await db.query('REVOKE CREATE ON SCHEMA public FROM PUBLIC');
+    }
     assert.deepEqual((await runQuery(secure, 'SELECT 1')).rows, [[1]]);
+    console.log('Verified TLS and restricted reader on PostgreSQL', version);
     // Check direct and inherited role membership using harmless read requests.
     for (const role of ['pg_execute_server_program', 'pg_write_server_files', 'pg_read_server_files']) {
       await db.query(`GRANT ${role} TO reader`);
@@ -198,7 +205,7 @@ async function testPostgres(dir) {
   execFileSync('openssl', ['req','-x509','-newkey','rsa:2048','-nodes','-days','1',
     '-subj','/CN=localhost','-config',config,'-keyout',key,'-out',cert], {stdio: 'ignore'});
   const id = docker('create', '--rm', '-e', 'POSTGRES_PASSWORD=' + password,
-    '-p', '127.0.0.1::5432', 'postgres:16-alpine', 'sh', '-ec',
+    '-p', '127.0.0.1::5432', process.env.LITABASE_TEST_PG === '14' ? 'postgres:14-alpine' : 'postgres:16-alpine', 'sh', '-ec',
     'chown postgres /tmp/server.key && chmod 600 /tmp/server.key && exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/tmp/server.crt -c ssl_key_file=/tmp/server.key');
   try {
     docker('cp', key, id + ':/tmp/server.key');
@@ -252,7 +259,7 @@ async function main() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'litabase-tls-'));
   try {
     await testPostgres(dir);
-    await testMysql();
+    if (process.env.LITABASE_TEST_PG !== '14') await testMysql();
   } finally {
     fs.rmSync(dir, {recursive:true, force:true});
   }
