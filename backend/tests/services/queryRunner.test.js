@@ -4,12 +4,16 @@
 
 const mockPgClient = {
   connect: jest.fn().mockResolvedValue(undefined),
-  query:   jest.fn(),
+  query: jest.fn(arg => typeof arg === 'string'
+    ? Promise.resolve({ rows: [{ restricted: true }] })
+    : mockPgClient.execute(arg.text)),
+  execute: jest.fn(),
   end:     jest.fn().mockResolvedValue(undefined),
 };
 jest.mock('pg', () => ({ Client: jest.fn(() => mockPgClient) }));
 
 const mockMysqlConn = {
+  query: jest.fn().mockResolvedValue([[{ grants: 'GRANT SELECT ON shop.* TO reader' }]]),
   execute: jest.fn(),
   end:     jest.fn().mockResolvedValue(undefined),
 };
@@ -17,9 +21,10 @@ jest.mock('mysql2/promise', () => ({
   createConnection: jest.fn().mockResolvedValue(mockMysqlConn),
 }));
 
-const mockSqliteStmt = { all: jest.fn() };
+const mockSqliteStmt = { reader: true, readonly: true, all: jest.fn() };
 jest.mock('better-sqlite3', () =>
   jest.fn(() => ({
+    pragma: jest.fn(),
     prepare: jest.fn().mockReturnValue(mockSqliteStmt),
     close:   jest.fn(),
   }))
@@ -48,17 +53,17 @@ describe('runQuery — postgres', () => {
   beforeEach(() => jest.clearAllMocks());
 
   it('connects, queries, and disconnects', async () => {
-    mockPgClient.query.mockResolvedValue({ fields: [{ name: 'id' }], rows: [{ id: 1 }] });
+    mockPgClient.execute.mockResolvedValue({ fields: [{ name: 'id' }], rows: [{ id: 1 }] });
 
     await runQuery(pgConn, 'SELECT 1');
 
     expect(mockPgClient.connect).toHaveBeenCalled();
-    expect(mockPgClient.query).toHaveBeenCalledWith('SELECT 1');
+    expect(mockPgClient.execute).toHaveBeenCalledWith('SELECT 1');
     expect(mockPgClient.end).toHaveBeenCalled();
   });
 
   it('returns formatted { columns, rows, rowCount }', async () => {
-    mockPgClient.query.mockResolvedValue({
+    mockPgClient.execute.mockResolvedValue({
       fields: [{ name: 'id' }, { name: 'name' }],
       rows:   [{ id: 1, name: 'Alice' }],
     });
@@ -71,7 +76,7 @@ describe('runQuery — postgres', () => {
   });
 
   it('calls end() even when query throws', async () => {
-    mockPgClient.query.mockRejectedValue(new Error('query failed'));
+    mockPgClient.execute.mockRejectedValue(new Error('query failed'));
 
     await expect(runQuery(pgConn, 'BAD SQL')).rejects.toThrow('query failed');
     expect(mockPgClient.end).toHaveBeenCalled();
@@ -156,7 +161,7 @@ describe('listColumns', () => {
   beforeEach(() => jest.clearAllMocks());
 
   it('returns normalized postgres column metadata', async () => {
-    mockPgClient.query.mockResolvedValue({
+    mockPgClient.execute.mockResolvedValue({
       fields: [{ name: 'name' }],
       rows: [[
         'id', 'integer', 'int4', false, null, 1, true,
@@ -167,8 +172,8 @@ describe('listColumns', () => {
 
     const result = await listColumns(pgConn, { schema: 'public', table: 'users' });
 
-    expect(mockPgClient.query.mock.calls[0][0]).toContain("table_schema = 'public'");
-    expect(mockPgClient.query.mock.calls[0][0]).toContain("table_name = 'users'");
+    expect(mockPgClient.execute.mock.calls[0][0]).toContain("table_schema = 'public'");
+    expect(mockPgClient.execute.mock.calls[0][0]).toContain("table_name = 'users'");
     expect(result).toEqual([
       {
         name: 'id',
@@ -192,7 +197,7 @@ describe('listColumns', () => {
   });
 
   it('returns null when postgres table has no columns (not found)', async () => {
-    mockPgClient.query.mockResolvedValue({ fields: [], rows: [] });
+    mockPgClient.execute.mockResolvedValue({ fields: [], rows: [] });
     const result = await listColumns(pgConn, { schema: 'public', table: 'missing' });
     expect(result).toBeNull();
   });
@@ -227,4 +232,18 @@ describe('normalizeColumnType', () => {
     expect(normalizeColumnType('timestamp')).toBe('date');
     expect(normalizeColumnType('jsonb')).toBe('json');
   });
+});
+
+it('rejects a privileged PostgreSQL login before submitting the requested statement', async () => {
+  mockPgClient.execute.mockClear();
+  mockPgClient.query.mockResolvedValueOnce({}).mockResolvedValueOnce({ rows: [{ restricted: false }] });
+  await expect(runQuery(pgConn, 'SELECT 1')).rejects.toMatchObject({ statusCode: 403 });
+  expect(mockPgClient.execute).not.toHaveBeenCalled();
+});
+
+it('rejects a MySQL login with write privileges', async () => {
+  mockMysqlConn.execute.mockClear();
+  mockMysqlConn.query.mockResolvedValueOnce([[{ grants: 'GRANT SELECT, UPDATE ON shop.* TO reader' }]]);
+  await expect(runQuery(mysqlConn, 'SELECT 1')).rejects.toMatchObject({ statusCode: 403 });
+  expect(mockMysqlConn.execute).not.toHaveBeenCalled();
 });

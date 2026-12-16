@@ -20,7 +20,7 @@ A lightweight self-hosted BI dashboard inspired from metabase. Connect to your d
 - **Dashboards** — drag-and-drop widget grid with bar, line, pie, scatter, and table charts
 - **Scheduled reports** — cron-based email delivery with HTML + CSV attachments
 - **Role-based access** — Admin / Editor / Viewer permissions
-- **Encrypted credentials** — connection passwords stored with AES-256-CBC
+- **Encrypted credentials** — connection passwords stored with AES-256-GCM
 - **Security hardening** — rate limiting, Helmet headers, strict CORS allowlist, and schema-validated request bodies
 
 ---
@@ -90,7 +90,7 @@ chmod +x dev.sh
   ✓ Backend     http://localhost:3000
   ✓ Postgres    localhost:5432  (app DB)
   ✓ Example DB  localhost:5433  host=localhost port=5433
-                                db=shop user=demo pass=demo
+                                db=shop user=demo_reader pass=demo
   i API proxy   /api → :3000 (via Vite)
 
   Ctrl+C         stop Node processes
@@ -126,13 +126,15 @@ ENCRYPTION_KEY=32-char-secret-key-change-this!!
 
 ### 3 — Register the first user
 
-Open `http://localhost:5173` and register. The **first account becomes admin**; all subsequent registrations default to viewer.
+Open `http://localhost:5173` and register. The first local account becomes admin. Later registrations require an invitation. See [access and upgrade instructions](docs/security-tickets.md).
 
 ---
 
 ## Try the example database
 
-The dev stack includes a pre-seeded PostgreSQL store (`db=shop`, `user=demo`, `pass=demo`, `port=5433`). After starting:
+For a demo volume created before the read-only login was added, apply `example-db/reader.sql` once as the demo database owner.
+
+The dev stack includes a pre-seeded PostgreSQL store (`db=shop`, `user=demo_reader`, `pass=demo`, `port=5433`). After starting:
 
 1. Go to **Connections → New Connection**, enter the credentials above.
 2. Open the **SQL Editor**, select the connection, and run any query.
@@ -174,7 +176,9 @@ Coverage is collected for `js/core/`, `js/framework/`, and `js/ui/`. Feature and
 # Required env vars — set in shell or a .env file at the project root
 export POSTGRES_PASSWORD=<strong-password>
 export JWT_SECRET=<64-char-random-string>
-export ENCRYPTION_KEY=<exactly-32-chars>
+# Generate once on a fresh install and persist securely
+export ENCRYPTION_KEY=$(openssl rand -hex 32)
+export BOOTSTRAP_TOKEN=$(openssl rand -hex 32)
 export FRONTEND_URL=https://your-domain.example.com
 export SMTP_HOST=smtp.example.com
 export SMTP_USER=reports@example.com
@@ -211,7 +215,7 @@ docker pull ghcr.io/your-org/litabase/backend:v1.2.3
 
 ## Security
 
-- **Encrypted credentials** — connection passwords are encrypted with AES-256-CBC; boot fails fast in production if `ENCRYPTION_KEY` is missing or shorter than 32 chars
+- **Encrypted credentials** — connection passwords are encrypted with AES-256-GCM; boot fails fast in production if `ENCRYPTION_KEY` is missing or shorter than 32 chars
 - **Rate limiting** — login/register: 20 per 15 min · query runs: 60/user/min · metadata (tables/columns/test): 120/user/min — all tunable via env
 - **Security headers** — Helmet with a strict Content-Security-Policy (`default-src 'self'`, no framing, no objects)
 - **CORS** — explicit origin allowlist from `FRONTEND_URL`; no wildcard fallback, unknown origins get no CORS headers
@@ -230,17 +234,19 @@ Authorization: Bearer <token>
 
 | Method | Path | Role | Description |
 |---|---|---|---|
-| POST | `/api/auth/register` | — | Register a new user |
+| POST | `/api/auth/register` | — | First admin or invited user |
+| POST | `/api/auth/invitations` | Admin | Issue invitation |
+| PUT | `/api/auth/grants` | Admin | Grant or revoke access |
 | POST | `/api/auth/login` | — | Log in, receive JWT |
 | GET | `/api/auth/me` | Any | Current user profile |
-| GET | `/api/connections` | Any | List connections |
-| POST | `/api/connections` | Admin/Editor | Create connection |
-| POST | `/api/connections/:id/test` | Any | Test connectivity |
-| PUT | `/api/connections/:id` | Admin/Editor | Update connection |
+| GET | `/api/connections` | Admin/Editor | List connections |
+| POST | `/api/connections` | Admin | Create connection |
+| POST | `/api/connections/:id/test` | Admin/Editor | Test connectivity |
+| PUT | `/api/connections/:id` | Admin | Update connection |
 | DELETE | `/api/connections/:id` | Admin | Delete connection |
-| GET | `/api/queries` | Any | List saved queries |
-| GET | `/api/queries/:id` | Any | Get query |
-| POST | `/api/queries/run` | Any | Run ad-hoc SQL |
+| GET | `/api/queries` | Admin/Editor | List saved queries |
+| GET | `/api/queries/:id` | Admin/Editor | Get query |
+| POST | `/api/queries/run` | Admin/Editor | Run ad-hoc SQL |
 | POST | `/api/queries` | Admin/Editor | Save a query |
 | PUT | `/api/queries/:id` | Admin/Editor | Update query |
 | DELETE | `/api/queries/:id` | Admin/Editor | Delete query |
@@ -253,11 +259,11 @@ Authorization: Bearer <token>
 | POST | `/api/dashboards/:id/widgets` | Admin/Editor | Add widget |
 | PUT | `/api/dashboards/:id/widgets/:wid` | Admin/Editor | Update widget |
 | DELETE | `/api/dashboards/:id/widgets/:wid` | Admin/Editor | Remove widget |
-| GET | `/api/schedules` | Any | List schedules |
-| POST | `/api/schedules` | Admin/Editor | Create schedule |
-| PUT | `/api/schedules/:id` | Admin/Editor | Update schedule |
+| GET | `/api/schedules` | Admin | List schedules |
+| POST | `/api/schedules` | Admin | Create schedule |
+| PUT | `/api/schedules/:id` | Admin | Update schedule |
 | DELETE | `/api/schedules/:id` | Admin | Delete schedule |
-| POST | `/api/schedules/:id/run` | Admin/Editor | Trigger manually |
+| POST | `/api/schedules/:id/run` | Admin | Trigger manually |
 | GET | `/api/health` | — | Health check |
 
 ---
@@ -281,7 +287,7 @@ Dependabot opens weekly batched PRs for npm (backend + frontend) and GitHub Acti
 | `DATABASE_URL` | Yes | PostgreSQL connection string |
 | `JWT_SECRET` | Yes | Secret used to sign JWTs |
 | `JWT_EXPIRES_IN` | No | Token expiry (default `7d`) |
-| `ENCRYPTION_KEY` | Yes | Exactly 32 characters, used for AES-256 |
+| `ENCRYPTION_KEY` | Yes | At least 32 bytes, used for AES-256 |
 | `PORT` | No | API listen port (default `3000`) |
 | `NODE_ENV` | No | `development` or `production` |
 | `FRONTEND_URL` | Prod | Allowed browser origin(s) for CORS, comma-separated. **Required in production** — localhost dev origins are allowed automatically |

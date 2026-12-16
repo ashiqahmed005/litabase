@@ -1,3 +1,5 @@
+const { sourceTls, startPostgresRead, startMysqlRead } = require('./sourcePolicy');
+const { ForbiddenError } = require('../errors/AppError');
 const { decrypt } = require('./crypto');
 
 const TABLE_LIST_SQL = {
@@ -171,6 +173,9 @@ async function listColumns(connection, { schema, table }) {
  */
 async function runQuery(connection, sqlText) {
   const { type } = connection;
+  if (['postgres', 'mysql'].includes(type) && (!connection.username || !connection.host)) {
+    throw new ForbiddenError('Explicit source host and read-only login required');
+  }
 
   if (type === 'postgres') {
     return runPostgres(connection, sqlText);
@@ -192,13 +197,14 @@ async function runPostgres(connection, sqlText) {
     database: connection.database_name,
     user: connection.username,
     password,
-    ssl: connection.ssl_enabled ? { rejectUnauthorized: false } : false,
+    ssl: sourceTls(connection.ssl_enabled),
     statement_timeout: 30000, // 30s timeout
   });
 
   await client.connect();
   try {
-    const result = await client.query(sqlText);
+    await startPostgresRead(client);
+    const result = await client.query({ text: sqlText, queryMode: 'extended' });
     return formatResult(result.fields, result.rows);
   } finally {
     await client.end();
@@ -214,11 +220,12 @@ async function runMysql(connection, sqlText) {
     database: connection.database_name,
     user: connection.username,
     password,
-    ssl: connection.ssl_enabled ? {} : undefined,
+    ssl: connection.ssl_enabled ? { ...sourceTls(true), verifyIdentity: true } : undefined,
     connectTimeout: 10000,
   });
 
   try {
+    await startMysqlRead(conn);
     const [rows, fields] = await conn.execute(sqlText);
     return formatResult(fields, rows);
   } finally {
@@ -229,9 +236,11 @@ async function runMysql(connection, sqlText) {
 async function runSqlite(connection, sqlText) {
   const Database = require('better-sqlite3');
   // For SQLite, database_name is the file path
-  const db = new Database(connection.database_name, { readonly: false, timeout: 30000 });
+  const db = new Database(connection.database_name, { readonly: true, fileMustExist: true, timeout: 30000 });
   try {
+    db.pragma('query_only = ON');
     const stmt = db.prepare(sqlText);
+    if (!stmt.reader || !stmt.readonly) throw new ForbiddenError('Only SQLite read queries are allowed');
     const rows = stmt.all();
     const columns = rows.length > 0 ? Object.keys(rows[0]).map(name => ({ name })) : [];
     return formatResult(columns, rows);

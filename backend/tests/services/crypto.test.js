@@ -1,7 +1,7 @@
 // Set a fixed key before the module loads so the IIFE picks it up
 process.env.ENCRYPTION_KEY = 'test-key-exactly-32-chars-xxxxxx';
 
-const { encrypt, decrypt } = require('../../src/services/crypto');
+const { encrypt, decrypt, upgradeCredential } = require('../../src/services/crypto');
 
 describe('encrypt / decrypt', () => {
   it('round-trips a plaintext string', () => {
@@ -14,11 +14,22 @@ describe('encrypt / decrypt', () => {
     expect(encrypt(plain)).not.toBe(encrypt(plain));
   });
 
-  it('stores IV and ciphertext separated by a colon', () => {
-    const parts = encrypt('test').split(':');
-    expect(parts).toHaveLength(2);
-    // IV is 16 bytes = 32 hex chars
-    expect(parts[0]).toHaveLength(32);
+  it('rejects altered authentication tags', () => {
+    const value = encrypt('test');
+    expect(value).toMatch(/^v2:/);
+    expect(() => decrypt(value.slice(0, -1) + (value.endsWith('0') ? '1' : '0'))).toThrow();
+  });
+
+  it('upgrades legacy CBC once and disallows it at runtime', () => {
+    const crypto = require('crypto');
+    const iv = crypto.randomBytes(16);
+    const cipher = crypto.createCipheriv('aes-256-cbc', Buffer.from(process.env.ENCRYPTION_KEY), iv);
+    const legacy = iv.toString('hex') + ':' + cipher.update('päss', 'utf8', 'hex') + cipher.final('hex');
+    expect(() => decrypt(legacy)).toThrow();
+    const upgraded = upgradeCredential(legacy);
+    expect(decrypt(upgraded)).toBe('päss');
+    expect(upgradeCredential(upgraded)).toBe(upgraded);
+    expect(() => upgradeCredential('bad')).toThrow();
   });
 
   it('preserves special characters and unicode', () => {
