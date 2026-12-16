@@ -19,3 +19,28 @@ it('opens existing SQLite data read-only and refuses to create missing files', a
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it('isolates expensive work, cancels and rejects clipped results without losing metadata', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'litabase-worker-'));
+  const conn = { type: 'sqlite', database_name: path.join(dir,'sample.db') };
+  const db = new Database(conn.database_name);
+  db.exec('CREATE TABLE sample(id INTEGER PRIMARY KEY, label TEXT NOT NULL)');
+  db.close();
+  const slow = 'WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<50000000) SELECT sum(i) FROM n';
+  try {
+    const controller = new AbortController();
+    const query = runQuery(conn, slow, { signal: controller.signal });
+    setTimeout(() => controller.abort(), 150);
+    await expect(query).rejects.toMatchObject({ statusCode: 499 });
+    await expect(runQuery(conn, slow, { timeoutMs: 150 })).rejects.toMatchObject({ statusCode: 504 });
+    await expect(runQuery(conn, slow.replace('sum(i)', 'i'))).rejects.toMatchObject({ statusCode: 413 });
+    const result = await runQuery(conn, 'SELECT id, label FROM sample');
+    expect(result).toEqual({columns:['id','label'],rows:[],rowCount:0});
+    const { listColumns } = require('../../src/services/queryRunner');
+    const cols = await listColumns(conn, {table: 'sample'});
+    expect(cols[0]).toMatchObject({name:'id',is_primary_key:true});
+    expect(cols[1]).toMatchObject({name:'label',nullable:false});
+  } finally {
+    fs.rmSync(dir, {recursive:true,force:true});
+  }
+});

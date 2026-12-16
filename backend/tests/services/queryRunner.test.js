@@ -21,15 +21,6 @@ jest.mock('mysql2/promise', () => ({
   createConnection: jest.fn().mockResolvedValue(mockMysqlConn),
 }));
 
-const mockSqliteStmt = { reader: true, readonly: true, all: jest.fn() };
-jest.mock('better-sqlite3', () =>
-  jest.fn(() => ({
-    pragma: jest.fn(),
-    prepare: jest.fn().mockReturnValue(mockSqliteStmt),
-    close:   jest.fn(),
-  }))
-);
-
 // Set encryption key so crypto.js doesn't throw
 process.env.ENCRYPTION_KEY = 'test-key-exactly-32-chars-xxxxxx';
 
@@ -122,32 +113,6 @@ describe('runQuery — mysql', () => {
 
 // ─── SQLite ───────────────────────────────────────────────────────────────────
 
-describe('runQuery — sqlite', () => {
-  beforeEach(() => jest.clearAllMocks());
-
-  it('prepares and runs the statement', async () => {
-    mockSqliteStmt.all.mockReturnValue([{ id: 1, val: 'a' }]);
-
-    const result = await runQuery(sqliteConn, 'SELECT * FROM t');
-
-    expect(mockSqliteStmt.all).toHaveBeenCalled();
-    expect(result.columns).toEqual(['id', 'val']);
-    expect(result.rows).toEqual([[1, 'a']]);
-  });
-
-  it('returns empty columns and rows for an empty result set', async () => {
-    mockSqliteStmt.all.mockReturnValue([]);
-
-    const result = await runQuery(sqliteConn, 'SELECT * FROM t WHERE 1=0');
-
-    expect(result.columns).toEqual([]);
-    expect(result.rows).toEqual([]);
-    expect(result.rowCount).toBe(0);
-  });
-});
-
-// ─── Unsupported type ────────────────────────────────────────────────────────
-
 describe('runQuery — unsupported type', () => {
   it('throws for an unknown connection type', async () => {
     await expect(runQuery({ type: 'oracle' }, 'SELECT 1'))
@@ -200,22 +165,6 @@ describe('listColumns', () => {
     mockPgClient.execute.mockResolvedValue({ fields: [], rows: [] });
     const result = await listColumns(pgConn, { schema: 'public', table: 'missing' });
     expect(result).toBeNull();
-  });
-
-  it('returns sqlite column metadata and primary key flags', async () => {
-    mockSqliteStmt.all
-      .mockReturnValueOnce([{ 0: 'users' }])
-      .mockReturnValueOnce([
-        { 0: 0, 1: 'id', 2: 'INTEGER', 3: 1, 4: null, 5: 1 },
-        { 0: 1, 1: 'name', 2: 'TEXT', 3: 0, 4: null, 5: 0 },
-      ]);
-
-    const result = await listColumns(sqliteConn, { table: 'users' });
-
-    expect(result).toEqual([
-      { name: 'id', data_type: 'INTEGER', normalized_type: 'number', nullable: false, default: null, ordinal_position: 1, is_primary_key: true },
-      { name: 'name', data_type: 'TEXT', normalized_type: 'string', nullable: true, default: null, ordinal_position: 2, is_primary_key: false },
-    ]);
   });
 
   it('rejects unsafe identifiers', async () => {

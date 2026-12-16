@@ -20,3 +20,9 @@ Review branches in order. Each ticket below includes the release check. No rollo
 Every widget pins a revision when created or when its query changes. Migration pins existing widgets once. SQL, name and connection reference are versioned. Live table data and connection configuration are not frozen. Admins can choose **Revisions** from a widget menu to inspect SQL and publish a new or older revision. Publishing is per widget. Use matching chart columns. The API accepts widget_id for an exact result. Legacy viewer calls without an ID fail if more than one revision is accessible.
 
 Editor owners can change their drafts. Only administrators may change the layout or widgets of a dashboard with a share or schedule. Editors cannot delete a query still in use. Admin deletion of a query removes its widgets and revisions. Back up metadata before upgrading. Keep the application and schema versions together.
+
+## S13 and S20
+
+The SQL editor Run button changes to Cancel during execution. Disconnecting cancels active query work. Each API process admits two concurrent source queries per user and sixteen overall. The scheduler shares a separate two-slot budget. Saturation returns 429. Each source query has a 30-second budget with separate connection teardown time. Network database cancellation uses a short-lived second connection as the same reader. Allow headroom in connection quotas. Monitor source activity if the network is unavailable during cancellation.
+
+SQLite uses a disposable child process per statement, with a 96 MiB V8 old space setting and a 64 MiB SQLite heap limit. These are allocator limits, not a hard OS memory quota. It rejects oversized output (over 5,000 rows or approximately 5 MiB) instead of returning partial analytics. Network driver results remain buffered.

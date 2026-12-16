@@ -75,6 +75,9 @@ async function verify(port, password, cert) {
     await db.query('GRANT nested_reader TO reader');
     await assert.rejects(runQuery(secure, 'SELECT 1'), /restricted/);
     await db.query('REVOKE nested_reader FROM reader');
+    await assert.rejects(runQuery(secure, 'SELECT pg_sleep(10)', { timeoutMs: 500 }), { statusCode: 504 });
+    const running = await db.query("SELECT 1 FROM pg_stat_activity WHERE usename='reader' AND state='active' AND query LIKE '%pg_sleep%'");
+    assert.equal(running.rowCount, 0);
     const adhoc = token => api('post', 'queries/run', token).send({ connection_id, sql: 'SELECT 42' });
     await adhoc(viewer).expect(403);
     await adhoc(editor).expect(403);
@@ -206,6 +209,8 @@ async function testMysql() {
     const source = { type: 'mysql', host: '127.0.0.1', port, username: 'reader', database_name: 'shop',
       password_encrypted: require('../src/services/crypto').encrypt(password) };
     assert.deepEqual((await runQuery(source, 'SELECT 42')).rows, [[42]]);
+    await assert.rejects(runQuery(source, 'SELECT SLEEP(10)', { timeoutMs: 500 }), { statusCode: 504 });
+    assert.equal(docker('exec',id,...client,"SELECT ID FROM information_schema.processlist WHERE USER='reader' AND INFO LIKE '%SLEEP%'"), '');
     docker('exec',id,...client,"GRANT UPDATE ON shop.* TO 'reader'@'%'");
     await assert.rejects(runQuery(source, 'SELECT 42'), /SELECT-only/);
     console.log('MariaDB read-only checks passed.');
