@@ -23,7 +23,9 @@ const queryGrant = (id, { requireOwner = false } = {}) => editorCheck(
    WHERE g.user_id=$1 AND q.id=$2 ${requireOwner ? 'AND q.created_by=$1' : ''}`, id
 );
 const dashboardOwner = editorCheck(
-  'SELECT 1 FROM dashboards WHERE created_by=$1 AND id=$2', req => req.params.id
+  `SELECT 1 FROM dashboards WHERE created_by=$1 AND id=$2
+   AND NOT EXISTS (SELECT 1 FROM dashboard_grants WHERE dashboard_id=$2)
+   AND NOT EXISTS (SELECT 1 FROM schedules WHERE dashboard_id=$2)`, req => req.params.id
 );
 
 module.exports = { sourceGrant, queryGrant, dashboardOwner };

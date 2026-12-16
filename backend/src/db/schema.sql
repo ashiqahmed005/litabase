@@ -92,3 +92,51 @@ CREATE TABLE IF NOT EXISTS connection_grants (
   PRIMARY KEY (user_id, connection_id)
 );
 CREATE INDEX IF NOT EXISTS widgets_query_dashboard ON widgets(query_id, dashboard_id);
+
+-- S12. Preserve the SQL, source and label of each revision. The application
+-- only appends revisions. Publishing changes a widget pointer, not the draft.
+CREATE TABLE IF NOT EXISTS query_revisions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  query_id UUID NOT NULL REFERENCES queries(id) ON DELETE CASCADE,
+  revision INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  sql_text TEXT NOT NULL,
+  connection_id UUID REFERENCES connections(id) ON DELETE RESTRICT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE(query_id, revision),
+  UNIQUE(query_id, id)
+);
+CREATE OR REPLACE FUNCTION capture_query_revision() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO query_revisions(query_id, revision, name, sql_text, connection_id)
+    SELECT NEW.id, COALESCE(MAX(revision),0)+1, NEW.name, NEW.sql_text, NEW.connection_id
+    FROM query_revisions WHERE query_id=NEW.id;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS query_revision_capture ON queries;
+CREATE TRIGGER query_revision_capture AFTER INSERT OR UPDATE OF name,sql_text,connection_id
+  ON queries FOR EACH ROW EXECUTE FUNCTION capture_query_revision();
+
+INSERT INTO query_revisions(query_id,revision,name,sql_text,connection_id)
+  SELECT id,1,name,sql_text,connection_id FROM queries
+  ON CONFLICT(query_id,revision) DO NOTHING;
+ALTER TABLE widgets ADD COLUMN IF NOT EXISTS revision_id UUID;
+UPDATE widgets w SET revision_id=r.id FROM query_revisions r
+  WHERE w.revision_id IS NULL AND r.query_id=w.query_id AND r.revision=1;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='widgets'::regclass AND conname='widget_revision') THEN
+    ALTER TABLE widgets ADD CONSTRAINT widget_revision FOREIGN KEY(query_id,revision_id)
+      REFERENCES query_revisions(query_id,id) ON DELETE CASCADE;
+  END IF;
+END $$;
+CREATE OR REPLACE FUNCTION pin_widget_revision() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP='INSERT' OR OLD.query_id IS DISTINCT FROM NEW.query_id THEN
+    SELECT id INTO STRICT NEW.revision_id FROM query_revisions WHERE query_id=NEW.query_id
+      ORDER BY revision DESC LIMIT 1;
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS widget_revision_pin ON widgets;
+CREATE TRIGGER widget_revision_pin BEFORE INSERT OR UPDATE OF query_id ON widgets
+  FOR EACH ROW EXECUTE FUNCTION pin_widget_revision();

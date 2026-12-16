@@ -40,7 +40,7 @@ async function findWidgetsForDashboard(dashboardId) {
   const { rows } = await db.query(
     `SELECT w.*, q.sql_text, q.name AS query_name, c.*
      FROM widgets w
-     JOIN queries q ON q.id = w.query_id
+     JOIN query_revisions q ON q.id = w.revision_id
      JOIN connections c ON c.id = q.connection_id
      WHERE w.dashboard_id = $1`,
     [dashboardId]

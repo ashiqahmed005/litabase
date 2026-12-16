@@ -1,0 +1,37 @@
+const db = require('../db');
+
+async function history(dashboard, widget) {
+  const { rows } = await db.query(
+    `SELECT r.id,r.revision,r.name,r.sql_text,r.created_at,c.name AS source,
+       r.id=w.revision_id AS published
+     FROM widgets w JOIN query_revisions r ON r.query_id=w.query_id
+     JOIN connections c ON c.id=r.connection_id
+     WHERE w.dashboard_id=$1 AND w.id=$2 ORDER BY r.revision DESC`, [dashboard, widget]);
+  return rows;
+}
+
+async function publish(dashboard, widget, revision, expected) {
+  const { rows } = await db.query(
+    `UPDATE widgets w SET revision_id=r.id
+     FROM query_revisions r WHERE w.dashboard_id=$1 AND w.id=$2 AND r.id=$3
+       AND w.revision_id=$4 AND r.query_id=w.query_id RETURNING w.revision_id`,
+    [dashboard, widget, revision, expected]);
+  return rows[0];
+}
+
+// Legacy clients omit widget ID. Never guess between different publications.
+async function resolve(queryId, widgetId, user) {
+  const { rows } = await db.query(
+    `SELECT DISTINCT r.id AS revision_id, r.sql_text, c.*
+     FROM widgets w JOIN query_revisions r ON r.id=w.revision_id
+     JOIN connections c ON c.id=r.connection_id JOIN dashboards d ON d.id=w.dashboard_id
+     WHERE w.query_id=$1 AND ($2::uuid IS NULL OR w.id=$2)
+       AND ($3='admin' OR ($3='viewer' AND EXISTS (
+         SELECT 1 FROM dashboard_grants WHERE dashboard_id=d.id AND user_id=$4
+       )) OR ($3='editor' AND d.created_by=$4 AND EXISTS (
+         SELECT 1 FROM connection_grants WHERE connection_id=c.id AND user_id=$4
+       ))) LIMIT 2`, [queryId, widgetId, user.role, user.id]);
+  return rows.length === 1 ? rows[0] : null;
+}
+
+module.exports = { history, publish, resolve };

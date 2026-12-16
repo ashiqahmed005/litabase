@@ -6,7 +6,7 @@ function scope(user, param) {
   }
   if (user?.role === 'editor') {
     return `d.created_by=${param} AND NOT EXISTS (
-      SELECT 1 FROM widgets w JOIN queries q ON w.query_id=q.id
+      SELECT 1 FROM widgets w JOIN query_revisions q ON w.revision_id=q.id
       WHERE w.dashboard_id=d.id AND NOT EXISTS (
         SELECT 1 FROM connection_grants WHERE user_id=${param} AND connection_id=q.connection_id
       )
@@ -42,9 +42,10 @@ async function findWithWidgets(id, user) {
   const [dashResult, widgetResult] = await Promise.all([
     db.query(`SELECT d.* FROM dashboards d WHERE d.id = $1 ${access ? 'AND ' + access : ''}`, args),
     db.query(
-      `SELECT w.*, q.name AS query_name${user?.role === 'viewer' ? '' : ', q.sql_text'}
+      `SELECT w.*, q.name AS query_name${user?.role === 'viewer' ? '' : ', q.sql_text, q.connection_id, c.type AS connection_type'}
        FROM widgets w JOIN dashboards d ON d.id=w.dashboard_id
-       LEFT JOIN queries q ON q.id = w.query_id
+       LEFT JOIN query_revisions q ON q.id = w.revision_id
+       LEFT JOIN connections c ON c.id=q.connection_id
        WHERE w.dashboard_id = $1 ${access ? 'AND ' + access : ''}
        ORDER BY w.created_at ASC`,
       args

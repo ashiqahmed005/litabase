@@ -63,8 +63,10 @@ async function update(id, { name, description, sql_text, connection_id }) {
   return rows[0] ?? null;
 }
 
-async function remove(id) {
-  await db.query('DELETE FROM queries WHERE id = $1', [id]);
+async function remove(id, admin = false) {
+  const guard = admin ? '' : 'AND NOT EXISTS (SELECT 1 FROM widgets WHERE query_id=$1)';
+  const result = await db.query(`DELETE FROM queries WHERE id = $1 ${guard}`, [id]);
+  return result.rowCount > 0;
 }
 
 module.exports = { findAll, findById, findWithConnection, create, update, remove };

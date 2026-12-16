@@ -1,5 +1,6 @@
 // ===== Widgets Feature =====
 // Responsibility: render, load, add, and delete widgets within a dashboard.
+import { reviewRevision } from './publication.js';
 import { signal } from '../framework/signal.js';
 import { Store } from '../core/store.js';
 import { Router } from '../core/router.js';
@@ -95,9 +96,7 @@ function _drilldownSql(baseSql, xCol, label, dialect = 'postgres') {
 }
 
 async function _openWidgetDrilldown(widget, point) {
-  let query;
-  try { query = await QueryService.get(widget.query_id); }
-  catch (err) { return Toast.error(err.message); }
+  const query = widget;
 
   const detail = h('div', { class: 'drilldown-detail' },
     h('div', { class: 'drilldown-row' }, h('strong', {}, 'Widget: '), widget.title || widget.query_name || 'Widget'),
@@ -177,7 +176,7 @@ async function _loadWidgetData(widget, chartsMap) {
     }
   };
   try {
-    const result = await QueryService.runSaved(widget.query_id);
+    const result = await QueryService.runSaved(widget.query_id, widget.id);
     if (!widget.chart_type || widget.chart_type === 'table') {
       container.className = 'widget-content widget-table-wrap';
       Charts.renderTable(container, result.columns, result.rows);
@@ -381,6 +380,10 @@ export const WidgetsFeature = {
     _widgetGrid = new WidgetGrid({
       readOnly: Store.getUser()?.role === 'viewer',
       widgets$,
+      onReview: Store.getUser()?.role === 'admin' ? widget => reviewRevision(widget, async () => {
+        const dash = await DashboardService.get(widget.dashboard_id);
+        if (Store.getDashboardId() === widget.dashboard_id) this.render(dash.widgets);
+      }) : null,
       onDelete:   id => _delete(id),
       onEdit:     widget => _openWidgetModal(widget),
       onRefresh:  id => _widgetGrid?.refreshWidget(id),
