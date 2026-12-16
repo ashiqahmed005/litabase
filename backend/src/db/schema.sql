@@ -140,3 +140,14 @@ END $$;
 DROP TRIGGER IF EXISTS widget_revision_pin ON widgets;
 CREATE TRIGGER widget_revision_pin BEFORE INSERT OR UPDATE OF query_id ON widgets
   FOR EACH ROW EXECUTE FUNCTION pin_widget_revision();
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS suspended BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS admin_events (
+  id BIGSERIAL PRIMARY KEY,
+  happened_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  actor UUID NOT NULL,
+  action TEXT NOT NULL,
+  target TEXT NOT NULL,
+  detail TEXT NOT NULL DEFAULT ''
+);

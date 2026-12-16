@@ -78,7 +78,7 @@ async function markLastRun(id) {
 async function hasAdminOwner(id) {
   const { rows } = await db.query(
     `SELECT 1 FROM schedules s JOIN users u ON u.id=s.created_by
-     WHERE s.id=$1 AND u.role='admin'`, [id]
+     WHERE s.id=$1 AND u.role='admin' AND NOT u.suspended`, [id]
   );
   return rows.length > 0;
 }

@@ -142,6 +142,35 @@ async function verify(port, password, cert) {
     await adhoc(editor).expect(403);
     await api('get', 'dashboards/' + dash, editor).expect(404);
 
+    await api('get', 'admin', viewer).expect(403);
+    await api('get', 'admin', editor).expect(403);
+    const roster = (await api('get', 'admin', admin).expect(200)).body;
+    assert.equal(roster.events.filter(e => e.action === 'publish').length, 2);
+    assert.doesNotMatch(JSON.stringify(roster), /password_hash|password_encrypted|sql_text|digest/);
+    const me = roster.accounts.find(u => u.role === 'admin');
+    const member = roster.accounts.find(u => u.role === 'viewer');
+    await api('delete', 'admin/users/' + me.id.toUpperCase(), admin).expect(403);
+    const updateUser = body => api('put', 'admin/users/' + member.id, admin).send(body).expect(204);
+    const login = () => api('post', 'auth/login').send({ email: member.email, password });
+    await updateUser({action:'suspend'});
+    await api('get','auth/me',viewer).expect(401);
+    await login().expect(401);
+    await updateUser({action:'resume'});
+    await api('get','auth/me',viewer).expect(401);
+    const renewed = (await login().expect(200)).body.token;
+    await grant('viewer','dashboard',dash,true);
+    await updateUser({action:'role',role:'editor'});
+    await api('get','auth/me',renewed).expect(401);
+    assert.equal((await api('get','admin',admin).expect(200)).body.grants.length,0);
+    const changed = (await login().expect(200)).body;
+    assert.equal(changed.user.role,'editor');
+    await api('delete','admin/users/' + member.id,admin).expect(204);
+    await api('get','auth/me',changed.token).expect(401);
+    const pending = {email:'pending@example.org',role:'viewer'};
+    const code = (await api('post','auth/invitations',admin).send(pending).expect(201)).body.code;
+    await api('post','admin/invitations/revoke',admin).send({email:pending.email}).expect(204);
+    await register(pending.email,code).expect(403);
+
     const iv = crypto.randomBytes(16);
     const cipher = crypto.createCipheriv('aes-256-cbc', Buffer.from(process.env.ENCRYPTION_KEY.slice(0,32)), iv);
     const legacy = iv.toString('hex') + ':' + cipher.update(password, 'utf8', 'hex') + cipher.final('hex');

@@ -10,8 +10,8 @@ async function history(dashboard, widget) {
   return rows;
 }
 
-async function publish(dashboard, widget, revision, expected) {
-  const { rows } = await db.query(
+async function publish(dashboard, widget, revision, expected, client) {
+  const { rows } = await client.query(
     `UPDATE widgets w SET revision_id=r.id
      FROM query_revisions r WHERE w.dashboard_id=$1 AND w.id=$2 AND r.id=$3
        AND w.revision_id=$4 AND r.query_id=w.query_id RETURNING w.revision_id`,

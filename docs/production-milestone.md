@@ -26,3 +26,9 @@ Editor owners can change their drafts. Only administrators may change the layout
 The SQL editor Run button changes to Cancel during execution. Disconnecting cancels active query work. Each API process admits two concurrent source queries per user and sixteen overall. The scheduler shares a separate two-slot budget. Saturation returns 429. Each source query has a 30-second budget with separate connection teardown time. Network database cancellation uses a short-lived second connection as the same reader. Allow headroom in connection quotas. Monitor source activity if the network is unavailable during cancellation.
 
 SQLite uses a disposable child process per statement, with a 96 MiB V8 old space setting and a 64 MiB SQLite heap limit. These are allocator limits, not a hard OS memory quota. It rejects oversized output (over 5,000 rows or approximately 5 MiB) instead of returning partial analytics. Network driver results remain buffered.
+
+## S14, S16, S17 and S18
+
+Open **Administration** as an admin. Create a one-time invitation, copy the code privately and revoke unused invitations under **Invitations**. Select **Access** on an editor or viewer to manage connections or dashboards respectively. Role changes discard both grant types. Suspension retains grants but invalidates tokens permanently. Sign in again after reactivation. Only a different admin can change an admin account. Removal leaves authored objects ownerless and disables delivery by removed owners.
+
+The **Audit log** shows the last 100 committed role, account, invitation, grant and publication events. PostgreSQL retains older events in admin_events. Restrict database access and define local retention for identifiers and invitation emails. Business SQL, password data and invitation codes are excluded. This log covers these administrative operations only.

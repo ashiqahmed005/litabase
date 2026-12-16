@@ -1,0 +1,148 @@
+import { h } from '../core/dom.js';
+import { Http } from '../core/http.js';
+import { Router } from '../core/router.js';
+import { Store } from '../core/store.js';
+import { Modal } from '../ui/modal.js';
+import { Toast } from '../ui/toast.js';
+
+const views = ['Members', 'Invitations', 'Audit log'];
+let selected = 'Members';
+let snapshot;
+let generation = 0;
+
+function button(label, onClick, style = 'secondary') {
+  return h('button', { type:'button', class:'btn btn-sm btn-' + style, onClick }, label);
+}
+function row(title, detail, ...controls) {
+  return h('div', {class:'admin-row'}, h('div', {}, h('strong', {}, title),
+    h('div', {class:'admin-meta'}, detail)), h('div', {class:'admin-actions'}, controls));
+}
+function roles(value, label, withAdmin = false) {
+  const values = withAdmin ? ['viewer','editor','admin'] : ['viewer','editor'];
+  const select = h('select', {class:'select','aria-label':label}, values.map(role =>
+    h('option', {value:role}, role[0].toUpperCase() + role.slice(1))));
+  select.value = value;
+  return select;
+}
+
+async function change(request) {
+  try {
+    await request();
+    await load();
+    Toast.success('Access updated');
+  } catch (error) { Toast.error(error.message); }
+}
+
+function invite() {
+  const email = h('input', {type:'email',class:'form-input',required:'',id:'invite-email'});
+  const role = roles('viewer','Invitation role');
+  const submit = h('button', {class:'btn btn-primary',type:'submit'}, 'Create invitation');
+  const error = h('p', {role:'alert'});
+  const form = h('form', {class:'form', onSubmit: async event => {
+    event.preventDefault();
+    submit.disabled = true;
+    try {
+      const result = await Http.post('/auth/invitations', {email:email.value.trim(),role:role.value});
+      form.replaceChildren(h('p', {}, 'Send this code privately to ', email.value.trim(),
+        '. It expires in 24 hours and cannot be displayed again.'),
+      h('code', {class:'admin-code'}, result.code),
+      button('Copy code', async () => {
+        try { await navigator.clipboard.writeText(result.code); Toast.success('Copied'); }
+        catch { error.textContent = 'Select the code and copy it manually.'; }
+      }), error, button('Done', Modal.close));
+      document.getElementById('modal').addEventListener('close', () => form.replaceChildren(), {once:true});
+      selected = 'Invitations';
+      await load();
+    } catch (err) { error.textContent = err.message; submit.disabled = false; }
+  } }, h('label', {for:'invite-email'}, 'Email address'), email, role,
+  h('p', {class:'admin-meta'}, 'Creating a new code replaces any previous invitation. No email will be sent.'), error, submit);
+  Modal.open('Invite member', form);
+}
+
+function grants(user) {
+  const resource = user.role === 'viewer' ? 'dashboard' : 'connection';
+  const resources = snapshot.resources.filter(item => item.resource === resource);
+  const items = resources.map(item => {
+    const enabled = snapshot.grants.some(g => g.user_id === user.id && g.id === item.id && g.resource === resource);
+    return row(item.name, enabled ? 'Granted' : 'No access', button(enabled ? 'Revoke' : 'Grant', () => {
+      Modal.close();
+      change(() => Http.put('/auth/grants', { email:user.email, resource, id:item.id, enabled:!enabled }));
+    }, enabled ? 'danger' : 'primary'));
+  });
+  Modal.open('Access for ' + user.email, h('div', {class:'form'},
+    h('p', {}, resource === 'dashboard' ? 'Viewers can see the full results of pinned widgets.'
+      : 'Editors can run SQL on granted connections. Check the source login permissions.'),
+    items.length ? items : h('p', {}, 'No resources available.')));
+}
+
+function member(user) {
+  const detail = user.email + (user.suspended ? ' · Suspended' : ' · Active');
+  if (user.id === Store.getUser().id) return row(user.name, detail, 'You · Administrator');
+  const role = roles(user.role, 'Role for ' + user.email, true);
+  const path = '/admin/users/' + user.id;
+  function confirm(action, title, message) {
+    const payload = action === 'role' ? { action, role:role.value } : {action};
+    Modal.confirm({ title, message, onConfirm: () =>
+      change(() => action === 'remove' ? Http.delete(path) : Http.put(path, payload)) });
+  }
+  const save = button('Save role', () => confirm('role', 'Change role for ' + user.email + '?',
+    'Change to ' + role.value + ', sign out existing sessions and clear all previous grants.'));
+  save.disabled = true;
+  role.addEventListener('change', () => { save.disabled = role.value === user.role; });
+  const action = user.suspended ? 'Resume' : 'Suspend';
+  return row(user.name, detail, role, save,
+    user.role === 'admin' ? null : button('Access', () => grants(user)),
+    button(action, () => confirm(action.toLowerCase(), action + ' ' + user.email + '?',
+      'The member must sign in again. Paused schedules require manual reactivation.')),
+    button('Remove', () => confirm('remove', 'Remove ' + user.email + '?',
+      'This permanently deletes the account and grants. Saved objects remain without their owner.'), 'danger'));
+}
+
+function render() {
+  const { accounts, invites, events } = snapshot;
+  const tabs = document.getElementById('admin-tabs');
+  tabs.replaceChildren(...views.map(view => {
+    const el = button(view, () => { selected = view; render(); });
+    el.setAttribute('aria-pressed', String(selected === view));
+    return el;
+  }));
+  let items, summary;
+  if (selected === 'Members') {
+    summary = accounts.length + ' members · Manage roles and access to dashboards or connections.';
+    items = accounts.map(member);
+  } else if (selected === 'Invitations') {
+    summary = 'Pending invitations · Only active codes appear here.';
+    items = invites.map(i => row(i.email, i.role + ' · Expires ' + new Date(i.expires_at).toLocaleString(),
+      button('Revoke', () => change(() => Http.post('/admin/invitations/revoke', { email:i.email })), 'danger')));
+  } else {
+    summary = 'Latest 100 administrative changes · Times shown in your local timezone.';
+    items = events.map(e => row(e.action + ' · ' + (e.actor_email || e.actor),
+      [e.target,e.detail].filter(Boolean).join(' · '), new Date(e.happened_at).toLocaleString()));
+  }
+  document.getElementById('admin-content').replaceChildren(
+    h('p', {class:'admin-summary'}, summary), h('div', {class:'admin-list'},
+      items.length ? items : row('Nothing here yet', '')));
+}
+
+async function load() {
+  const current = ++generation;
+  const target = document.getElementById('admin-content');
+  target.textContent = 'Loading…';
+  document.getElementById('admin-tabs').replaceChildren();
+  try {
+    const data = await Http.get('/admin');
+    if (current !== generation || Store.getUser()?.role !== 'admin') return;
+    snapshot = data;
+    render();
+  } catch (error) { target.textContent = error.message; }
+}
+
+export const AdminFeature = {
+  init() {
+    Router.onEnter('admin', () => {
+      if (Store.getUser()?.role !== 'admin') return Router.navigate('dashboards', { replace:true });
+      load();
+    });
+    document.getElementById('invite-member').addEventListener('click', invite);
+  },
+};

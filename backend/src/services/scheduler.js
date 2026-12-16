@@ -58,6 +58,7 @@ async function runSchedule(schedule) {
       }
     }
 
+    if (!await scheduleRepo.hasAdminOwner(schedule.id)) return;
     await sendReport({
       to:      schedule.recipients,
       subject: `Report: ${schedule.name}`,

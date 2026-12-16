@@ -11,7 +11,7 @@ function authenticate(req, res, next) {
   try {
     const payload = jwt.verify(token, process.env.JWT_SECRET);
     return users.findById(payload.id).then(user => {
-      if (!user || !['admin', 'editor', 'viewer'].includes(user.role)) {
+      if (!user || user.suspended || (payload.version ?? 0) !== (user.session_version ?? 0) || !['admin', 'editor', 'viewer'].includes(user.role)) {
         return res.status(401).json({ error: 'Account unavailable' });
       }
       req.user = user;
