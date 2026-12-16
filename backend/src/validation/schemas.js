@@ -10,7 +10,18 @@ const name = Joi.string().trim().min(1).max(120);
 const shortText = Joi.string().trim().allow('').max(500);
 
 // ── Auth ──────────────────────────────────────────────────────────────────────
+const invite = Joi.object({
+  email: Joi.string().trim().email().max(200).required(),
+  role: Joi.string().valid('viewer', 'editor').required(),
+}).required();
+const grant = Joi.object({
+  email: Joi.string().trim().email().max(200).required(),
+  resource: Joi.string().valid('dashboard', 'connection').required(),
+  id: uuid.required(),
+  enabled: Joi.boolean().required(),
+}).required();
 const register = Joi.object({
+  code: Joi.string().max(256),
   name: name.required(),
   email: Joi.string().trim().email().max(200).required(),
   password: Joi.string().min(8).max(128).required(),
@@ -107,7 +118,7 @@ const scheduleCreate = Joi.object({
 const scheduleUpdate = Joi.object(scheduleFields).min(1);
 
 module.exports = {
-  register, login,
+  register, login, invite, grant,
   connectionCreate, connectionUpdate,
   queryCreate, queryUpdate, queryRun,
   dashboardCreate, dashboardUpdate, widgetAdd, widgetUpdate,

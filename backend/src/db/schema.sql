@@ -74,3 +74,21 @@ CREATE TABLE IF NOT EXISTS schedules (
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+CREATE TABLE IF NOT EXISTS invitations (
+  email TEXT PRIMARY KEY,
+  digest TEXT NOT NULL UNIQUE,
+  role TEXT NOT NULL CHECK (role IN ('viewer', 'editor')),
+  expires_at TIMESTAMPTZ NOT NULL
+);
+CREATE TABLE IF NOT EXISTS dashboard_grants (
+  user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+  dashboard_id UUID REFERENCES dashboards(id) ON DELETE CASCADE,
+  PRIMARY KEY (user_id, dashboard_id)
+);
+CREATE TABLE IF NOT EXISTS connection_grants (
+  user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+  connection_id UUID REFERENCES connections(id) ON DELETE CASCADE,
+  PRIMARY KEY (user_id, connection_id)
+);
+CREATE INDEX IF NOT EXISTS widgets_query_dashboard ON widgets(query_id, dashboard_id);

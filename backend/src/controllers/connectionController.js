@@ -4,7 +4,7 @@ const { runQuery, listTables, listColumns } = require('../services/queryRunner')
 const { ValidationError, NotFoundError } = require('../errors/AppError');
 
 async function list(req, res) {
-  res.json(await connRepo.findAll());
+  res.json(await connRepo.findAll(req.user));
 }
 
 async function create(req, res) {

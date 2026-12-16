@@ -1,0 +1,29 @@
+const db = require('../db');
+const asyncHandler = require('./asyncHandler');
+const { ForbiddenError } = require('../errors/AppError');
+
+// Use only after authentication. Lists and saved execution also scope their SQL.
+function editorCheck(statement, resourceId) {
+  return asyncHandler(async (req, res, next) => {
+    if (req.user.role === 'editor') {
+      const id = resourceId(req);
+      if (id && !(await db.query(statement, [req.user.id, id])).rows.length) {
+        throw new ForbiddenError();
+      }
+    }
+    next();
+  });
+}
+
+const sourceGrant = id => editorCheck(
+  'SELECT 1 FROM connection_grants WHERE user_id=$1 AND connection_id=$2', id
+);
+const queryGrant = id => editorCheck(
+  `SELECT 1 FROM queries q JOIN connection_grants g ON g.connection_id=q.connection_id
+   WHERE g.user_id=$1 AND q.id=$2`, id
+);
+const dashboardOwner = editorCheck(
+  'SELECT 1 FROM dashboards WHERE created_by=$1 AND id=$2', req => req.params.id
+);
+
+module.exports = { sourceGrant, queryGrant, dashboardOwner };

@@ -33,7 +33,7 @@ const authLimiter = makeLimiter({
 const queryRunLimiter = makeLimiter({
   windowMs: 60 * 1000,
   max: parseInt(process.env.QUERY_RATE_LIMIT_MAX, 10) || 60,
-  keyGenerator: (req) => req.user?.id || req.ip,
+  keyGenerator: (req) => req.user?.id || rateLimit.ipKeyGenerator(req.ip),
   message: 'Query rate limit exceeded, please slow down.',
 });
 
@@ -41,7 +41,7 @@ const queryRunLimiter = makeLimiter({
 const metadataLimiter = makeLimiter({
   windowMs: 60 * 1000,
   max: parseInt(process.env.METADATA_RATE_LIMIT_MAX, 10) || 120,
-  keyGenerator: (req) => req.user?.id || req.ip,
+  keyGenerator: (req) => req.user?.id || rateLimit.ipKeyGenerator(req.ip),
   message: 'Metadata request limit exceeded, please slow down.',
 });
 

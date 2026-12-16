@@ -75,4 +75,12 @@ async function markLastRun(id) {
   await db.query('UPDATE schedules SET last_run_at = NOW() WHERE id = $1', [id]);
 }
 
-module.exports = { findAll, findById, findAllActive, findWidgetsForDashboard, create, update, remove, markLastRun };
+async function hasAdminOwner(id) {
+  const { rows } = await db.query(
+    `SELECT 1 FROM schedules s JOIN users u ON u.id=s.created_by
+     WHERE s.id=$1 AND u.role='admin'`, [id]
+  );
+  return rows.length > 0;
+}
+
+module.exports = { hasAdminOwner, findAll, findById, findAllActive, findWidgetsForDashboard, create, update, remove, markLastRun };

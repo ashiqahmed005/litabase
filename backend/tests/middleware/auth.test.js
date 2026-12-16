@@ -1,3 +1,5 @@
+jest.mock('../../src/repositories/userRepository');
+const users = require('../../src/repositories/userRepository');
 const jwt = require('jsonwebtoken');
 const { authenticate, requireRole } = require('../../src/middleware/auth');
 
@@ -55,12 +57,13 @@ describe('authenticate', () => {
     expect(res.status).toHaveBeenCalledWith(401);
   });
 
-  it('sets req.user and calls next for a valid token', () => {
+  it('sets req.user and calls next for a valid token', async () => {
     const payload = { id: 'u1', email: 'a@b.com', role: 'editor' };
     const req     = { headers: { authorization: `Bearer ${validToken(payload)}` } };
     const res     = makeRes();
     const next    = jest.fn();
-    authenticate(req, res, next);
+    users.findById.mockResolvedValue(payload);
+    await authenticate(req, res, next);
     expect(next).toHaveBeenCalledTimes(1);
     expect(req.user.id).toBe('u1');
     expect(req.user.role).toBe('editor');

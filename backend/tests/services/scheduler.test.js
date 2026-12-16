@@ -13,6 +13,7 @@ const mockTask = { stop: jest.fn() };
 
 beforeEach(() => {
   jest.clearAllMocks();
+  scheduleRepo.hasAdminOwner.mockResolvedValue(true);
   cron.validate.mockReturnValue(true);
   cron.schedule.mockReturnValue(mockTask);
   resultsToCsv.mockReturnValue('col\nval');

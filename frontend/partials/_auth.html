@@ -29,6 +29,10 @@
 
     <form id="register-form" class="auth-form hidden" novalidate>
       <div class="form-group">
+        <label for="reg-code">Invitation or administrator setup code</label>
+        <input type="password" id="reg-code" autocomplete="one-time-code" />
+      </div>
+      <div class="form-group">
         <label for="reg-name">Full name</label>
         <input type="text" id="reg-name" placeholder="Jane Smith"
                autocomplete="name" required />

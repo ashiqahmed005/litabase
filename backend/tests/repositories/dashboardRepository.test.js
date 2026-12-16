@@ -11,7 +11,7 @@ describe('findAll()', () => {
   it('returns dashboards with widget counts', async () => {
     db.query.mockResolvedValue({ rows: [{ ...dash, widget_count: '2' }] });
     const result = await repo.findAll();
-    expect(db.query).toHaveBeenCalledWith(expect.stringContaining('widget_count'));
+    expect(db.query).toHaveBeenCalledWith(expect.stringContaining('widget_count'), []);
     expect(result[0].widget_count).toBe('2');
   });
 });

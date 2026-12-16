@@ -1,12 +1,14 @@
 const db = require('../db');
 
-async function findAll() {
+async function findAll(user) {
+  const scoped = user?.role === 'editor';
   const { rows } = await db.query(
     `SELECT q.*, c.name AS connection_name, u.name AS created_by_name
      FROM queries q
      LEFT JOIN connections c ON c.id = q.connection_id
      LEFT JOIN users u ON u.id = q.created_by
-     ORDER BY q.updated_at DESC`
+     ${scoped ? 'JOIN connection_grants g ON g.connection_id=q.connection_id AND g.user_id=$1' : ''}
+     ORDER BY q.updated_at DESC`, scoped ? [user.id] : []
   );
   return rows;
 }
@@ -25,13 +27,18 @@ async function findById(id) {
 /**
  * Fetches a query joined with its full connection row (needed to execute the query).
  */
-async function findWithConnection(id) {
+async function findWithConnection(id, user) {
+  const access = {
+    editor: 'AND EXISTS (SELECT 1 FROM connection_grants WHERE user_id=$2 AND connection_id=q.connection_id)',
+    viewer: `AND EXISTS (SELECT 1 FROM widgets w JOIN dashboard_grants g ON g.dashboard_id=w.dashboard_id
+                         WHERE w.query_id=q.id AND g.user_id=$2)`,
+  }[user?.role];
   const { rows } = await db.query(
     `SELECT q.*, c.*
      FROM queries q
      JOIN connections c ON c.id = q.connection_id
-     WHERE q.id = $1`,
-    [id]
+     WHERE q.id = $1 ${access || ''}`,
+    access ? [id, user.id] : [id]
   );
   return rows[0] ?? null;
 }

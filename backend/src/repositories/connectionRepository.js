@@ -1,9 +1,12 @@
 const db = require('../db');
 
-async function findAll() {
+async function findAll(user) {
+  const scoped = user?.role === 'editor';
   const { rows } = await db.query(
     `SELECT id, name, type, host, port, database_name, username, ssl_enabled, created_at
-     FROM connections ORDER BY created_at DESC`
+     FROM connections
+     ${scoped ? 'WHERE id IN (SELECT connection_id FROM connection_grants WHERE user_id=$1)' : ''}
+     ORDER BY created_at DESC`, scoped ? [user.id] : []
   );
   return rows;
 }

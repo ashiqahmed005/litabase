@@ -2,11 +2,11 @@ const dashRepo = require('../repositories/dashboardRepository');
 const { ValidationError, NotFoundError } = require('../errors/AppError');
 
 async function list(req, res) {
-  res.json(await dashRepo.findAll());
+  res.json(await dashRepo.findAll(req.user));
 }
 
 async function findOne(req, res) {
-  const dashboard = await dashRepo.findWithWidgets(req.params.id);
+  const dashboard = await dashRepo.findWithWidgets(req.params.id, req.user);
   if (!dashboard) throw new NotFoundError('Dashboard not found');
   res.json(dashboard);
 }

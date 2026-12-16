@@ -38,6 +38,10 @@ function stopSchedule(scheduleId) {
 async function runSchedule(schedule) {
   console.log(`Scheduler: running "${schedule.name}"`);
   try {
+    if (!await scheduleRepo.hasAdminOwner(schedule.id)) {
+      stopSchedule(schedule.id);
+      throw new Error('Schedule requires a current admin owner');
+    }
     const widgets = await scheduleRepo.findWidgetsForDashboard(schedule.dashboard_id);
 
     let htmlBody = `<h2>${escapeHtml(schedule.dashboard_name || 'Dashboard Report')}</h2>`;

@@ -10,7 +10,7 @@ describe('findAll()', () => {
   it('returns all connection rows', async () => {
     db.query.mockResolvedValue({ rows: [conn] });
     const result = await repo.findAll();
-    expect(db.query).toHaveBeenCalledWith(expect.stringContaining('SELECT'));
+    expect(db.query).toHaveBeenCalledWith(expect.stringContaining('SELECT'), []);
     expect(result).toEqual([conn]);
   });
 });

@@ -1,12 +1,29 @@
 const db = require('../db');
 
-async function findAll() {
+function scope(user, param) {
+  if (user?.role === 'viewer') {
+    return `EXISTS (SELECT 1 FROM dashboard_grants WHERE dashboard_id=d.id AND user_id=${param})`;
+  }
+  if (user?.role === 'editor') {
+    return `d.created_by=${param} AND NOT EXISTS (
+      SELECT 1 FROM widgets w JOIN queries q ON w.query_id=q.id
+      WHERE w.dashboard_id=d.id AND NOT EXISTS (
+        SELECT 1 FROM connection_grants WHERE user_id=${param} AND connection_id=q.connection_id
+      )
+    )`;
+  }
+  return null;
+}
+
+async function findAll(user) {
+  const access = scope(user, '$1');
   const { rows } = await db.query(
     `SELECT d.*, u.name AS created_by_name,
        (SELECT COUNT(*) FROM widgets w WHERE w.dashboard_id = d.id) AS widget_count
      FROM dashboards d
      LEFT JOIN users u ON u.id = d.created_by
-     ORDER BY d.updated_at DESC`
+     ${access ? 'WHERE ' + access : ''}
+     ORDER BY d.updated_at DESC`, access ? [user.id] : []
   );
   return rows;
 }
@@ -19,16 +36,18 @@ async function findById(id) {
 /**
  * Fetches a dashboard with its widgets in a single round-trip pair (parallel queries).
  */
-async function findWithWidgets(id) {
+async function findWithWidgets(id, user) {
+  const access = scope(user, '$2');
+  const args = access ? [id, user.id] : [id];
   const [dashResult, widgetResult] = await Promise.all([
-    db.query('SELECT * FROM dashboards WHERE id = $1', [id]),
+    db.query(`SELECT d.* FROM dashboards d WHERE d.id = $1 ${access ? 'AND ' + access : ''}`, args),
     db.query(
-      `SELECT w.*, q.name AS query_name, q.sql_text
-       FROM widgets w
+      `SELECT w.*, q.name AS query_name${user?.role === 'viewer' ? '' : ', q.sql_text'}
+       FROM widgets w JOIN dashboards d ON d.id=w.dashboard_id
        LEFT JOIN queries q ON q.id = w.query_id
-       WHERE w.dashboard_id = $1
+       WHERE w.dashboard_id = $1 ${access ? 'AND ' + access : ''}
        ORDER BY w.created_at ASC`,
-      [id]
+      args
     ),
   ]);
 

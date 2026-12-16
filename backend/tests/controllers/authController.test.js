@@ -38,22 +38,18 @@ describe('register()', () => {
     userRepo.findByEmail.mockResolvedValue(null);
     userRepo.countAll.mockResolvedValue(0);
     bcrypt.hash.mockResolvedValue('hashed');
-    userRepo.create.mockResolvedValue({ id: '1', name: 'Alice', email: 'a@b.com', role: 'admin' });
+    userRepo.register.mockResolvedValue({ id: '1', name: 'Alice', email: 'a@b.com', role: 'admin' });
 
     await ctrl.register({ body: { name: 'Alice', email: 'a@b.com', password: 'pw' } }, makeRes());
 
-    expect(userRepo.create).toHaveBeenCalledWith(expect.objectContaining({ role: 'admin' }));
+    expect(userRepo.register).toHaveBeenCalledWith(expect.objectContaining({ bootstrap: true }));
   });
 
-  it('assigns the viewer role to subsequent registrations', async () => {
+  it('rejects a registration without a valid claim or invite', async () => {
     userRepo.findByEmail.mockResolvedValue(null);
-    userRepo.countAll.mockResolvedValue(5);
-    bcrypt.hash.mockResolvedValue('hashed');
-    userRepo.create.mockResolvedValue({ id: '2', name: 'Bob', email: 'b@c.com', role: 'viewer' });
-
-    await ctrl.register({ body: { name: 'Bob', email: 'b@c.com', password: 'pw' } }, makeRes());
-
-    expect(userRepo.create).toHaveBeenCalledWith(expect.objectContaining({ role: 'viewer' }));
+    userRepo.register.mockResolvedValue(null);
+    await expect(ctrl.register({ body: { name: 'Bob', email: 'b@c.com', password: 'pw' } }, makeRes()))
+      .rejects.toMatchObject({ statusCode: 403 });
   });
 
   it('returns 201 with token and user on success', async () => {
@@ -61,7 +57,7 @@ describe('register()', () => {
     userRepo.countAll.mockResolvedValue(1);
     bcrypt.hash.mockResolvedValue('hashed');
     const user = { id: '1', name: 'A', email: 'a@b.com', role: 'viewer' };
-    userRepo.create.mockResolvedValue(user);
+    userRepo.register.mockResolvedValue(user);
 
     const res = makeRes();
     await ctrl.register({ body: { name: 'A', email: 'a@b.com', password: 'pw' } }, res);

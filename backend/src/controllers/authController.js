@@ -1,7 +1,9 @@
+const crypto = require('crypto');
+const digest = value => crypto.createHash('sha256').update(value).digest('hex');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const userRepo = require('../repositories/userRepository');
-const { ValidationError, UnauthorizedError, NotFoundError, ConflictError } = require('../errors/AppError');
+const { ForbiddenError, ValidationError, UnauthorizedError, NotFoundError, ConflictError } = require('../errors/AppError');
 
 function signToken(user) {
   return jwt.sign(
@@ -18,8 +20,15 @@ async function register(req, res) {
   if (await userRepo.findByEmail(email)) throw new ConflictError('Email already registered');
 
   const passwordHash = await bcrypt.hash(password, 12);
-  const role = (await userRepo.countAll()) === 0 ? 'admin' : 'viewer';
-  const user = await userRepo.create({ name, email, passwordHash, role });
+  const code = req.body.code;
+  const secret = process.env.BOOTSTRAP_TOKEN;
+  const bootstrap = secret
+    ? secret.length >= 32 && code === secret
+    : process.env.NODE_ENV !== 'production';
+  const user = await userRepo.register({
+    name, email, passwordHash, digest: code && digest(code), bootstrap,
+  });
+  if (!user) throw new ForbiddenError('Valid registration code required');
 
   res.status(201).json({ token: signToken(user), user });
 }
@@ -46,4 +55,23 @@ async function me(req, res) {
   res.json(user);
 }
 
-module.exports = { register, login, me };
+async function invite(req, res) {
+  const { email, role } = req.body;
+  if (await userRepo.findByEmail(email)) throw new ConflictError('Email already registered');
+  const code = crypto.randomBytes(32).toString('hex');
+  await userRepo.invite(email, role, digest(code));
+  res.set('Cache-Control', 'no-store').status(201).json({ code });
+}
+
+async function grant(req, res) {
+  const { email, resource, id, enabled } = req.body;
+  const user = await userRepo.findByEmail(email);
+  if (!user) throw new NotFoundError('User not found');
+  if (enabled && user.role !== (resource === 'dashboard' ? 'viewer' : 'editor')) {
+    throw new ValidationError('Role incompatible with grant');
+  }
+  await userRepo.grant(user.id, resource, id, enabled);
+  res.sendStatus(204);
+}
+
+module.exports = { register, login, me, invite, grant };

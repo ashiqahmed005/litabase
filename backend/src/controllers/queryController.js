@@ -4,7 +4,7 @@ const { runQuery } = require('../services/queryRunner');
 const { ValidationError, NotFoundError } = require('../errors/AppError');
 
 async function list(req, res) {
-  res.json(await queryRepo.findAll());
+  res.json(await queryRepo.findAll(req.user));
 }
 
 async function findOne(req, res) {
@@ -50,7 +50,7 @@ async function remove(req, res) {
 }
 
 async function runSaved(req, res) {
-  const row = await queryRepo.findWithConnection(req.params.id);
+  const row = await queryRepo.findWithConnection(req.params.id, req.user);
   if (!row) throw new NotFoundError('Query not found');
 
   // Shape the connection object queryRunner expects

@@ -27,3 +27,55 @@ async function create({ name, email, passwordHash, role }) {
 }
 
 module.exports = { findByEmail, findById, countAll, create };
+
+// Serialize the empty-install check and invitation consumption across all servers.
+async function register({ name, email, passwordHash, digest, bootstrap }) {
+  const client = await db.pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE');
+    const first = !(await client.query('SELECT 1 FROM users LIMIT 1')).rowCount;
+    let role;
+    if (first && bootstrap) role = 'admin';
+    if (!first && digest) {
+      const invite = await client.query(
+        'DELETE FROM invitations WHERE email=$1 AND digest=$2 AND expires_at > NOW() RETURNING role',
+        [email, digest]
+      );
+      role = invite.rows[0]?.role;
+    }
+    if (!role) {
+      await client.query('ROLLBACK');
+      return null;
+    }
+    const result = await client.query(
+      'INSERT INTO users(name,email,password_hash,role) VALUES($1,$2,$3,$4) RETURNING id,name,email,role',
+      [name, email, passwordHash, role]
+    );
+    await client.query('COMMIT');
+    return result.rows[0];
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function invite(email, role, digest) {
+  await db.query(
+    `INSERT INTO invitations VALUES ($1,$2,$3,NOW()+INTERVAL '24 hours')
+     ON CONFLICT(email) DO UPDATE SET digest=EXCLUDED.digest, role=EXCLUDED.role,
+     expires_at=EXCLUDED.expires_at`, [email, digest, role]
+  );
+}
+
+async function grant(userId, resource, id, enabled) {
+  const [table, column] = resource === 'dashboard'
+    ? ['dashboard_grants', 'dashboard_id'] : ['connection_grants', 'connection_id'];
+  await db.query(enabled
+    ? `INSERT INTO ${table}(user_id,${column}) VALUES($1,$2) ON CONFLICT DO NOTHING`
+    : `DELETE FROM ${table} WHERE user_id=$1 AND ${column}=$2`, [userId, id]);
+}
+
+Object.assign(module.exports, { register, invite, grant });
