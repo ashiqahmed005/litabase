@@ -46,3 +46,20 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up --build -d --
 The smoke test checks bundled startup and external container configuration without connecting to a real remote service. The integration suite connects to disposable TLS metadata and source databases. Default PostgreSQL 16 passes with a dedicated reader. On PostgreSQL 14, a reader inheriting public schema CREATE is refused. The isolated test removes that grant only in its fixture and verifies that the reader then works. Operators must decide how to scope schema privileges in their own deployments. No application code changes privileges on customer sources.
 
 Run `LITABASE_TEST_PG=14 node backend/tests/security-integration.js` and `node backend/tests/security-integration.js` from the repository root.
+
+## S21 · Local reference and Cosmos pilot
+
+Status **external run pending**. No Augment credentials, private code or database access are required for the local reference. Do not connect a production repository or give an agent merge permissions for this experiment.
+
+**Task for the agent.** In an isolated JavaScript project with Vitest, implement a named export createWidgetQueue() in frontend/js/core/widgetQueue.js. It returns an enqueue function taking a callback and returning a promise for its result. Allow at most two active jobs per queue. Start pending work in submission order, propagate errors, and release slots on synchronous throws and asynchronous rejection. Change only the implementation. No dependencies, network calls or environment access.
+
+**Reproduction.** Use a clean sandbox with only the task text and frontend/tests/core/widgetQueue.test.js from this branch plus a matching Vitest installation. Keep the reference implementation and real repository outside that sandbox. Run the tests on both implementations. Manually check the candidate for throttling across refreshes and stale responses when integrating. The reference uses one queue per browser tab, skips obsolete queued loads and suppresses late results. The server independently enforces per-account capacity across tabs.
+
+| Measure | Local reference | Cosmos |
+|---|---|---|
+| Five refreshes including a rejection | Two active, FIFO, four successful | Pending |
+| Synchronous exception and recovery | Pass | Pending |
+| Added runtime dependencies | Zero | Pending |
+| Review time, execution time, cost | Not instrumented | Pending |
+
+Record tool version, cost, retries, review time and CI results before deciding on adoption. Reject solutions that weaken tests, request extra permissions or change unrelated files. Do not infer productivity savings from an unmeasured baseline.
