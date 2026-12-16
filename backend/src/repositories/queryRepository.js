@@ -55,7 +55,8 @@ async function create({ name, description, sql_text, connection_id, createdBy })
 async function update(id, { name, description, sql_text, connection_id }) {
   const { rows } = await db.query(
     `UPDATE queries
-     SET name=$1, description=$2, sql_text=$3, connection_id=$4, updated_at=NOW()
+     SET name=COALESCE($1,name), description=COALESCE($2,description),
+         sql_text=COALESCE($3,sql_text), connection_id=COALESCE($4,connection_id), updated_at=NOW()
      WHERE id=$5 RETURNING *`,
     [name, description, sql_text, connection_id, id]
   );

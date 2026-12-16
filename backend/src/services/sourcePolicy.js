@@ -1,10 +1,9 @@
-const fs = require('fs');
+const { verifiedTls } = require('../config/tls');
 const { ForbiddenError } = require('../errors/AppError');
 
 function sourceTls(enabled) {
-  if (!enabled) return false;
-  const ca = process.env.SOURCE_CA_FILE;
-  return { rejectUnauthorized: true, ...(ca && { ca: fs.readFileSync(ca) }) };
+  return enabled ? verifiedTls(process.env.SOURCE_CA_FILE) : false;
+
 }
 
 // Check effective table privileges as a deployment guard. Operators must also
@@ -14,6 +13,13 @@ async function startPostgresRead(client) {
   const result = await client.query(`
     SELECT NOT (
       rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls
+      OR EXISTS (
+        SELECT 1 FROM pg_catalog.pg_roles privileged
+        WHERE privileged.rolname IN (
+          'pg_execute_server_program', 'pg_write_server_files', 'pg_read_server_files'
+        ) AND (pg_catalog.pg_has_role(session_user, privileged.oid, 'MEMBER')
+               OR pg_catalog.pg_has_role(current_user, privileged.oid, 'MEMBER'))
+      )
       OR has_database_privilege(current_database(), 'CREATE')
       OR EXISTS (
         SELECT 1 FROM pg_namespace n WHERE n.nspname !~ '^pg_'

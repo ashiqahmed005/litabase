@@ -2,12 +2,13 @@ const router = require('express').Router();
 const { authenticate, requireRole } = require('../middleware/auth');
 const asyncHandler = require('../middleware/asyncHandler');
 const { metadataLimiter } = require('../middleware/rateLimit');
-const { validate } = require('../middleware/validate');
+const { validate, validateId } = require('../middleware/validate');
 const schemas      = require('../validation/schemas');
 const ctrl         = require('../controllers/connectionController');
 
 const { sourceGrant } = require('../middleware/access');
 const check = sourceGrant(req => req.params.id);
+router.param('id', validateId);
 router.use(authenticate, requireRole('admin', 'editor'));
 
 router.get('/',              asyncHandler(ctrl.list));

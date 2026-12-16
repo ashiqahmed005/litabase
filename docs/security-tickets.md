@@ -36,3 +36,15 @@ Use dedicated logins with SELECT only on approved tables or views. Restrict call
 - Run `sh backend/tests/compose-smoke.sh` for the isolated production API and metadata database startup check. This does not start nginx or send reports.
 - Bundled production metadata uses METADATA_TLS=disable on the private postgres service. For external metadata set DATABASE_URL and METADATA_TLS=verify, mount a trusted CA and set METADATA_CA_FILE as needed. Do not mix URL SSL options with this policy. For customer sources, select TLS explicitly. Use only a private network for plaintext connections.
 - Before a real rollout, review the accounts and grants with the installation owner, replace privileged source logins, and verify backups. The automated checks never access an existing installation. No accounts are removed automatically.
+
+## S11 · Review follow-up
+
+Merge after S10. Editors need both ownership and an active connection grant to update or delete a saved query. Administrators may manage any query. Users with a source grant can still inspect or run other authors' queries on that source. Shared widgets and reports follow the live query, so use an admin-owned copy for a centrally controlled report.
+
+PostgreSQL preflight also refuses direct or inherited server file and program roles. Check existing source logins before upgrading. PostgreSQL installations with legacy public schema CREATE grants (particularly pre-15 databases) may fail the reader check. Ask the database owner to review effective privileges before changing shared schema grants.
+
+Before rollout, inventory every widget connection. An editor loses visibility of their dashboard when any pinned source lacks a grant, including widgets added by administrators. Restore access only after review. Role checks remain live on every request.
+
+For Compose place public CA certificates only in docker/ca and use container paths such as SOURCE_CA_FILE=/run/litabase-ca/source.pem and METADATA_CA_FILE=/run/litabase-ca/metadata.pem. Use METADATA_TLS=verify when overriding DATABASE_URL for an external server. Additional CAs supplement Node's default public roots. Keep private keys outside the mounted directory.
+
+Follow-up rollout work remains for SQLite execution isolation and administrative user management. Review S11 independently before merging the stack.

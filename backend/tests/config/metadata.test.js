@@ -13,3 +13,20 @@ it('allows explicit plaintext for the private Compose DB only or local developme
   expect(() => metadataConfig({ ...prod, DATABASE_URL: prod.DATABASE_URL + '?sslmode=disable' })).toThrow();
   expect(() => metadataConfig({ NODE_ENV: 'production' })).toThrow();
 });
+
+it('appends a private CA to the default trust roots for both pools', () => {
+  const tls = require('node:tls');
+  const defaults = tls.getCACertificates?.('default') ?? tls.rootCertificates;
+  const previous = process.env.SOURCE_CA_FILE;
+  const read = jest.spyOn(require('node:fs'), 'readFileSync').mockReturnValue('additional CA');
+  try {
+    process.env.SOURCE_CA_FILE = '/test/custom.pem';
+    expect(sourceTls(true).ca).toEqual([...defaults, 'additional CA']);
+    expect(metadataConfig({ ...prod, METADATA_CA_FILE: '/test/custom.pem' }).ssl.ca)
+      .toEqual([...defaults, 'additional CA']);
+  } finally {
+    read.mockRestore();
+    if (previous === undefined) delete process.env.SOURCE_CA_FILE;
+    else process.env.SOURCE_CA_FILE = previous;
+  }
+});

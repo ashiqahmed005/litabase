@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'security/**']
   pull_request:
-    branches: [main]
+    branches: [main, 'security/**']
 
 # Cancel any in-progress run for the same branch/PR when a new commit is pushed
 concurrency:
@@ -34,6 +34,12 @@ jobs:
 
       - name: Run tests with coverage
         run: npm run test:coverage
+
+      - name: Database permissions, TLS and credential migration
+        run: node tests/security-integration.js
+
+      - name: Production Compose smoke test
+        run: sh tests/compose-smoke.sh
 
       - name: Upload coverage report
         uses: actions/upload-artifact@v4

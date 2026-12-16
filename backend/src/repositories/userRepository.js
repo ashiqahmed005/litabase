@@ -63,6 +63,7 @@ async function register({ name, email, passwordHash, digest, bootstrap }) {
 }
 
 async function invite(email, role, digest) {
+  await db.query('DELETE FROM invitations WHERE expires_at <= NOW()');
   await db.query(
     `INSERT INTO invitations VALUES ($1,$2,$3,NOW()+INTERVAL '24 hours')
      ON CONFLICT(email) DO UPDATE SET digest=EXCLUDED.digest, role=EXCLUDED.role,

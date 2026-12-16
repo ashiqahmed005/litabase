@@ -47,7 +47,7 @@ async function verify(port, password, cert) {
     const issued = await api('post', 'auth/invitations', admin).send(expired).expect(201);
     await db.query("UPDATE invitations SET expires_at=NOW()-INTERVAL '1 hour'");
     await register(expired.email, issued.body.code).expect(403);
-    await db.query('DELETE FROM invitations WHERE email=$1', [expired.email]);
+    // Issuing the next invitation must prune expired records.
     const viewer = await invited('viewer');
     const editor = await invited('editor');
     const grant = (role, resource, id, enabled) => api('put', 'auth/grants', admin)
@@ -64,6 +64,17 @@ async function verify(port, password, cert) {
     await assert.rejects(runQuery(secure, 'SELECT 1'), /self.signed/i);
     process.env.SOURCE_CA_FILE = cert;
     assert.deepEqual((await runQuery(secure, 'SELECT 1')).rows, [[1]]);
+    // Check direct and inherited role membership using harmless read requests.
+    for (const role of ['pg_execute_server_program', 'pg_write_server_files', 'pg_read_server_files']) {
+      await db.query(`GRANT ${role} TO reader`);
+      await assert.rejects(runQuery(secure, 'SELECT 1'), /restricted/);
+      await db.query(`REVOKE ${role} FROM reader`);
+    }
+    await db.query('CREATE ROLE nested_reader');
+    await db.query('GRANT pg_read_server_files TO nested_reader');
+    await db.query('GRANT nested_reader TO reader');
+    await assert.rejects(runQuery(secure, 'SELECT 1'), /restricted/);
+    await db.query('REVOKE nested_reader FROM reader');
     const adhoc = token => api('post', 'queries/run', token).send({ connection_id, sql: 'SELECT 42' });
     await adhoc(viewer).expect(403);
     await adhoc(editor).expect(403);
@@ -77,6 +88,23 @@ async function verify(port, password, cert) {
       connection_id, name: 'answer', sql_text: 'SELECT 42 AS answer',
     }).expect(201);
     assert.equal((await api('get', 'queries', editor).expect(200)).body.length, 1);
+    await api('get', 'queries/not-a-uuid', editor).expect(400);
+    const own = await api('put', 'queries/' + q.body.id, editor).send({ name: 'renamed' }).expect(200);
+    assert.equal(own.body.sql_text, 'SELECT 42 AS answer');
+    const pinned = await api('post', 'queries', admin).send({
+      connection_id, name: 'approved', sql_text: 'SELECT 7 AS approved',
+    }).expect(201);
+    const shared = (await api('post', 'dashboards', admin).send({ name: 'Published' }).expect(201)).body.id;
+    await api('post', 'dashboards/' + shared + '/widgets', admin).send({ query_id: pinned.body.id }).expect(201);
+    await grant('viewer', 'dashboard', shared, true);
+    const target = 'queries/' + pinned.body.id;
+    await api('get', target, editor).expect(200);
+    await api('put', target, editor).send({ sql_text: 'SELECT 8' }).expect(403);
+    await api('delete', target, editor).expect(403);
+    assert.deepEqual((await api('post', target + '/run', viewer).expect(200)).body.rows, [[7]]);
+    await grant('viewer', 'dashboard', shared, false);
+    await api('put', 'queries/' + q.body.id, admin).send({ name: 'approved' }).expect(200);
+    await api('delete', target, admin).expect(200);
     const dash = (await api('post', 'dashboards', editor).send({ name: 'Shared' }).expect(201)).body.id;
     await api('post', 'dashboards/' + dash + '/widgets', editor).send({ query_id: q.body.id }).expect(201);
     const refresh = () => api('post', 'queries/' + q.body.id + '/run', viewer);

@@ -19,4 +19,11 @@ function validate(schema) {
   };
 }
 
-module.exports = { validate };
+const uuid = require('joi').string().uuid({ version: ['uuidv4'] }).required();
+
+function validateId(_req, _res, next, value) {
+  if (uuid.validate(value).error) return next(new ValidationError('Invalid resource ID'));
+  next();
+}
+
+module.exports = { validate, validateId };

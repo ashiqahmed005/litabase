@@ -1,4 +1,4 @@
-const fs = require('fs');
+const { verifiedTls } = require('./tls');
 
 function metadataConfig(env = process.env) {
   const connectionString = env.DATABASE_URL;
@@ -21,7 +21,7 @@ function metadataConfig(env = process.env) {
   const ca = env.METADATA_CA_FILE;
   return {
     connectionString,
-    ssl: mode === 'verify' ? { rejectUnauthorized: true, ...(ca && { ca: fs.readFileSync(ca) }) } : false,
+    ssl: mode === 'verify' ? verifiedTls(ca) : false,
   };
 }
 

@@ -21,8 +21,12 @@ services:
 
   backend:
     build: ./backend
+    volumes:
+      - ./docker/ca:/run/litabase-ca:ro
     environment:
       PORT: 3000
+      SOURCE_CA_FILE: ${SOURCE_CA_FILE:-}
+      METADATA_CA_FILE: ${METADATA_CA_FILE:-}
       DATABASE_URL: postgresql://litabase:${POSTGRES_PASSWORD}@postgres:5432/litabase
       JWT_SECRET: ${JWT_SECRET}
       JWT_EXPIRES_IN: 7d

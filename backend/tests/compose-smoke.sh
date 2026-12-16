@@ -6,6 +6,7 @@ export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
 export JWT_SECRET="$(openssl rand -hex 32)"
 export ENCRYPTION_KEY="$(openssl rand -hex 32)"
 export BOOTSTRAP_TOKEN="$(openssl rand -hex 32)"
+export METADATA_TLS=disable METADATA_CA_FILE='' SOURCE_CA_FILE=''
 export SMTP_HOST='' SMTP_USER='' SMTP_PASS='' FRONTEND_URL='http://localhost'
 project="litabase-smoke-$(openssl rand -hex 8)"
 compose() {

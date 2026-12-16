@@ -1,10 +1,11 @@
 const router = require('express').Router();
 const { authenticate, requireRole } = require('../middleware/auth');
 const asyncHandler = require('../middleware/asyncHandler');
-const { validate } = require('../middleware/validate');
+const { validate, validateId } = require('../middleware/validate');
 const schemas      = require('../validation/schemas');
 const ctrl         = require('../controllers/scheduleController');
 
+router.param('id', validateId);
 router.use(authenticate, requireRole('admin'));
 
 router.get('/',          asyncHandler(ctrl.list));

@@ -18,9 +18,9 @@ function editorCheck(statement, resourceId) {
 const sourceGrant = id => editorCheck(
   'SELECT 1 FROM connection_grants WHERE user_id=$1 AND connection_id=$2', id
 );
-const queryGrant = id => editorCheck(
+const queryGrant = (id, { requireOwner = false } = {}) => editorCheck(
   `SELECT 1 FROM queries q JOIN connection_grants g ON g.connection_id=q.connection_id
-   WHERE g.user_id=$1 AND q.id=$2`, id
+   WHERE g.user_id=$1 AND q.id=$2 ${requireOwner ? 'AND q.created_by=$1' : ''}`, id
 );
 const dashboardOwner = editorCheck(
   'SELECT 1 FROM dashboards WHERE created_by=$1 AND id=$2', req => req.params.id

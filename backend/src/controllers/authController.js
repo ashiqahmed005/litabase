@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const digest = value => crypto.createHash('sha256').update(value).digest('hex');
+const digest = value => crypto.createHash('sha256').update(value).digest();
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const userRepo = require('../repositories/userRepository');
@@ -23,10 +23,10 @@ async function register(req, res) {
   const code = req.body.code;
   const secret = process.env.BOOTSTRAP_TOKEN;
   const bootstrap = secret
-    ? secret.length >= 32 && code === secret
+    ? secret.length >= 32 && crypto.timingSafeEqual(digest(code || ''), digest(secret))
     : process.env.NODE_ENV !== 'production';
   const user = await userRepo.register({
-    name, email, passwordHash, digest: code && digest(code), bootstrap,
+    name, email, passwordHash, digest: code && digest(code).toString('hex'), bootstrap,
   });
   if (!user) throw new ForbiddenError('Valid registration code required');
 
@@ -59,7 +59,7 @@ async function invite(req, res) {
   const { email, role } = req.body;
   if (await userRepo.findByEmail(email)) throw new ConflictError('Email already registered');
   const code = crypto.randomBytes(32).toString('hex');
-  await userRepo.invite(email, role, digest(code));
+  await userRepo.invite(email, role, digest(code).toString('hex'));
   res.set('Cache-Control', 'no-store').status(201).json({ code });
 }
 

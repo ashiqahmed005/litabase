@@ -1,12 +1,14 @@
 const router = require('express').Router();
 const { authenticate, requireRole } = require('../middleware/auth');
 const asyncHandler = require('../middleware/asyncHandler');
-const { validate } = require('../middleware/validate');
+const { validate, validateId } = require('../middleware/validate');
 const schemas      = require('../validation/schemas');
 const ctrl         = require('../controllers/dashboardController');
 
 const { queryGrant, dashboardOwner } = require('../middleware/access');
 const checkWidget = queryGrant(req => req.body.query_id);
+router.param('id', validateId);
+router.param('widgetId', validateId);
 router.use(authenticate);
 
 router.get('/',                          asyncHandler(ctrl.list));

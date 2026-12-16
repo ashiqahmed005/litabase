@@ -23,7 +23,7 @@ services:
       # Must match the origin users browse to, e.g. https://bi.example.com
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost}
       # This bundle uses the private, unexposed PostgreSQL service.
-      METADATA_TLS: disable
+      METADATA_TLS: ${METADATA_TLS:-disable}
       BOOTSTRAP_TOKEN: ${BOOTSTRAP_TOKEN:-}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1))"]
