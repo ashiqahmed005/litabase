@@ -16,6 +16,7 @@ compose() {
 trap 'compose down -v --remove-orphans' EXIT
 compose up --build --wait --wait-timeout 120 backend
 compose exec -T backend node -e "fetch('http://127.0.0.1:3000/api/health').then(r=>r.json()).then(b=>{if(b.status!=='ok')process.exit(1)})"
+compose exec -T backend node -e "const db=require('better-sqlite3')(':memory:'); if(db.prepare('SELECT 1').pluck().get()!==1) process.exit(1); db.close()"
 # Verify external mode in a fresh project without provisioning a local DB.
 compose down -v --remove-orphans
 export DATABASE_URL="postgresql://sample:example@metadata.example.invalid:5432/litabase"
