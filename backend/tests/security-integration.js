@@ -1,0 +1,180 @@
+// Run manually with node tests/security-integration.js. No shared database or .env.
+const { execFileSync } = require('node:child_process');
+const crypto = require('node:crypto');
+const assert = require('node:assert/strict');
+const request = require('supertest');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8' }).trim();
+const random = () => crypto.randomBytes(32).toString('hex');
+
+async function verify(port, password, cert) {
+  Object.assign(process.env, {
+    NODE_ENV: 'production', FRONTEND_URL: 'http://localhost',
+    JWT_SECRET: random(), ENCRYPTION_KEY: random(), BOOTSTRAP_TOKEN: random(),
+    DOTENV_CONFIG_PATH: '/dev/null', METADATA_TLS: 'disable',
+    DATABASE_URL: `postgresql://postgres:${password}@127.0.0.1:${port}/postgres`,
+  });
+  const db = require('../src/db');
+  const app = require('../src/app');
+  const { validateProductionEnv } = require('../src/config/env');
+  const { decrypt } = require('../src/services/crypto');
+  const { runQuery } = require('../src/services/queryRunner');
+  const api = (method, path, token) => request(app)[method]('/api/' + path)
+    .set('Authorization', 'Bearer ' + token);
+  const register = (email, code) => api('post', 'auth/register').send({ email, code, name: email, password });
+  try {
+    validateProductionEnv();
+    await db.migrate();
+    await api('get', 'health').expect(200);
+    const claims = await Promise.all(['one@example.org', 'two@example.org']
+      .map(email => register(email, process.env.BOOTSTRAP_TOKEN)));
+    assert.deepEqual(claims.map(r => r.status).sort(), [201, 403]);
+    const admin = claims.find(r => r.status === 201).body.token;
+    await register('closed@example.org').expect(403);
+
+    async function invited(role) {
+      const email = role + '@example.org';
+      const invite = await api('post', 'auth/invitations', admin).send({ email, role }).expect(201);
+      const response = await register(email, invite.body.code).expect(201);
+      assert.equal(response.body.user.role, role);
+      assert.equal((await db.query('SELECT COUNT(*) FROM invitations')).rows[0].count, '0');
+      return response.body.token;
+    }
+    const expired = { email: 'expired@example.org', role: 'viewer' };
+    const issued = await api('post', 'auth/invitations', admin).send(expired).expect(201);
+    await db.query("UPDATE invitations SET expires_at=NOW()-INTERVAL '1 hour'");
+    await register(expired.email, issued.body.code).expect(403);
+    await db.query('DELETE FROM invitations WHERE email=$1', [expired.email]);
+    const viewer = await invited('viewer');
+    const editor = await invited('editor');
+    const grant = (role, resource, id, enabled) => api('put', 'auth/grants', admin)
+      .send({ email: role + '@example.org', resource, id, enabled }).expect(204);
+
+    await db.query(`CREATE ROLE reader LOGIN PASSWORD '${password}'`);
+    const source = { name: 'sample', type: 'postgres', host: '127.0.0.1', port,
+      database_name: 'postgres', username: 'reader', password };
+    const created = await api('post', 'connections', admin).send(source).expect(201);
+    const connection_id = created.body.id;
+    assert.equal(created.body.password_encrypted, undefined);
+    const secure = { ...source, ssl_enabled: true, password_encrypted: require('../src/services/crypto').encrypt(password) };
+    delete process.env.SOURCE_CA_FILE;
+    await assert.rejects(runQuery(secure, 'SELECT 1'), /self.signed/i);
+    process.env.SOURCE_CA_FILE = cert;
+    assert.deepEqual((await runQuery(secure, 'SELECT 1')).rows, [[1]]);
+    const adhoc = token => api('post', 'queries/run', token).send({ connection_id, sql: 'SELECT 42' });
+    await adhoc(viewer).expect(403);
+    await adhoc(editor).expect(403);
+    await grant('editor', 'connection', connection_id, true);
+    assert.deepEqual((await adhoc(editor).expect(200)).body.rows, [[42]]);
+    const credential = (await db.query('SELECT password_encrypted FROM connections')).rows[0];
+    await assert.rejects(runQuery({ ...source, ...credential, username: 'postgres' }, 'SELECT 42'), /restricted/);
+    const sources = await api('get', 'connections', editor).expect(200);
+    assert.deepEqual(sources.body.map(s => s.id), [connection_id]);
+    const q = await api('post', 'queries', editor).send({
+      connection_id, name: 'answer', sql_text: 'SELECT 42 AS answer',
+    }).expect(201);
+    assert.equal((await api('get', 'queries', editor).expect(200)).body.length, 1);
+    const dash = (await api('post', 'dashboards', editor).send({ name: 'Shared' }).expect(201)).body.id;
+    await api('post', 'dashboards/' + dash + '/widgets', editor).send({ query_id: q.body.id }).expect(201);
+    const refresh = () => api('post', 'queries/' + q.body.id + '/run', viewer);
+    await refresh().expect(404);
+    await grant('viewer', 'dashboard', dash, true);
+    const dashboard = await api('get', 'dashboards/' + dash, viewer).expect(200);
+    assert.equal((await api('get', 'dashboards', viewer).expect(200)).body.length, 1);
+    assert.equal(dashboard.body.widgets.length, 1);
+    assert.equal(dashboard.body.widgets[0].sql_text, undefined);
+    assert.deepEqual((await refresh().expect(200)).body.rows, [[42]]);
+    await grant('viewer', 'dashboard', dash, false);
+    await refresh().expect(404);
+    await grant('editor', 'connection', connection_id, false);
+    await adhoc(editor).expect(403);
+    await api('get', 'dashboards/' + dash, editor).expect(404);
+
+    const iv = crypto.randomBytes(16);
+    const cipher = crypto.createCipheriv('aes-256-cbc', Buffer.from(process.env.ENCRYPTION_KEY.slice(0,32)), iv);
+    const legacy = iv.toString('hex') + ':' + cipher.update(password, 'utf8', 'hex') + cipher.final('hex');
+    await db.query('UPDATE connections SET password_encrypted=$1', [legacy]);
+    await db.query("INSERT INTO connections(name,type,password_encrypted) VALUES ('broken','postgres','invalid')");
+    await assert.rejects(db.migrate(), /credential format/);
+    const stored = async () => (await db.query('SELECT password_encrypted FROM connections WHERE id=$1', [connection_id])).rows[0].password_encrypted;
+    assert.equal(await stored(), legacy);
+    await db.query("DELETE FROM connections WHERE name='broken'");
+    await db.migrate();
+    await db.migrate();
+    assert.equal(decrypt(await stored()), password);
+    console.log('Production metadata, invitations, access, source policy, migration and rollback checks passed.');
+  } finally {
+    await db.pool.end();
+  }
+}
+
+async function testPostgres(dir) {
+  const password = random();
+  const cert = path.join(dir, 'server.crt');
+  const key = path.join(dir, 'server.key');
+  const config = path.join(dir, 'openssl.cnf');
+  fs.writeFileSync(config, '[req]\ndistinguished_name=dn\nx509_extensions=ext\n[dn]\n[ext]\nsubjectAltName=IP:127.0.0.1\n');
+  execFileSync('openssl', ['req','-x509','-newkey','rsa:2048','-nodes','-days','1',
+    '-subj','/CN=localhost','-config',config,'-keyout',key,'-out',cert], {stdio: 'ignore'});
+  const id = docker('create', '--rm', '-e', 'POSTGRES_PASSWORD=' + password,
+    '-p', '127.0.0.1::5432', 'postgres:16-alpine', 'sh', '-ec',
+    'chown postgres /tmp/server.key && chmod 600 /tmp/server.key && exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/tmp/server.crt -c ssl_key_file=/tmp/server.key');
+  try {
+    docker('cp', key, id + ':/tmp/server.key');
+    docker('cp', cert, id + ':/tmp/server.crt');
+    docker('start', id);
+    const port = Number(docker('port', id, '5432/tcp').split(':').pop());
+    await waitFor(id, ['pg_isready','-h','127.0.0.1','-U','postgres']);
+    await verify(port, password, cert);
+  } finally {
+    docker('stop', '-t', '1', id);
+  }
+}
+
+async function waitFor(id, args) {
+  for (let attempt = 0; attempt < 60; attempt++) {
+    try {
+      execFileSync('docker', ['exec', id, ...args], { stdio: 'ignore' });
+      return;
+    } catch (error) {
+      if (attempt === 59) throw error;
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+  }
+}
+
+async function testMysql() {
+  const password = random();
+  const id = docker('run', '--rm', '-d', '-e', 'MYSQL_ROOT_PASSWORD=' + password,
+    '-p', '127.0.0.1::3306', 'mariadb:10.4');
+  try {
+    const port = Number(docker('port', id, '3306/tcp').split(':').pop());
+    const client = ['mysql','-uroot','-p' + password,'-h127.0.0.1','-e'];
+    await waitFor(id, [...client, 'SELECT 1']);
+    docker('exec',id,...client,`CREATE DATABASE shop; CREATE USER 'reader'@'%' IDENTIFIED BY '${password}';
+      GRANT SELECT ON shop.* TO 'reader'@'%'`);
+    const { runQuery } = require('../src/services/queryRunner');
+    const source = { type: 'mysql', host: '127.0.0.1', port, username: 'reader', database_name: 'shop',
+      password_encrypted: require('../src/services/crypto').encrypt(password) };
+    assert.deepEqual((await runQuery(source, 'SELECT 42')).rows, [[42]]);
+    docker('exec',id,...client,"GRANT UPDATE ON shop.* TO 'reader'@'%'");
+    await assert.rejects(runQuery(source, 'SELECT 42'), /SELECT-only/);
+    console.log('MariaDB read-only checks passed.');
+  } finally {
+    docker('stop','-t','1',id);
+  }
+}
+
+async function main() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'litabase-tls-'));
+  try {
+    await testPostgres(dir);
+    await testMysql();
+  } finally {
+    fs.rmSync(dir, {recursive:true, force:true});
+  }
+}
+main().catch(error => { console.error(error.message); process.exitCode = 1; });

@@ -195,7 +195,7 @@ async function _loadWidgetData(widget, chartsMap) {
         canvas, chartRef, widget.chart_type, result.columns, result.rows,
         cfg.x_column || result.columns[0],
         yCol,
-        { onClick: (point) => _openWidgetDrilldown(widget, point) },
+        Store.getUser()?.role === 'viewer' ? {} : { onClick: (point) => _openWidgetDrilldown(widget, point) },
       );
       applyHeight();
       const yIdx = result.columns.indexOf(yCol);
@@ -233,7 +233,7 @@ function _delete(widgetId) {
 
 async function _openWidgetModal(widget = null) {
   let queries = [];
-  try { queries = await QueryService.list(); } catch(e) {}
+  try { queries = await QueryService.list(); } catch (error) { return Toast.error(error.message); }
   if (!queries.length) return Toast.error('Save a query first before adding widgets');
 
   const dashboardId = Store.getDashboardId();
@@ -260,7 +260,7 @@ async function _openWidgetModal(widget = null) {
       } else if (result.columns.length > 1) {
         yColSelect.selectedIndex = 1;
       }
-    } catch(e) {}
+    } catch (error) { return Toast.error(error.message); }
   }
 
   async function _syncColumnSelectors() {
@@ -379,6 +379,7 @@ export const WidgetsFeature = {
     _allWidgets = Array.isArray(widgets) ? [...widgets].map(w => ({ ...w, layout: { ...(w.position || {}), size: _widgetSize(w) } })) : [];
     _widgetGrid?.destroy();
     _widgetGrid = new WidgetGrid({
+      readOnly: Store.getUser()?.role === 'viewer',
       widgets$,
       onDelete:   id => _delete(id),
       onEdit:     widget => _openWidgetModal(widget),

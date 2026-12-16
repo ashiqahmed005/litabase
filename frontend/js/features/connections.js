@@ -1,5 +1,6 @@
 // ===== Connections Feature =====
 import Fuse from 'fuse.js';
+import { Store } from '../core/store.js';
 
 import { signal } from '../framework/signal.js';
 import { Utils } from '../core/utils.js';
@@ -50,12 +51,15 @@ function _newConnectionFormEl() {
         ),
         h('div', { class: 'form-group' },
           h('label', { for: 'conn-username' }, 'Username'),
-          h('input', { class: 'form-input', id: 'conn-username', placeholder: 'postgres' }),
+          h('input', { class: 'form-input', id: 'conn-username', placeholder: 'Read-only user' }),
         ),
       ),
       h('div', { class: 'form-group' },
         h('label', { for: 'conn-password' }, 'Password'),
         h('input', { class: 'form-input', id: 'conn-password', type: 'password', placeholder: 'Password' }),
+      ),
+      h('label', { for: 'conn-tls' },
+        h('input', { id: 'conn-tls', type: 'checkbox' }), ' Use TLS with certificate verification',
       ),
     ),
     h('div', { id: 'conn-sqlite-fields', class: 'hidden' },
@@ -85,12 +89,13 @@ async function _handleSave() {
   const data = {
     name:          document.getElementById('conn-name').value.trim(),
     type,
-    host:          isSqlite ? null : document.getElementById('conn-host').value,
-    port:          isSqlite ? null : parseInt(document.getElementById('conn-port').value) || null,
+    host:          isSqlite ? undefined : document.getElementById('conn-host').value,
+    port:          isSqlite ? undefined : parseInt(document.getElementById('conn-port').value) || undefined,
     database_name: isSqlite ? document.getElementById('conn-sqlite-path').value
                             : document.getElementById('conn-database').value,
-    username:      isSqlite ? null : document.getElementById('conn-username').value,
-    password:      isSqlite ? null : document.getElementById('conn-password').value,
+    username:      isSqlite ? undefined : document.getElementById('conn-username').value,
+    password:      isSqlite ? undefined : document.getElementById('conn-password').value || undefined,
+    ssl_enabled: !isSqlite && document.getElementById('conn-tls').checked,
   };
   if (!data.name) return Toast.error('Enter a connection name');
   try {
@@ -237,7 +242,7 @@ export const ConnectionsFeature = {
       }
       const { populateSelect } = await import('../ui/templates.js');
       populateSelect(sel, conns, c => c.id, c => `${c.name} (${c.type})`);
-    } catch(e) {}
+    } catch (error) { return Toast.error(error.message); }
   },
 
   init() {
@@ -247,7 +252,7 @@ export const ConnectionsFeature = {
         items$,
         onTest:       id => _test(id),
         onShowTables: id => _showTables(id),
-        onDelete:     id => _delete(id),
+        onDelete: Store.getUser()?.role === 'admin' ? _delete : null,
       });
       _list.mount(document.getElementById('connections-list'));
       _loadPage();

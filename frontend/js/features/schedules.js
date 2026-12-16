@@ -54,7 +54,7 @@ async function _loadPage() {
 
 async function _openNewModal() {
   let dashboards = [];
-  try { dashboards = await DashboardService.list(); } catch(e) {}
+  try { dashboards = await DashboardService.list(); } catch (error) { return Toast.error(error.message); }
   if (!dashboards.length) return Toast.error('Create a dashboard first');
   Modal.open('New Schedule', _newScheduleFormEl(dashboards));
   document.getElementById('create-sched-btn').addEventListener('click', _handleCreate);

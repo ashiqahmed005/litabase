@@ -67,6 +67,9 @@ export class WidgetGrid extends Component {
   }
 
   _menuEl(w, size) {
+    if (this.props.readOnly) {
+      return h('button', { type: 'button', class: 'btn btn-sm', onClick: () => this.props.onRefresh(w.id) }, 'Refresh');
+    }
     const sizeSelect = h('select', {
       class: 'select select-sm widget-size-select',
       'aria-label': 'Widget size',
@@ -200,7 +203,7 @@ export class WidgetGrid extends Component {
       if (!density) {
         const cols = _clamp(w.layout?.cols || SIZE_TO_COLS[size], MIN_COLS, MAX_COLS);
         card.style.gridColumn = `span ${cols}`;
-        card.appendChild(this._resizeHandleEl(w, card));
+        if (!this.props.readOnly) card.appendChild(this._resizeHandleEl(w, card));
       }
 
       grid.appendChild(card);
@@ -238,6 +241,7 @@ export class WidgetGrid extends Component {
     const widgets = this.props.widgets$.get();
     if (!widgets.length) return;
     widgets.forEach(w => this.props.onLoadData(w, this._charts));
+    if (this.props.readOnly) return;
     this._sortable = Sortable.create(this._root, {
       animation:  150,
       ghostClass: 'widget-card--ghost',

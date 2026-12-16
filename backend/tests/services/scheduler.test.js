@@ -88,6 +88,13 @@ const widget = {
 };
 
 describe('runSchedule()', () => {
+  it('does not execute or deliver when the schedule owner lost access', async () => {
+    scheduleRepo.hasAdminOwner.mockResolvedValueOnce(false);
+    await runSchedule(sched);
+    expect(runQuery).not.toHaveBeenCalled();
+    expect(sendReport).not.toHaveBeenCalled();
+  });
+
   it('runs each widget query and sends a report', async () => {
     scheduleRepo.findWidgetsForDashboard.mockResolvedValue([widget]);
     runQuery.mockResolvedValue({ columns: ['rev'], rows: [['100']], rowCount: 1 });

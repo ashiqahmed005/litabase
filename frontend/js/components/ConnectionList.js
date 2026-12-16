@@ -29,7 +29,7 @@ export class ConnectionList extends Component {
             h('div', { class: 'list-item-actions' },
               h('button', { type: 'button', class: 'btn btn-sm btn-secondary', onClick: () => this.props.onShowTables(conn.id) }, 'Tables'),
               h('button', { type: 'button', class: 'btn btn-sm btn-secondary', onClick: () => this.props.onTest(conn.id) }, 'Test'),
-              h('button', { type: 'button', class: 'btn btn-sm btn-danger',    onClick: () => this.props.onDelete(conn.id) }, 'Delete'),
+              this.props.onDelete ? h('button', { type: 'button', class: 'btn btn-sm btn-danger',    onClick: () => this.props.onDelete(conn.id) }, 'Delete') : null,
             ),
           ),
           tablesPanel,
