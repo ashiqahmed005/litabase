@@ -202,6 +202,8 @@ Services started:
 
 The nginx config is at `docker/nginx.conf`. Mount TLS certificates or put a reverse proxy (Caddy, Traefik) in front for HTTPS.
 
+Keep the backend port private so public traffic reaches it through Nginx. Nginx replaces `X-Forwarded-For` with its view of the client address. If another proxy sits in front of Nginx, configure Nginx's [real IP module](https://nginx.org/en/docs/http/ngx_http_realip_module.html) to accept client addresses only from that proxy, and have that proxy sanitize the header. Otherwise, clients behind it share a rate limit bucket.
+
 ### Docker image (GHCR)
 
 CI publishes the backend image to GitHub Container Registry on every push to `main` and on version tags:
@@ -291,7 +293,7 @@ Dependabot opens weekly batched PRs for npm (backend + frontend) and GitHub Acti
 | `PORT` | No | API listen port (default `3000`) |
 | `NODE_ENV` | No | `development` or `production` |
 | `FRONTEND_URL` | Prod | Allowed browser origin(s) for CORS, comma-separated. **Required in production** — localhost dev origins are allowed automatically |
-| `TRUST_PROXY` | No | Set to `1` behind a reverse proxy so rate limiting sees real client IPs |
+| `TRUST_PROXY` | No | Set to `1` only when the backend is reachable through a single trusted proxy that replaces `X-Forwarded-For` |
 | `AUTH_RATE_LIMIT_MAX` | No | Login/register attempts per 15 min (default `20`) |
 | `QUERY_RATE_LIMIT_MAX` | No | Query runs per user per minute (default `60`) |
 | `METADATA_RATE_LIMIT_MAX` | No | Tables/columns calls per user per minute (default `120`) |

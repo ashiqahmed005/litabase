@@ -15,6 +15,21 @@ function loadApp() {
   return require('../src/app');
 }
 
+describe('proxy trust', () => {
+  it('trusts only the immediate proxy when enabled', () => {
+    const previous = process.env.TRUST_PROXY;
+    try {
+      process.env.TRUST_PROXY = '1';
+      const trust = loadApp().get('trust proxy fn');
+      expect(trust('192.0.2.10', 0)).toBe(true);
+      expect(trust('192.0.2.20', 1)).toBe(false);
+    } finally {
+      if (previous === undefined) delete process.env.TRUST_PROXY;
+      else process.env.TRUST_PROXY = previous;
+    }
+  });
+});
+
 // ─── helmet security headers ──────────────────────────────────────────────────
 
 describe('security headers (helmet)', () => {
