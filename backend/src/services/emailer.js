@@ -38,17 +38,20 @@ async function sendReport({ to, subject, html, csvAttachment }) {
   });
 }
 
+function csvField(value) {
+  if (value == null) return '';
+  let text = String(value);
+  // CSV quoting preserves field boundaries but does not prevent formula evaluation.
+  if (typeof value !== 'number' && typeof value !== 'bigint' &&
+      /^(?:[\t\r\n]|[\s\p{Cc}\p{Cf}]*[=+@＝＋－＠-])/u.test(text)) {
+    text = "'" + text;
+  }
+  return /[,;"\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
 function resultsToCsv(columns, rows) {
-  const header = columns.join(',');
-  const lines = rows.map(row =>
-    row.map(cell => {
-      if (cell === null || cell === undefined) return '';
-      const str = String(cell);
-      return str.includes(',') || str.includes('"') || str.includes('\n')
-        ? `"${str.replace(/"/g, '""')}"`
-        : str;
-    }).join(',')
-  );
+  const header = columns.map(csvField).join(',');
+  const lines = rows.map(row => row.map(csvField).join(','));
   return [header, ...lines].join('\n');
 }
 

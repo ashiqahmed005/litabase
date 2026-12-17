@@ -1,12 +1,15 @@
 jest.mock('node-cron');
 jest.mock('../../src/repositories/scheduleRepository');
 jest.mock('../../src/services/queryRunner');
-jest.mock('../../src/services/emailer');
+jest.mock('../../src/services/emailer', () => ({
+  ...jest.requireActual('../../src/services/emailer'),
+  sendReport: jest.fn(),
+}));
 
 const cron         = require('node-cron');
 const scheduleRepo = require('../../src/repositories/scheduleRepository');
 const { runQuery } = require('../../src/services/queryRunner');
-const { sendReport, resultsToCsv } = require('../../src/services/emailer');
+const { sendReport } = require('../../src/services/emailer');
 const { loadAndStartAll, startSchedule, stopSchedule, runSchedule } = require('../../src/services/scheduler');
 
 const mockTask = { stop: jest.fn() };
@@ -16,7 +19,6 @@ beforeEach(() => {
   scheduleRepo.hasAdminOwner.mockResolvedValue(true);
   cron.validate.mockReturnValue(true);
   cron.schedule.mockReturnValue(mockTask);
-  resultsToCsv.mockReturnValue('col\nval');
   sendReport.mockResolvedValue(undefined);
 });
 
@@ -180,5 +182,20 @@ describe('runSchedule()', () => {
 
     const { csvAttachment } = sendReport.mock.calls[0][0];
     expect(csvAttachment.filename).toBe('My_Report.csv');
+  });
+
+  it('keeps widget labels, headers, and values safe in the combined attachment', async () => {
+    scheduleRepo.findWidgetsForDashboard.mockResolvedValue([
+      { ...widget, title: '', query_name: 'Summary, details\r\ncontinued' },
+      { ...widget, id: 'w2', title: 'Totals' },
+    ]);
+    runQuery
+      .mockResolvedValueOnce({ columns: ['=1'], rows: [['+1']], rowCount: 1 })
+      .mockResolvedValueOnce({ columns: ['count'], rows: [[12]], rowCount: 1 });
+
+    await runSchedule(sched);
+
+    const { csvAttachment } = sendReport.mock.calls[0][0];
+    expect(csvAttachment.content).toBe(`"# Summary, details\r\ncontinued"\n'=1\n'+1\n\n# Totals\ncount\n12\n`);
   });
 });

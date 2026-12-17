@@ -77,4 +77,20 @@ describe('resultsToCsv()', () => {
   it('returns only the header when rows is empty', () => {
     expect(resultsToCsv(['x', 'y'], [])).toBe('x,y');
   });
+
+  it.each(['=1', '+1', '-1', '@text', ' \t=1', '\u200b=1', '＝1', '\ttext'])(
+    'neutralizes spreadsheet text %j in headers and cells',
+    value => expect(resultsToCsv([value], [[value]])).toBe(`'${value}\n'${value}`)
+  );
+
+  it('keeps nulls empty and negative numbers numeric while encoding both kinds of line break', () => {
+    expect(resultsToCsv(['name, "unit"', 'notes\rcontinued', 'amount'], [
+      ['a\nb', 'x;y', -42],
+      [null, undefined, -5n],
+    ])).toBe('"name, ""unit""","notes\rcontinued",amount\n"a\nb","x;y",-42\n,,-5');
+  });
+
+  it('neutralizes formula text before escaping CSV delimiters', () => {
+    expect(resultsToCsv(['value'], [['="a,b"']])).toBe(`value\n"'=""a,b"""`);
+  });
 });
