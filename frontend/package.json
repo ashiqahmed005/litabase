@@ -2,6 +2,9 @@
   "name": "litabase-frontend",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": "^20.19.0 || ^22.12.0 || >=24.0.0"
+  },
   "scripts": {
     "dev": "vite",
     "build": "vite build",
@@ -12,25 +15,26 @@
     "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
-    "@codemirror/commands": "^6.10.3",
+    "@codemirror/commands": "^6.11.2",
     "@codemirror/lang-sql": "^6.10.0",
-    "@codemirror/state": "^6.6.0",
+    "@codemirror/state": "^6.7.6",
     "@codemirror/theme-one-dark": "^6.1.3",
-    "@codemirror/view": "^6.40.0",
-    "chart.js": "^4.4.1",
-    "dayjs": "^1.11.20",
-    "fuse.js": "^7.1.0",
+    "@codemirror/view": "^6.44.3",
+    "chart.js": "^4.6.3",
+    "dayjs": "^1.11.23",
+    "fuse.js": "^7.5.0",
     "sortablejs": "^1.15.7"
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
     "@types/sortablejs": "^1.15.9",
-    "@vitest/coverage-v8": "^4.1.2",
-    "eslint": "^9.39.4",
+    "@vitest/coverage-v8": "^4.1.12",
+    "eslint": "^9.39.5",
     "eslint-plugin-import": "^2.32.0",
     "globals": "^14.0.0",
     "jsdom": "^29.0.1",
-    "vite": "^5.2.0",
+    "vite": "^8.0.3",
     "vite-plugin-checker": "^0.12.0",
-    "vitest": "^4.1.2"
+    "vitest": "^4.1.12"
   }
 }

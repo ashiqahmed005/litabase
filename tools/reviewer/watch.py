@@ -41,6 +41,23 @@ def identity(pr):
     return [pr['base']['sha'], pr['head']['sha'], pr['draft'], pr['updated_at']]
 
 
+def has_outstanding_change_request(reviews):
+    latest = {}
+    for index, review in enumerate(reviews):
+        # A comment or pending review does not change the reviewer's decision.
+        if review.get('state') not in ('APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'):
+            continue
+        reviewer = (review.get('user') or {}).get('login')
+        if not reviewer:
+            if review.get('state') == 'CHANGES_REQUESTED':
+                return True
+            continue
+        key = (review.get('submitted_at') or '', review.get('id') or index)
+        if reviewer not in latest or key >= latest[reviewer][0]:
+            latest[reviewer] = (key, review.get('state'))
+    return any(state == 'CHANGES_REQUESTED' for _, state in latest.values())
+
+
 def notify(message):
     # Messages contain only fixed strings and numeric PR identifiers.
     subprocess.run(['/usr/bin/osascript','-e',
@@ -84,7 +101,7 @@ def merge_gate(pr, review):
         return 'Hold for mergeability or required checks'
     number = pr['number']
     reviews = github(f'/pulls/{number}/reviews?per_page=100')
-    if len(reviews) >= 100 or any(r['state']=='CHANGES_REQUESTED' for r in reviews):
+    if len(reviews) >= 100 or has_outstanding_change_request(reviews):
         return 'Hold for human review'
     sha = pr['head']['sha']
     checks = github(f'/commits/{sha}/check-runs?per_page=100')

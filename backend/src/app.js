@@ -1,4 +1,4 @@
-require('dotenv').config();
+require('dotenv').config({ override: false, quiet: true });
 const express = require('express');
 const cors    = require('cors');
 const helmet  = require('helmet');
@@ -65,9 +65,12 @@ app.get('/api/health', (_req, res) =>
   res.json({ status: 'ok', timestamp: new Date().toISOString() })
 );
 
+// Keep unknown API endpoints as API 404s instead of serving the SPA shell.
+app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
+
 if (process.env.NODE_ENV === 'production') {
   app.use(express.static(path.join(__dirname, '../../frontend')));
-  app.get('*', (_req, res) =>
+  app.get('/{*splat}', (_req, res) =>
     res.sendFile(path.join(__dirname, '../../frontend/index.html'))
   );
 }

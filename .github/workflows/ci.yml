@@ -21,9 +21,9 @@ jobs:
         working-directory: backend
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '20'
           cache: npm
@@ -42,7 +42,7 @@ jobs:
         run: sh tests/compose-smoke.sh
 
       - name: Upload coverage report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: always()
         with:
           name: backend-coverage
@@ -58,11 +58,11 @@ jobs:
         working-directory: frontend
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
-          node-version: '20'
+          node-version: '22.14'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
@@ -72,11 +72,14 @@ jobs:
       - name: Run tests with coverage
         run: npm run test:coverage
 
+      - name: Lint
+        run: npm run lint
+
       - name: Build
         run: npm run build
 
       - name: Upload coverage report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: always()
         with:
           name: frontend-coverage
@@ -84,8 +87,20 @@ jobs:
           retention-days: 7
 
       - name: Upload build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: frontend-dist
           path: frontend/dist/
           retention-days: 7
+
+      - name: Download and verify build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist-artifact
+
+      - name: Verify artifact contents
+        run: |
+          test -s dist-artifact/index.html
+          grep -Eq 'assets/[^" ]+\.js' dist-artifact/index.html
+          grep -Eq 'assets/[^" ]+\.css' dist-artifact/index.html

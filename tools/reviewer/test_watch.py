@@ -33,6 +33,34 @@ class Gate(unittest.TestCase):
         self.run['pull_requests']=[]
         self.assertNotEqual(self.decide(),'Ask')
 
+    def test_superseded_change_request_does_not_block(self):
+        reviews = [
+            {'id':1,'user':{'login':'reviewer'},'submitted_at':'2026-01-01T10:00:00Z','state':'CHANGES_REQUESTED'},
+            {'id':2,'user':{'login':'reviewer'},'submitted_at':'2026-01-01T11:00:00Z','state':'APPROVED'},
+        ]
+        self.assertFalse(watch.has_outstanding_change_request(reviews))
+
+    def test_dismissed_change_request_does_not_block(self):
+        reviews = [
+            {'id':1,'user':{'login':'reviewer'},'submitted_at':'2026-01-01T10:00:00Z','state':'CHANGES_REQUESTED'},
+            {'id':2,'user':{'login':'reviewer'},'submitted_at':'2026-01-01T11:00:00Z','state':'DISMISSED'},
+        ]
+        self.assertFalse(watch.has_outstanding_change_request(reviews))
+
+    def test_follow_up_comments_do_not_clear_a_change_request(self):
+        request = {'id':1, 'user':{'login':'reviewer'}, 'state':'CHANGES_REQUESTED'}
+        for state in ('COMMENTED', 'PENDING'):
+            with self.subTest(state=state):
+                follow_up = dict(request, id=2, state=state)
+                self.assertTrue(watch.has_outstanding_change_request([request, follow_up]))
+                self.assertNotEqual(self.decide(reviews=[request, follow_up]), 'Ask')
+
+    def test_current_change_request_still_blocks(self):
+        reviews = [
+            {'id':1,'user':{'login':'reviewer'},'submitted_at':'2026-01-01T10:00:00Z','state':'CHANGES_REQUESTED'},
+        ]
+        self.assertTrue(watch.has_outstanding_change_request(reviews))
+
     def test_no_execution_for_unchanged_or_incomplete_input(self):
         state={'42':{'identity':watch.identity(self.pr),'recheck':False}}
         with patch.object(watch,'assess') as assess:

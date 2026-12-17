@@ -32,6 +32,38 @@ describe('security headers (helmet)', () => {
 
 // ─── CORS allowlist ───────────────────────────────────────────────────────────
 
+describe('production SPA fallback and API 404s', () => {
+  let environment;
+  beforeEach(() => {
+    environment = jest.replaceProperty(process, 'env', {
+      ...process.env,
+      NODE_ENV: 'production',
+      DATABASE_URL: 'postgresql://localhost/litabase_test',
+      ENCRYPTION_KEY: require('node:crypto').randomBytes(32).toString('hex'),
+      JWT_SECRET: require('node:crypto').randomBytes(32).toString('hex'),
+    });
+  });
+  afterEach(() => environment.restore());
+
+  it.each(['/', '/dashboards/one', '/nested/client/route'])('serves the SPA at %s', async (route) => {
+    const request = require('supertest');
+    const res = await request(loadApp()).get(route);
+
+    expect(res.status).toBe(200);
+    expect(res.text.toLowerCase()).toContain('<!doctype html>');
+  });
+
+  it('keeps unknown API paths as JSON 404 responses', async () => {
+    const request = require('supertest');
+    const res = await request(loadApp()).get('/api/not-a-route');
+
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ error: 'Not found' });
+  });
+});
+
+// ─── CORS allowlist ───────────────────────────────────────────────────────────
+
 describe('CORS allowlist', () => {
   it('allows origins listed in FRONTEND_URL', async () => {
     const request = require('supertest');
