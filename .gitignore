@@ -9,3 +9,7 @@ node_modules/
 .DS_Store
 coverage/
 dist/
+
+# Local release launcher credentials
+.*-private/keys.env
+.*-private/lock/

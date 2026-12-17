@@ -18,4 +18,5 @@ frontend=$(pin frontend "$(cat "$out/frontend.id")")
 postgres=$(pin postgres "$pg")
 sed -e "s|@backend@|$backend|" -e "s|@frontend@|$frontend|" -e "s|@postgres@|$postgres|" docker/release/compose.template.yml > "$out/compose.yaml"
 docker save -o "$out/images.tar" "$backend" "$frontend" "$postgres"
+cp docker/release/start.sh docker/release/README.md "$out/"
 echo "$out"
