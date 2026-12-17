@@ -52,7 +52,7 @@ async function runSchedule(schedule) {
       try {
         const result = await runQuery(widget, widget.sql_text);
         htmlBody  += buildHtmlTable(label, result);
-        csvParts.push(`# ${label}`, resultsToCsv(result.columns, result.rows), '');
+        csvParts.push(resultsToCsv([`# ${label}`], []), resultsToCsv(result.columns, result.rows), '');
       } catch (err) {
         htmlBody += `<p><strong>Error</strong> in &ldquo;${escapeHtml(label)}&rdquo;: ${escapeHtml(err.message)}</p>`;
       }
