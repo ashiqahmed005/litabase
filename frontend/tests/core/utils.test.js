@@ -137,6 +137,19 @@ describe('Utils.exportCsv()', () => {
     expect(await capturedBlob.text()).toContain('"line1\nline2"');
   });
 
+  it('keeps commas, quotes, and line breaks inside their original header or row field', async () => {
+    Utils.exportCsv(['a,"b"\rc\nd', 'next'], [['line1\rline2', 'ok']]);
+    expect(await capturedBlob.text()).toBe('"a,""b""\rc\nd",next\n"line1\rline2",ok');
+  });
+
+  it.each(['=', '+', '-12', '@', '  =', '\t', '\r', '\n', '＝', '＋', '－', '＠'])(
+    'exports formula-like text %j as text in both headers and rows',
+    async (value) => {
+      Utils.exportCsv([value, 'number'], [[value, -12]]);
+      expect(await capturedBlob.text()).toBe(`"'${value}",number\n"'${value}",-12`);
+    },
+  );
+
   it('replaces null cells with an empty string', async () => {
     Utils.exportCsv(['a', 'b'], [[null, 'ok']]);
     const text = await capturedBlob.text();
