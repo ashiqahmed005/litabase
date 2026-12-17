@@ -6,6 +6,7 @@ Durable guardrails for table introspection, query generation, saved queries, and
 ## Backend Guardrails
 - **Layering**: Routes -> controllers -> repositories/services. Keep dialect-specific DB execution in `backend/src/services/queryRunner.js`.
 - **Query result contract**: Query execution returns `{ columns, rows, rowCount }` from `queryRunner`; query controllers add `executionMs`. Preserve this shape for existing consumers.
+- **Remote query limits**: PostgreSQL and MySQL queries fail without partial results if the database sends more than 2 MiB per connection (including protocol metadata), returns more than 10,000 rows, or takes longer than 30 seconds. The API allows four concurrent remote queries per process. Narrow the SQL result or retry if the API is busy.
 - **Connection/table metadata compatibility**: `GET /api/connections/:id/tables` and `POST /api/connections/:id/test` must remain backward-compatible. New metadata endpoints should be additive.
 - **Dialect safety**: Support Postgres/MySQL/SQLite explicitly. Generated SQL and metadata queries must be dialect-aware.
 - **Identifier/value safety**: Parameterize schema/table/value filters where supported. Where parameterization is impossible (identifiers, PRAGMA/table refs), validate identifiers with strict allow rules and quote per dialect. Never concatenate untrusted user input into SQL.

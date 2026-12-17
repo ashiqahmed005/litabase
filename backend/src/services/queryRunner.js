@@ -1,6 +1,51 @@
 const { sourceTls, startPostgresRead, startMysqlRead } = require('./sourcePolicy');
-const { ForbiddenError } = require('../errors/AppError');
+const { AppError, ForbiddenError, ValidationError } = require('../errors/AppError');
 const { decrypt } = require('./crypto');
+
+const MAX_REMOTE_BYTES = 2 * 1024 * 1024;
+const MAX_REMOTE_ROWS = 10_000;
+const MAX_REMOTE_QUERIES = 4;
+const REMOTE_TIMEOUT_MS = 30_000;
+let activeRemoteQueries = 0;
+
+async function withRemoteBudget(socket, run) {
+  let bytes = 0;
+  let limitError;
+  let rejectAborted;
+  const aborted = new Promise((_, reject) => { rejectAborted = reject; });
+  const abort = error => {
+    if (limitError) return;
+    limitError = error;
+    rejectAborted(error);
+    socket().destroy();
+  };
+  const budget = {
+    receive: parse => chunk => {
+      if (limitError) return;
+      bytes += chunk.length;
+      if (bytes > MAX_REMOTE_BYTES) {
+        abort(new ValidationError('Query exceeded the 2 MiB database response limit'));
+      } else {
+        parse(chunk);
+      }
+    },
+    addRow: (rows, row) => {
+      if (limitError) return;
+      if (rows.length >= MAX_REMOTE_ROWS) {
+        abort(new ValidationError('Query exceeded the 10,000 row limit'));
+      } else {
+        rows.push(row);
+      }
+    },
+  };
+  const timeout = setTimeout(() => abort(new AppError('Source query timed out', 504)), REMOTE_TIMEOUT_MS);
+  try {
+    return await Promise.race([aborted, run(budget)]);
+  } finally {
+    clearTimeout(timeout);
+    socket().destroy();
+  }
+}
 
 const TABLE_LIST_SQL = {
   postgres: `
@@ -177,19 +222,24 @@ async function runQuery(connection, sqlText) {
     throw new ForbiddenError('Explicit source host and read-only login required');
   }
 
-  if (type === 'postgres') {
-    return runPostgres(connection, sqlText);
-  } else if (type === 'mysql') {
-    return runMysql(connection, sqlText);
-  } else if (type === 'sqlite') {
-    return runSqlite(connection, sqlText);
-  } else {
+  if (type === 'sqlite') return runSqlite(connection, sqlText);
+  if (type !== 'postgres' && type !== 'mysql') {
     throw new Error(`Unsupported connection type: ${type}`);
+  }
+
+  if (activeRemoteQueries >= MAX_REMOTE_QUERIES) {
+    throw new AppError('Too many source queries are running; try again shortly', 503);
+  }
+  activeRemoteQueries++;
+  try {
+    return await (type === 'postgres' ? runPostgres(connection, sqlText) : runMysql(connection, sqlText));
+  } finally {
+    activeRemoteQueries--;
   }
 }
 
 async function runPostgres(connection, sqlText) {
-  const { Client } = require('pg');
+  const { Client, Query } = require('pg');
   const password = connection.password_encrypted ? decrypt(connection.password_encrypted) : '';
   const client = new Client({
     host: connection.host,
@@ -198,23 +248,40 @@ async function runPostgres(connection, sqlText) {
     user: connection.username,
     password,
     ssl: sourceTls(connection.ssl_enabled),
-    statement_timeout: 30000, // 30s timeout
+    statement_timeout: REMOTE_TIMEOUT_MS,
   });
+  // pg also emits socket failures on the client, including during disconnect.
+  client.on('error', () => {});
 
-  await client.connect();
-  try {
+  return withRemoteBudget(() => client.connection.stream, async budget => {
+    // pg installs its protocol parser here, on the plaintext stream or on
+    // the upgraded TLS stream. Meter bytes before the parser can join chunks.
+    const wire = client.connection;
+    const attachListeners = wire.attachListeners.bind(wire);
+    wire.attachListeners = stream => attachListeners({
+      on: (event, handler) => stream.on(event, event === 'data' ? budget.receive(handler) : handler),
+    });
+
+    await client.connect();
     await startPostgresRead(client);
-    const result = await client.query({ text: sqlText, queryMode: 'extended' });
-    return formatResult(result.fields, result.rows);
-  } finally {
+    const result = await new Promise((resolve, reject) => {
+      const rows = [];
+      // No callback: pg emits rows without keeping a second results array.
+      const query = new Query({ text: sqlText, queryMode: 'extended', rowMode: 'array' });
+      query.on('row', row => budget.addRow(rows, row));
+      query.once('error', reject);
+      query.once('end', result => resolve(formatResult(result.fields, rows)));
+      client.query(query);
+    });
     await client.end();
-  }
+    return result;
+  });
 }
 
 async function runMysql(connection, sqlText) {
-  const mysql = require('mysql2/promise');
+  const mysql = require('mysql2');
   const password = connection.password_encrypted ? decrypt(connection.password_encrypted) : '';
-  const conn = await mysql.createConnection({
+  const conn = mysql.createConnection({
     host: connection.host,
     port: connection.port || 3306,
     database: connection.database_name,
@@ -222,15 +289,44 @@ async function runMysql(connection, sqlText) {
     password,
     ssl: connection.ssl_enabled ? { ...sourceTls(true), verifyIdentity: true } : undefined,
     connectTimeout: 10000,
+    compress: false,
   });
 
-  try {
-    await startMysqlRead(conn);
-    const [rows, fields] = await conn.execute(sqlText);
-    return formatResult(fields, rows);
-  } finally {
-    await conn.end();
-  }
+  return withRemoteBudget(() => conn.stream, async budget => {
+    // Both mysql2 socket paths call this parser. Keep the original parser's
+    // state machine intact: it replaces its own execute method between chunks.
+    const parser = conn.packetParser;
+    conn.packetParser = { execute: budget.receive(chunk => parser.execute(chunk)) };
+
+    await new Promise((resolve, reject) => {
+      conn.on('error', reject);
+      conn.connect(err => err ? reject(err) : resolve());
+    });
+    const session = conn.promise();
+    await startMysqlRead(session);
+    const result = await new Promise((resolve, reject) => {
+      const rows = [];
+      let fields = [];
+      let hasFields = false;
+      conn.on('error', reject);
+      const query = conn.execute({ sql: sqlText, rowsAsArray: true });
+      query.on('fields', nextFields => {
+        if (hasFields) {
+          reject(new ValidationError('Source query must return a single result set'));
+        } else if (nextFields) {
+          fields = nextFields;
+          hasFields = true;
+        }
+      });
+      query.on('result', row => {
+        if (Array.isArray(row)) budget.addRow(rows, row);
+      });
+      query.once('error', reject);
+      query.once('end', () => resolve(formatResult(fields, rows)));
+    });
+    await session.end();
+    return result;
+  });
 }
 
 async function runSqlite(connection, sqlText) {
