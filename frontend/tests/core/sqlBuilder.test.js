@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  quoteIdentifier, tableRef, sqlLiteral, literalList, likePattern, aggAlias, generateSelect,
+  quoteIdentifier, tableRef, sqlLiteral, literalList, likePattern, aggAlias, generateSelect, drilldownSql,
 } from '../../js/core/sqlBuilder.js';
 
 const COLS = [{ name: 'id' }, { name: 'order_date' }, { name: 'revenue' }, { name: 'status' }];
@@ -46,6 +46,31 @@ describe('sqlLiteral()', () => {
 
   it('single-quotes and escapes strings', () => {
     expect(sqlLiteral("o'brien")).toBe("'o''brien'");
+  });
+});
+
+describe('drilldownSql()', () => {
+  it('renders a UTF-8 MySQL value without exposing label text to the SQL parser', () => {
+    const query = drilldownSql('mysql', 'SELECT * FROM source; ', 'a`b', "é\\'\n");
+    expect(query).toContain("WHERE `a``b` = _utf8mb4 X'c3a95c270a'");
+    expect(query).toContain('SELECT * FROM source\n)');
+  });
+
+  it('keeps PostgreSQL backslashes and apostrophes in one escape string', () => {
+    expect(drilldownSql('postgres', 'SELECT 1', 'a"b', "a\\'b"))
+      .toContain(String.raw`WHERE "a""b" = E'a\\''b'`);
+  });
+
+  it('preserves SQLite string and numeric filters', () => {
+    expect(drilldownSql('sqlite', 'SELECT 1', 'label', "a\\'b"))
+      .toContain(`WHERE "label" = 'a' || char(92) || '''b'`);
+    expect(drilldownSql('sqlite', 'SELECT 1', 'amount', ' -12.5 '))
+      .toContain('WHERE "amount" = -12.5');
+  });
+
+  it('needs both base SQL and a supported connection type', () => {
+    expect(drilldownSql('mysql', ' ; ', 'label', 'data')).toBeNull();
+    expect(drilldownSql(undefined, 'SELECT 1', 'label', 'data')).toBeNull();
   });
 });
 

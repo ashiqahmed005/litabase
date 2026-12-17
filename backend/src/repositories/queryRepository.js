@@ -15,7 +15,7 @@ async function findAll(user) {
 
 async function findById(id) {
   const { rows } = await db.query(
-    `SELECT q.*, c.name AS connection_name
+    `SELECT q.*, c.name AS connection_name, c.type AS connection_type
      FROM queries q
      LEFT JOIN connections c ON c.id = q.connection_id
      WHERE q.id = $1`,
