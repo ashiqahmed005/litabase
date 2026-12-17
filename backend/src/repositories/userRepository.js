@@ -72,7 +72,8 @@ async function invite(email, role, digest, client) {
 }
 
 async function grant(userId, resource, id, enabled, client) {
-  const [table, column] = resource === 'dashboard'
+  const [table, column] = resource === 'delivery'
+    ? ['delivery_grants', 'dashboard_id'] : resource === 'dashboard'
     ? ['dashboard_grants', 'dashboard_id'] : ['connection_grants', 'connection_id'];
   await client.query(enabled
     ? `INSERT INTO ${table}(user_id,${column}) VALUES($1,$2) ON CONFLICT DO NOTHING`

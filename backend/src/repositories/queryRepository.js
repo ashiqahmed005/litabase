@@ -1,7 +1,7 @@
 const db = require('../db');
 
 async function findAll(user) {
-  const scoped = user?.role === 'editor';
+  const scoped = Boolean(user);
   const { rows } = await db.query(
     `SELECT q.*, c.name AS connection_name, u.name AS created_by_name
      FROM queries q
@@ -29,6 +29,7 @@ async function findById(id) {
  */
 async function findWithConnection(id, user) {
   const access = {
+    admin: 'AND EXISTS (SELECT 1 FROM connection_grants WHERE user_id=$2 AND connection_id=q.connection_id)',
     editor: 'AND EXISTS (SELECT 1 FROM connection_grants WHERE user_id=$2 AND connection_id=q.connection_id)',
     viewer: `AND EXISTS (SELECT 1 FROM widgets w JOIN dashboard_grants g ON g.dashboard_id=w.dashboard_id
                          WHERE w.query_id=q.id AND g.user_id=$2)`,

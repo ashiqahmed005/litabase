@@ -36,7 +36,7 @@ export const AuthFeature = {
     document.querySelectorAll('.nav-item[data-page]').forEach(item => {
       const page = item.dataset.page;
       const hidden = (role === 'viewer' && page !== 'dashboards')
-        || (role !== 'admin' && ['schedules','admin'].includes(page));
+        || (role !== 'admin' && page === 'admin');
       item.classList.toggle('hidden', hidden);
     });
     document.getElementById('new-dashboard-btn').classList.toggle('hidden', role === 'viewer');

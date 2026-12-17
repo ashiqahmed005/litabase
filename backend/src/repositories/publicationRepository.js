@@ -26,7 +26,7 @@ async function resolve(queryId, widgetId, user) {
      FROM widgets w JOIN query_revisions r ON r.id=w.revision_id
      JOIN connections c ON c.id=r.connection_id JOIN dashboards d ON d.id=w.dashboard_id
      WHERE w.query_id=$1 AND ($2::uuid IS NULL OR w.id=$2)
-       AND ($3='admin' OR ($3='viewer' AND EXISTS (
+       AND (($3='admin' AND EXISTS (SELECT 1 FROM connection_grants WHERE connection_id=c.id AND user_id=$4)) OR ($3='viewer' AND EXISTS (
          SELECT 1 FROM dashboard_grants WHERE dashboard_id=d.id AND user_id=$4
        )) OR ($3='editor' AND d.created_by=$4 AND EXISTS (
          SELECT 1 FROM connection_grants WHERE connection_id=c.id AND user_id=$4

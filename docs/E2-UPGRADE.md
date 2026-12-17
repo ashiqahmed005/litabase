@@ -14,3 +14,9 @@ LITABASE_TEST_PG=14 node backend/tests/security-integration.js
 ```
 
 The test harness creates a separate disposable database with the original 89b9da2 schema, three users and a pinned query. It checks rollback, concurrent upgrades, API visibility before and after mapping, persistent revision IDs and checksum rejection. Actual browser usability and a production-scale restore remain separate checks.
+
+## E3 · Source and delivery permissions
+
+Version 2 adds per-dashboard delivery permissions. Existing connection grants authorize SQL and metadata. No admin grants are inferred. After upgrading, administrators must use **Administration → My access** to grant their own approved connections before testing a source, running SQL or resuming reports. Connection administration stays available for recovery. Use restricted database credentials because SQL access covers everything those credentials can read.
+
+Only grant editor delivery on dashboards they own when they may choose recipients. Each pinned source also requires a live connection grant for the schedule owner. Removing a grant suppresses affected runs. Review recipients before restoring access because existing active schedules can resume. Viewers can refresh granted publications only. Existing schedules with missing or suspended owners require remediation.

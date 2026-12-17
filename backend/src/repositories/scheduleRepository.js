@@ -1,6 +1,14 @@
 const db = require('../db');
 
-async function findAll() {
+async function findAll(user) {
+  if (user?.role === 'editor') {
+    const { rows } = await db.query(
+      `SELECT s.*, d.name AS dashboard_name FROM schedules s
+       JOIN dashboards d ON d.id=s.dashboard_id
+       JOIN authorized_delivery a ON a.dashboard_id=d.id AND a.user_id=s.created_by
+       WHERE s.created_by=$1 ORDER BY s.created_at DESC`, [user.id]);
+    return rows;
+  }
   const { rows } = await db.query(
     `SELECT s.*, d.name AS dashboard_name, u.name AS created_by_name
      FROM schedules s
@@ -75,12 +83,14 @@ async function markLastRun(id) {
   await db.query('UPDATE schedules SET last_run_at = NOW() WHERE id = $1', [id]);
 }
 
-async function hasAdminOwner(id) {
+async function canDeliver(schedule) {
   const { rows } = await db.query(
-    `SELECT 1 FROM schedules s JOIN users u ON u.id=s.created_by
-     WHERE s.id=$1 AND u.role='admin' AND NOT u.suspended`, [id]
-  );
+    `SELECT 1 FROM schedules s JOIN authorized_delivery a
+       ON a.user_id=s.created_by AND a.dashboard_id=s.dashboard_id
+     WHERE s.id=$1 AND s.dashboard_id=$2 AND s.is_active
+       AND s.recipients=$3 AND s.cron_expression=$4 AND s.name=$5`,
+    [schedule.id, schedule.dashboard_id, schedule.recipients, schedule.cron_expression, schedule.name]);
   return rows.length > 0;
 }
 
-module.exports = { hasAdminOwner, findAll, findById, findAllActive, findWidgetsForDashboard, create, update, remove, markLastRun };
+module.exports = { canDeliver, findAll, findById, findAllActive, findWidgetsForDashboard, create, update, remove, markLastRun };

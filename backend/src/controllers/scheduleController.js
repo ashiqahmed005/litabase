@@ -4,7 +4,7 @@ const scheduler    = require('../services/scheduler');
 const { ValidationError, NotFoundError } = require('../errors/AppError');
 
 async function list(req, res) {
-  res.json(await scheduleRepo.findAll());
+  res.json(await scheduleRepo.findAll(req.user));
 }
 
 async function create(req, res) {

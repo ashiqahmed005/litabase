@@ -66,6 +66,11 @@ async function verify(port, password, cert) {
     const created = await api('post', 'connections', admin).send(source).expect(201);
     const connection_id = created.body.id;
     assert.equal(created.body.password_encrypted, undefined);
+    const adminEmail = (await api('get', 'auth/me', admin).expect(200)).body.email;
+    const setAdminSource = enabled => api('put', 'auth/grants', admin)
+      .send({email: adminEmail, resource:'connection', id:connection_id, enabled}).expect(204);
+    await api('post','queries/run',admin).send({connection_id,sql:'SELECT 1'}).expect(403);
+    await setAdminSource(true);
     const secure = { ...source, ssl_enabled: true, password_encrypted: require('../src/services/crypto').encrypt(password) };
     delete process.env.SOURCE_CA_FILE;
     await assert.rejects(runQuery(secure, 'SELECT 1'), /self.signed/i);
@@ -164,7 +169,27 @@ async function verify(port, password, cert) {
     assert.deepEqual((await refresh().expect(200)).body.rows, [[42]]);
     await grant('viewer', 'dashboard', dash, false);
     await refresh().expect(404);
+    const schedule = {name:'Scoped delivery',dashboard_id:dash,cron_expression:'0 0 1 1 *',
+      recipients:['test@example.org']};
+    const createSchedule = actor => api('post','schedules',actor).send(schedule);
+    await createSchedule(viewer).expect(403);
+    await createSchedule(editor).expect(403);
+    await grant('editor','delivery',dash,true);
+    const job = (await createSchedule(editor).expect(201)).body;
+    assert.equal(await report.canDeliver(job),true);
+    assert.equal(await report.canDeliver({...job,recipients:['other@example.org']}),false);
+    await grant('editor','delivery',dash,false);
+    assert.equal(await report.canDeliver(job),false);
+    await api('post','schedules/' + job.id + '/run',editor).expect(403);
+    await grant('editor','delivery',dash,true);
     await grant('editor', 'connection', connection_id, false);
+    assert.equal(await report.canDeliver(job),false);
+    await api('get','connections/' + connection_id + '/tables',editor).expect(403);
+    await api('get','queries/' + q.body.id,editor).expect(403);
+    await api('post','queries/' + q.body.id + '/run',editor).send({widget_id:dashboard.body.widgets[0].id}).expect(404);
+    await api('delete','schedules/' + job.id,admin).expect(200);
+    await grant('editor','delivery',dash,false);
+    await setAdminSource(false);
     await adhoc(editor).expect(403);
     await api('get', 'dashboards/' + dash, editor).expect(404);
 

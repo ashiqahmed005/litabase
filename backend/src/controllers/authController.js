@@ -69,7 +69,8 @@ async function grant(req, res) {
   const { email, resource, id, enabled } = req.body;
   const user = await userRepo.findByEmail(email);
   if (!user) throw new NotFoundError('User not found');
-  if (enabled && user.role !== (resource === 'dashboard' ? 'viewer' : 'editor')) {
+  if (enabled && !(resource === 'dashboard' ? user.role === 'viewer' :
+    user.role === 'editor' || (resource === 'connection' && user.role === 'admin'))) {
     throw new ValidationError('Role incompatible with grant');
   }
   await admin.change(req.user, enabled ? 'grant' : 'revoke', user.id, resource + ' ' + id, async client => {

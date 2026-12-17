@@ -60,9 +60,15 @@ function invite() {
 }
 
 function grants(user) {
-  const resource = user.role === 'viewer' ? 'dashboard' : 'connection';
-  const resources = snapshot.resources.filter(item => item.resource === resource);
+  const kind = user.role === 'viewer' ? 'dashboard' : 'connection';
+  const resources = snapshot.resources.filter(item => item.resource === kind);
+  if (user.role === 'editor') {
+    for (const d of snapshot.resources.filter(r => r.resource === 'dashboard' && r.created_by === user.id)) {
+      resources.push({ ...d, resource:'delivery', name:'Deliver reports · ' + d.name });
+    }
+  }
   const items = resources.map(item => {
+    const resource = item.resource;
     const enabled = snapshot.grants.some(g => g.user_id === user.id && g.id === item.id && g.resource === resource);
     return row(item.name, enabled ? 'Granted' : 'No access', button(enabled ? 'Revoke' : 'Grant', () => {
       Modal.close();
@@ -70,14 +76,14 @@ function grants(user) {
     }, enabled ? 'danger' : 'primary'));
   });
   Modal.open('Access for ' + user.email, h('div', {class:'form'},
-    h('p', {}, resource === 'dashboard' ? 'Viewers can see the full results of pinned widgets.'
-      : 'Editors can run SQL on granted connections. Check the source login permissions.'),
+    h('p', {}, kind === 'dashboard' ? 'Viewers can see the full results of pinned widgets.'
+      : 'Connection access permits SQL and metadata. Report delivery allows choosing recipients and requires all pinned sources.'),
     items.length ? items : h('p', {}, 'No resources available.')));
 }
 
 function member(user) {
   const detail = user.email + (user.suspended ? ' · Suspended' : ' · Active');
-  if (user.id === Store.getUser().id) return row(user.name, detail, 'You · Administrator');
+  if (user.id === Store.getUser().id) return row(user.name, detail + ' · You', button('My access', () => grants(user)));
   const role = roles(user.role, 'Role for ' + user.email, true);
   const path = '/admin/users/' + user.id;
   function confirm(action, title, message) {
@@ -91,7 +97,7 @@ function member(user) {
   role.addEventListener('change', () => { save.disabled = role.value === user.role; });
   const action = user.suspended ? 'Resume' : 'Suspend';
   return row(user.name, detail, role, save,
-    user.role === 'admin' ? null : button('Access', () => grants(user)),
+    button('Access', () => grants(user)),
     button(action, () => confirm(action.toLowerCase(), action + ' ' + user.email + '?',
       'The member must sign in again. Paused schedules require manual reactivation.')),
     button('Remove', () => confirm('remove', 'Remove ' + user.email + '?',

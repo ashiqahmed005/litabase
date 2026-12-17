@@ -38,9 +38,8 @@ function stopSchedule(scheduleId) {
 async function runSchedule(schedule) {
   console.log(`Scheduler: running "${schedule.name}"`);
   try {
-    if (!await scheduleRepo.hasAdminOwner(schedule.id)) {
-      stopSchedule(schedule.id);
-      throw new Error('Schedule requires a current admin owner');
+    if (!await scheduleRepo.canDeliver(schedule)) {
+      return;
     }
     const widgets = await scheduleRepo.findWidgetsForDashboard(schedule.dashboard_id);
 
@@ -48,17 +47,18 @@ async function runSchedule(schedule) {
     const csvParts = [];
 
     for (const widget of widgets) {
+      if (!await scheduleRepo.canDeliver(schedule)) return;
       const label = widget.title || widget.query_name;
       try {
         const result = await runQuery(widget, widget.sql_text);
         htmlBody  += buildHtmlTable(label, result);
         csvParts.push(`# ${label}`, resultsToCsv(result.columns, result.rows), '');
-      } catch (err) {
-        htmlBody += `<p><strong>Error</strong> in &ldquo;${escapeHtml(label)}&rdquo;: ${escapeHtml(err.message)}</p>`;
+      } catch {
+        htmlBody += `<p><strong>Error</strong> in &ldquo;${escapeHtml(label)}&rdquo;. Query unavailable.</p>`;
       }
     }
 
-    if (!await scheduleRepo.hasAdminOwner(schedule.id)) return;
+    if (!await scheduleRepo.canDeliver(schedule)) return;
     await sendReport({
       to:      schedule.recipients,
       subject: `Report: ${schedule.name}`,

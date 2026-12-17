@@ -30,9 +30,10 @@ async function overview() {
   const [accounts, invites, resources, grants, events] = await Promise.all([
     db.query('SELECT id,name,email,role,suspended FROM users ORDER BY name,id'),
     db.query('SELECT email,role,expires_at FROM invitations WHERE expires_at>NOW() ORDER BY email'),
-    db.query(`SELECT 'dashboard' AS resource,id,name FROM dashboards
-              UNION ALL SELECT 'connection',id,name FROM connections ORDER BY name`),
+    db.query(`SELECT 'dashboard' AS resource,id,name,created_by FROM dashboards
+              UNION ALL SELECT 'connection',id,name,created_by FROM connections ORDER BY name`),
     db.query(`SELECT 'dashboard' AS resource,user_id,dashboard_id AS id FROM dashboard_grants
+              UNION ALL SELECT 'delivery',user_id,dashboard_id FROM delivery_grants
               UNION ALL SELECT 'connection',user_id,connection_id FROM connection_grants`),
     db.query(`SELECT e.*, u.email AS actor_email FROM admin_events e
               LEFT JOIN users u ON u.id=e.actor ORDER BY e.id DESC LIMIT 100`),
@@ -53,6 +54,7 @@ async function modify(actor, id, action, role) {
     }
     if (role && role !== rows[0].role) {
       await client.query('DELETE FROM dashboard_grants WHERE user_id=$1', [id]);
+      await client.query('DELETE FROM delivery_grants WHERE user_id=$1', [id]);
       await client.query('DELETE FROM connection_grants WHERE user_id=$1', [id]);
     }
     if (action === 'suspend' || (role && role !== 'admin')) {
