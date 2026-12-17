@@ -3,7 +3,7 @@
 set -eu
 umask 077
 cd "$(dirname "$0")"
-case "${1:-up}" in up|down) ;; *) echo 'Usage: sh start.sh [up|down]' >&2; exit 1 ;; esac
+case "${1:-up}" in up|down|check|backup|restore) ;; *) echo 'Usage: sh start.sh [up|down|check|backup FILE|restore FILE]' >&2; exit 1 ;; esac
 project=${COMPOSE_PROJECT_NAME:-litabase}
 case "$project" in
   [!a-z0-9]*|*[!a-z0-9_-]*) echo 'Invalid Compose project name' >&2; exit 1 ;;
@@ -17,7 +17,7 @@ recover() {
 mkdir -p "$state"
 chmod 700 "$state"
 mkdir "$state/lock" 2>/dev/null || { echo "Check for another installer or stale $state/lock" >&2; exit 1; }
-trap 'rm -f "$state/lock/new"; rmdir "$state/lock"' EXIT
+trap 'rm -f "$state/lock/new" "$state/lock/dump"; rmdir "$state/lock"' EXIT
 keys="$state/keys.env"
 [ ! -L "$keys" ] || recover
 unset POSTGRES_PASSWORD JWT_SECRET ENCRYPTION_KEY BOOTSTRAP_TOKEN
@@ -45,12 +45,19 @@ awk -F= '
     length($2) != 64 || $2 ~ /[^0-9a-fA-F]/ || seen[$1]++ || used[$2]++ { exit 1 }
   END { if (!seen["POSTGRES_PASSWORD"] || !seen["JWT_SECRET"] || !seen["ENCRYPTION_KEY"]) exit 1 }
 ' "$keys" || recover
-if [ ! -e "$state/initialized" ]; then
+if [ "${1:-up}" = up ] && [ ! -e "$state/initialized" ]; then
   grep -q '^BOOTSTRAP_TOKEN=' "$keys" || recover
 fi
 compose() { docker compose --env-file "$keys" -p "$project" -f compose.yaml "$@"; }
 case "${1:-up}" in
+  check|backup|restore)
+    . ./recovery.sh
+    ;;
   up)
+    if [ -e "$state/restore-pending" ]; then
+      echo 'Restore incomplete. Use a fresh project for recovery.' >&2
+      exit 1
+    fi
     docker load -i images.tar
     touch "$state/initialized"
     compose up -d --wait --wait-timeout 150 --pull never --no-build

@@ -22,8 +22,8 @@ async function query(text, params) {
 // Append new files in order. Never edit a migration after release.
 const migrations = ['schema.sql', 'migrations/002-delivery.sql', 'migrations/003-setup.sql'];
 
-async function applyMigrations(client) {
-  await client.query(`CREATE TABLE IF NOT EXISTS litabase_migrations (
+async function applyMigrations(client, verifyOnly = false) {
+  if (!verifyOnly) await client.query(`CREATE TABLE IF NOT EXISTS litabase_migrations (
     version INTEGER PRIMARY KEY,
     filename TEXT NOT NULL,
     checksum TEXT NOT NULL,
@@ -44,6 +44,7 @@ async function applyMigrations(client) {
       }
       continue;
     }
+    if (verifyOnly) throw new Error('Incomplete migration history');
     await client.query(sql);
     await client.query(
       'INSERT INTO litabase_migrations(version, filename, checksum) VALUES ($1,$2,$3)',
@@ -78,4 +79,4 @@ async function migrate() {
   console.log('Database schema applied.');
 }
 
-module.exports = { query, pool, migrate };
+module.exports = { query, pool, migrate, applyMigrations };

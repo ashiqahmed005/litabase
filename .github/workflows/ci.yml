@@ -114,6 +114,7 @@ jobs:
             ${{ steps.smoke.outputs.bundle }}/compose.yaml
             ${{ steps.smoke.outputs.bundle }}/images.tar
             ${{ steps.smoke.outputs.bundle }}/start.sh
+            ${{ steps.smoke.outputs.bundle }}/recovery.sh
             ${{ steps.smoke.outputs.bundle }}/README.md
           if-no-files-found: error
           retention-days: 7

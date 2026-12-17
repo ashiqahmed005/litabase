@@ -60,6 +60,11 @@ async function check() {
     assert.equal(await id('SELECT revision_id AS id FROM widgets'), pinned);
     assert.deepEqual(await sources(), [source]);
     assert.doesNotMatch(JSON.stringify((await dashboard().expect(200)).body), /sql_text|SELECT 42/);
+    // A previous release cannot run against a newer metadata history.
+    await db.query("INSERT INTO litabase_migrations(version,filename,checksum) VALUES (4,'future.sql','test')");
+    await assert.rejects(db.migrate(), /newer than this release/);
+    await db.query('DELETE FROM litabase_migrations WHERE version=4');
+    await db.migrate();
     await db.query("UPDATE litabase_migrations SET checksum='changed'");
     await assert.rejects(db.migrate(), /Migration history mismatch/);
     console.log('Legacy upgrade, mapping, rollback and migration integrity passed.');

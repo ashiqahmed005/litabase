@@ -4,7 +4,7 @@ Use a **new installation** for this rehearsal. This bundle uses its own metadata
 
 ## Obtain the bundle
 
-Download the Linux amd64 artifact from a successful trusted CI run and unpack it. Alternatively, on a connected build machine with the target architecture, run `sh docker/release/build.sh` from the repository root. The last line names the temporary output directory. Transfer compose.yaml, images.tar, start.sh and README.md together to an empty folder. No source tree or host Node installation is needed on the target.
+Download the Linux amd64 artifact from a successful trusted CI run and unpack it. Alternatively, on a connected build machine with the target architecture, run `sh docker/release/build.sh` from the repository root. The last line names the temporary output directory. Transfer compose.yaml, images.tar, start.sh, recovery.sh and README.md together to an empty folder. No source tree or host Node installation is needed on the target.
 
 The builder pins base images by digest and installs dependencies from lockfiles. The generated Compose file references local tags derived from image IDs. Tags are mutable. Use only a trusted archive and load it before startup. The archive contains no installation secrets.
 
@@ -52,3 +52,38 @@ After registration, choose **Project setup** on Dashboards. Name the starter das
 The sample uses six synthetic SQLite orders created in memory for each read. Remove the starter query, dashboard and connection in that order to discard the example. For a database on the host, use host.docker.internal on Docker Desktop. On Linux configure a suitable host gateway or routable database hostname. Check the hostname against the TLS certificate. The API container's localhost refers to the API itself.
 
 For SQLite, add an approved read-only bind mount to the backend service in the unpacked compose.yaml before starting. For example, set its volumes list to ["/absolute/path/report.db:/data/report.db:ro"] and enter /data/report.db in setup. Use a consistent export of the database. Back up the custom Compose configuration independently.
+
+## I4 · Backup and recovery for the bundled PostgreSQL service
+
+Use a private working directory on an encrypted disk. The launcher temporarily holds a plaintext dump in the private lock directory and removes it on exit. After a hard interruption inspect the stale lock and protect or discard the temporary dump before proceeding. The pilot supports compressed metadata dumps up to 128 MiB and needs enough RAM for several copies. External databases, uploaded files and customer source data require separate backups.
+
+### Before upgrade
+
+1. Keep the current release files, including images.tar and your exact Compose configuration. Record the project name, custom mounts, port and release commit. Keep a separately protected recovery copy of the complete keys.env in a secret manager. Losing ENCRYPTION_KEY makes the encrypted archive and saved credentials unrecoverable.
+2. Pause changes. With the original installation running, use the commands below from the original bundle directory. The read-only check verifies migration history, decrypts stored credentials and prints the schema version and counts. Keep those counts with the archive. Choose a new private destination for each backup. Relative paths resolve inside the bundle directory.
+3. Copy the encrypted archive off-host. Rehearse a restore before upgrading and keep the last known good backup until the next successful restore test. A suggested starting retention is seven daily and four weekly backups, adjusted to local requirements.
+
+```sh
+sh start.sh check
+sh start.sh backup /private/backup/pre-upgrade.lita
+```
+
+The archive is an authenticated AES-256-GCM envelope over a PostgreSQL custom dump. It includes application configuration in metadata. Keep host settings and release files separately. The application key derives the archive key. An archive alone cannot restore the installation.
+
+### Restore to a new project
+
+Only restore a trusted archive from the corresponding release. Use the same architecture and a clean, private bundle directory. Copy the original keys.env from protected storage to .recovered-private/keys.env with directory mode 700 and file mode 600. Leave the old volume untouched.
+
+```sh
+export COMPOSE_PROJECT_NAME=recovered
+export LITABASE_PORT=8090
+sh start.sh restore /private/backup/pre-upgrade.lita
+sh start.sh
+sh start.sh check
+```
+
+Restore refuses an initialized target, verifies the archive before importing, restores in one transaction, pauses every schedule, invalidates existing sessions and removes pending invitations. Compare counts, sign in, check grants and refresh a pinned dashboard. Review recipients and permissions before manually enabling any report. Reissue invitations individually. If restore fails after import begins, leave the pending marker in place and use a new project for the retry.
+
+### Upgrade and rollback
+
+Rehearse the new bundle against a restored copy. Stop the old services using their original launcher. Keep the same project name, private directory and original keys when upgrading in place. Start the new version and verify counts and representative dashboards. The migration lock serializes changes. Failed migrations roll back. Newer or changed migration history blocks startup. After interruption verify the history before resuming. For downgrade use the prior release and its matching pre-upgrade backup in a new project. Never run old binaries against migrated storage. Reconcile any changes made since the backup before switching traffic.
