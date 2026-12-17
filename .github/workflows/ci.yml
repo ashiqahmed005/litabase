@@ -95,3 +95,23 @@ jobs:
           name: frontend-dist
           path: frontend/dist/
           retention-days: 7
+
+  release-bundle:
+    name: Docker release and persistent login
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Load archive and recreate the stack
+        id: smoke
+        run: sh backend/tests/release-smoke.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: litabase-linux-amd64-${{ github.sha }}
+          path: |
+            ${{ steps.smoke.outputs.bundle }}/compose.yaml
+            ${{ steps.smoke.outputs.bundle }}/images.tar
+          if-no-files-found: error
+          retention-days: 7

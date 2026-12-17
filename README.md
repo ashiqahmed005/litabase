@@ -310,3 +310,7 @@ Dependabot opens weekly batched PRs for npm (backend + frontend) and GitHub Acti
 ## License
 
 MIT
+
+## Internal Docker bundle
+
+See the [I1 release guide](docker/release/README.md) for a Docker-only target installation, offline image loading and persistence checks.
