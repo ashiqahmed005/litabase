@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main, 'security/**']
+    branches: [main, 'security/**', 'install/**', 'test/**']
   pull_request:
-    branches: [main, 'security/**']
+    branches: [main, 'security/**', 'install/**', 'test/**']
 
 # Cancel any in-progress run for the same branch/PR when a new commit is pushed
 concurrency:
@@ -43,6 +43,9 @@ jobs:
 
       - name: Production Compose smoke test
         run: sh tests/compose-smoke.sh
+
+      - name: Clean production install through nginx
+        run: sh tests/clean-install.sh
 
       - name: Upload coverage report
         uses: actions/upload-artifact@v4
