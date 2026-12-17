@@ -21,6 +21,34 @@ export function sqlLiteral(value) {
   return `'${s.replace(/'/g, "''")}'`;
 }
 
+// Drill-down SQL is copied, edited, and saved as standalone SQL text.
+export function drilldownSql(type, baseSql, column, label) {
+  const base = baseSql.replace(/;\s*$/, '').trim();
+  if (!base || !['mysql', 'postgres', 'sqlite'].includes(type)) return null;
+
+  const value = String(label);
+  let literal;
+  if (/^-?\d+(\.\d+)?$/.test(value.trim())) {
+    literal = value.trim();
+  } else if (type === 'mysql') {
+    // Hex carries only data bytes in either MySQL backslash mode.
+    const hex = Array.from(new TextEncoder().encode(value), byte => byte.toString(16).padStart(2, '0')).join('');
+    literal = `_utf8mb4 X'${hex}'`;
+  } else if (type === 'postgres') {
+    // Escape strings have the same rules regardless of standard_conforming_strings.
+    literal = `E'${value.replace(/\\/g, '\\\\').replace(/'/g, "''")}'`;
+  } else {
+    // Keep raw backslashes and NULs out of the SQL text.
+    literal = value.split(/([\\\0])/).map(part => {
+      if (part === '\\') return 'char(92)';
+      if (part === '\0') return 'char(0)';
+      return `'${part.replace(/'/g, "''")}'`;
+    }).join(' || ');
+  }
+
+  return `SELECT *\nFROM (\n${base}\n) AS drilldown_source\nWHERE ${quoteIdentifier(type, column)} = ${literal}\nLIMIT 200;`;
+}
+
 export function literalList(raw) {
   return String(raw)
     .split(',')

@@ -17,6 +17,7 @@ import { QueryService } from '../services/query.service.js';
 import { ConnectionService } from '../services/connection.service.js';
 import { ConnectionsFeature } from './connections.js';
 import { h } from '../core/dom.js';
+import { drilldownSql } from '../core/sqlBuilder.js';
 
 let _editor     = null;
 let _lastResult = null;
@@ -245,50 +246,39 @@ async function _run() {
   }
 }
 
-function _sqlLiteral(value) {
-  if (value === null || value === undefined) return 'NULL';
-  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
-  if (typeof value === 'boolean') return value ? 'TRUE' : 'FALSE';
-  const s = String(value);
-  if (/^-?\d+(\.\d+)?$/.test(s.trim())) return s.trim();
-  return `'${s.replace(/'/g, "''")}'`;
-}
+async function _openDrilldown({ label, value, xCol, yCol }) {
+  const sqlText = EditorFeature.getSql();
+  const select = document.getElementById('connection-select');
+  const connectionId = select.value;
+  let connection;
+  try {
+    connection = (await ConnectionService.list()).find(c => String(c.id) === connectionId);
+  } catch (err) {
+    return Toast.error(err.message);
+  }
+  const filterSql = drilldownSql(connection?.type, sqlText, xCol, label);
 
-function _baseSql() {
-  return EditorFeature.getSql().replace(/;\s*$/, '').trim();
-}
-
-function _openDrilldown({ label, value, xCol, yCol }) {
   const detail = h('div', { class: 'drilldown-detail' },
     h('div', { class: 'drilldown-row' }, h('strong', {}, 'Dimension: '), `${xCol}`),
     h('div', { class: 'drilldown-row' }, h('strong', {}, 'Value: '), `${String(label)}`),
     h('div', { class: 'drilldown-row' }, h('strong', {}, 'Metric: '), `${yCol} = ${value}`),
   );
-  const base = _baseSql();
-  const selectedConnId = document.getElementById('connection-select')?.value;
-  const dialect = (_tableContext?.connection?.id && String(_tableContext.connection.id) === String(selectedConnId))
-    ? _tableContext.connection.type
-    : 'postgres';
-  const quotedCol = _quoteIdentifier(xCol, dialect);
-  const filterSql = base
-    ? `SELECT *\nFROM (\n${base.split('\n').map(l => '  ' + l).join('\n')}\n) AS drilldown_source\nWHERE ${quotedCol} = ${_sqlLiteral(label)}\nLIMIT 200;`
-    : `-- No base query available\n-- Filter: ${xCol} = ${String(label)}`;
-
   const wrap = h('div', { class: 'form' },
     detail,
-    h('p', { class: 'form-hint' }, 'Run a filtered query in the editor using the selected chart value. The generated SQL wraps your current query as a subquery for safety.'),
+    h('p', { class: 'form-hint' }, 'Run a filtered query in the editor using the selected chart value. The generated SQL wraps your current query as a subquery.'),
     h('div', { class: 'modal-footer' },
       h('button', { type: 'button', class: 'btn btn-secondary', 'data-dismiss': 'modal' }, 'Close'),
       h('button', {
-        type: 'button', class: 'btn btn-secondary',
+        type: 'button', class: 'btn btn-secondary', disabled: !filterSql,
         onClick: async () => {
           try { await navigator.clipboard.writeText(filterSql); Toast.success('Filtered SQL copied'); }
           catch { Toast.error('Could not copy to clipboard'); }
         },
       }, 'Copy SQL'),
       h('button', {
-        type: 'button', class: 'btn btn-primary',
+        type: 'button', class: 'btn btn-primary', disabled: !filterSql,
         onClick: async () => {
+          if (select.value !== connectionId) return Toast.error('Select the original drill-down connection');
           EditorFeature.setSql(filterSql);
           Modal.close();
           await _run();

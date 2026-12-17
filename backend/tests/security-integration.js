@@ -188,6 +188,23 @@ async function testMysql() {
     const source = { type: 'mysql', host: '127.0.0.1', port, username: 'reader', database_name: 'shop',
       password_encrypted: require('../src/services/crypto').encrypt(password) };
     assert.deepEqual((await runQuery(source, 'SELECT 42')).rows, [[42]]);
+
+    const { drilldownSql } = await import('../../frontend/js/core/sqlBuilder.js');
+    const base = 'SELECT label FROM shop.labels';
+    const label = "Café\\'s";
+    const hex = Buffer.from(label).toString('hex');
+    docker('exec', id, ...client, `CREATE TABLE shop.labels (label VARCHAR(30) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci);
+      INSERT INTO shop.labels VALUES (X'${hex}'), (''), ('other')`);
+    const checkDrilldown = async () => {
+      const result = await runQuery(source, base);
+      for (const expected of [label, '']) {
+        const [point] = result.rows.find(([value]) => value === expected);
+        assert.deepEqual((await runQuery(source, drilldownSql('mysql', base, 'label', point))).rows, [[expected]]);
+      }
+    };
+    await checkDrilldown();
+    docker('exec', id, ...client, "SET GLOBAL sql_mode = 'NO_BACKSLASH_ESCAPES'");
+    await checkDrilldown();
     docker('exec',id,...client,"GRANT UPDATE ON shop.* TO 'reader'@'%'");
     await assert.rejects(runQuery(source, 'SELECT 42'), /SELECT-only/);
     console.log('MariaDB read-only checks passed.');
