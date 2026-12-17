@@ -7,9 +7,8 @@ const { AppError } = require('./errors/AppError');
 
 const app = express();
 
-// Behind a reverse proxy (nginx in prod compose) trust X-Forwarded-* so
-// express-rate-limit sees real client IPs instead of the proxy's.
-app.set('trust proxy', process.env.TRUST_PROXY === '1');
+// The production backend is reached through one proxy (the bundled Nginx).
+app.set('trust proxy', process.env.TRUST_PROXY === '1' ? 1 : false);
 
 app.use(helmet({
   contentSecurityPolicy: {
