@@ -18,6 +18,10 @@ let _list       = null;
 
 // ── Private ───────────────────────────────────────────────────────────────────
 
+function _applySearch(term = document.getElementById('queries-search').value.trim()) {
+  items$.set(term && _fuse ? _fuse.search(term).map(r => r.item) : _allQueries);
+}
+
 async function _loadPage() {
   document.getElementById('queries-search').value = '';
   items$.set(null);
@@ -67,9 +71,9 @@ export const QueriesFeature = {
       _loadPage();
     });
 
-    document.getElementById('queries-search').addEventListener('input', Utils.debounce((e) => {
-      const term = e.target.value.trim();
-      items$.set(term && _fuse ? _fuse.search(term).map(r => r.item) : _allQueries);
+    document.getElementById('queries-search').addEventListener('input', Utils.debounce(() => {
+      // Read the live value: a page reload may clear the field before this runs.
+      _applySearch();
     }, 200));
 
     // Refresh when a query is saved from the editor.

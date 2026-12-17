@@ -5,7 +5,9 @@ node_modules/
 *.sqlite
 *.db
 .claude
-.commandcode
+.commandcode/*
+!.commandcode/agents/
+!.commandcode/agents/**
 .DS_Store
 coverage/
 dist/
