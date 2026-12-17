@@ -13,7 +13,7 @@ Review branches in order. Each ticket below includes the release check. No rollo
 | S18 | Audit | Administrative changes and publications have attributable metadata without secrets |
 | S19 | PostgreSQL compatibility | Exercise current and legacy schema privilege defaults with dedicated reader roles |
 | S20 | Query controls | Bound concurrent work and cancel database work when a request stops |
-| S21 | Optional Cosmos pilot | Compare a bounded task in an isolated repo with a manual baseline. No runtime dependency |
+| S21 | Dashboard widget queue | Limit each tab to two active widget loads and ignore stale results |
 
 ## S12
 
@@ -47,19 +47,8 @@ The smoke test checks bundled startup and external container configuration witho
 
 Run `LITABASE_TEST_PG=14 node backend/tests/security-integration.js` and `node backend/tests/security-integration.js` from the repository root.
 
-## S21 · Local reference and Cosmos pilot
+## S21 · Dashboard widget queue
 
-Status **external run pending**. No Augment credentials, private code or database access are required for the local reference. Do not connect a production repository or give an agent merge permissions for this experiment.
+Each browser tab runs up to two widget loads at a time. Pending loads start in submission order. Obsolete loads are skipped and late results cannot overwrite newer data. The server independently enforces per-account limits across tabs.
 
-**Task for the agent.** In an isolated JavaScript project with Vitest, implement a named export createWidgetQueue() in frontend/js/core/widgetQueue.js. It returns an enqueue function taking a callback and returning a promise for its result. Allow at most two active jobs per queue. Start pending work in submission order, propagate errors, and release slots on synchronous throws and asynchronous rejection. Change only the implementation. No dependencies, network calls or environment access.
-
-**Reproduction.** Use a clean sandbox with only the task text and frontend/tests/core/widgetQueue.test.js from this branch plus a matching Vitest installation. Keep the reference implementation and real repository outside that sandbox. Run the tests on both implementations. Manually check the candidate for throttling across refreshes and stale responses when integrating. The reference uses one queue per browser tab, skips obsolete queued loads and suppresses late results. The server independently enforces per-account capacity across tabs.
-
-| Measure | Local reference | Cosmos |
-|---|---|---|
-| Five refreshes including a rejection | Two active, FIFO, four successful | Pending |
-| Synchronous exception and recovery | Pass | Pending |
-| Added runtime dependencies | Zero | Pending |
-| Review time, execution time, cost | Not instrumented | Pending |
-
-Record tool version, cost, retries, review time and CI results before deciding on adoption. Reject solutions that weaken tests, request extra permissions or change unrelated files. Do not infer productivity savings from an unmeasured baseline.
+Run `npm test -- tests/core/widgetQueue.test.js` from `frontend/` to verify queue order, concurrency and recovery after synchronous and asynchronous failures.
