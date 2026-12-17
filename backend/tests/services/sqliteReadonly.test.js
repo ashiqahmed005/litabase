@@ -1,21 +1,82 @@
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const childProcess = require('node:child_process');
 const Database = require('better-sqlite3');
-const { runQuery } = require('../../src/services/queryRunner');
+const { runQuery, listColumns, listTables } = require('../../src/services/queryRunner');
+
+let dir;
+let conn;
+
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'litabase-test-'));
+  conn = { type: 'sqlite', database_name: path.join(dir, 'test.db') };
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+function createFixture() {
+  const db = new Database(conn.database_name);
+  db.exec("CREATE TABLE sample(n INTEGER PRIMARY KEY NOT NULL, data BLOB); INSERT INTO sample VALUES(42, X'002AFF')");
+  return db;
+}
 
 it('opens existing SQLite data read-only and refuses to create missing files', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'litabase-test-'));
-  const conn = { type: 'sqlite', database_name: path.join(dir, 'test.db') };
+  await expect(runQuery(conn, 'SELECT 1')).rejects.toThrow();
+  expect(fs.existsSync(conn.database_name)).toBe(false);
+  createFixture().close();
+  await expect(runQuery(conn, 'UPDATE sample SET n=0')).rejects.toMatchObject({ statusCode: 403 });
+  await expect(runQuery(conn, 'SELECT n, data FROM sample')).resolves.toEqual({
+    columns: ['n', 'data'], rows: [[42, Buffer.from([0, 42, 255])]], rowCount: 1,
+  });
+  await expect(runQuery(conn, 'SELECT n FROM sample WHERE n = 0')).resolves.toEqual({
+    columns: [], rows: [], rowCount: 0,
+  });
+  await expect(listTables(conn)).resolves.toEqual([{ schema: 'main', name: 'sample', type: 'table' }]);
+  await expect(listColumns(conn, { table: 'sample' })).resolves.toMatchObject([
+    { name: 'n', normalized_type: 'number', nullable: false, is_primary_key: true },
+    { name: 'data', normalized_type: 'other', nullable: true, is_primary_key: false },
+  ]);
+});
+
+it('kills overdue SQLite children, rejects excess work and can run again', async () => {
+  const lock = createFixture();
+  lock.exec('BEGIN EXCLUSIVE');
+  const execFile = childProcess.execFile;
+  const children = [];
+  const spy = jest.spyOn(childProcess, 'execFile').mockImplementation((file, args, opts, cb) => {
+    // Exercise Node's real process deadline without a 30-second test.
+    const child = execFile(file, args, { ...opts, timeout: 750 }, cb);
+    children.push(child);
+    return child;
+  });
+
   try {
-    await expect(runQuery(conn, 'SELECT 1')).rejects.toThrow();
-    const db = new Database(conn.database_name);
-    db.exec('CREATE TABLE sample(n INTEGER); INSERT INTO sample VALUES (42)');
-    db.close();
-    await expect(runQuery(conn, 'UPDATE sample SET n=0')).rejects.toThrow();
-    expect((await runQuery(conn, 'SELECT n FROM sample')).rows).toEqual([[42]]);
-    expect((await runQuery(conn, 'PRAGMA table_info(sample)')).rowCount).toBe(1);
+    const first = runQuery(conn, 'SELECT n FROM sample');
+    const second = runQuery(conn, 'SELECT n FROM sample');
+    const overdue = Promise.allSettled([first, second]);
+    await expect(runQuery(conn, 'SELECT n FROM sample')).rejects.toMatchObject({ statusCode: 503 });
+    expect(await overdue).toEqual([
+      { status: 'rejected', reason: expect.objectContaining({ statusCode: 504 }) },
+      { status: 'rejected', reason: expect.objectContaining({ statusCode: 504 }) },
+    ]);
+    expect(children.map(child => child.signalCode)).toEqual(['SIGKILL', 'SIGKILL']);
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    lock.close();
+    spy.mockRestore();
   }
+  await expect(runQuery(conn, 'SELECT n FROM sample')).resolves.toMatchObject({ rows: [[42]] });
+});
+
+it('rejects results that exceed the SQLite result budget', async () => {
+  const db = createFixture();
+  try {
+    db.prepare('UPDATE sample SET data = ? WHERE n = 42').run(Buffer.alloc(9 * 1024 * 1024));
+  } finally {
+    db.close();
+  }
+  await expect(runQuery(conn, 'SELECT data FROM sample')).rejects.toMatchObject({ statusCode: 422 });
 });

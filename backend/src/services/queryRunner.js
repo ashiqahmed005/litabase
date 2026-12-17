@@ -1,6 +1,14 @@
+const childProcess = require('node:child_process');
+const path = require('node:path');
+const { deserialize } = require('node:v8');
 const { sourceTls, startPostgresRead, startMysqlRead } = require('./sourcePolicy');
-const { ForbiddenError } = require('../errors/AppError');
+const { AppError, ForbiddenError } = require('../errors/AppError');
 const { decrypt } = require('./crypto');
+
+const SQLITE_TIMEOUT_MS = 30_000;
+const SQLITE_MAX_RESULT_BYTES = 8 * 1024 * 1024;
+const SQLITE_MAX_CONCURRENT = 2;
+let activeSqliteQueries = 0;
 
 const TABLE_LIST_SQL = {
   postgres: `
@@ -234,18 +242,54 @@ async function runMysql(connection, sqlText) {
 }
 
 async function runSqlite(connection, sqlText) {
-  const Database = require('better-sqlite3');
-  // For SQLite, database_name is the file path
-  const db = new Database(connection.database_name, { readonly: true, fileMustExist: true, timeout: 30000 });
+  if (activeSqliteQueries >= SQLITE_MAX_CONCURRENT) {
+    throw new AppError('SQLite query capacity reached; try again later', 503);
+  }
+  const input = JSON.stringify({
+    filename: connection.database_name,
+    sqlText,
+    timeout: SQLITE_TIMEOUT_MS,
+    maxResultBytes: SQLITE_MAX_RESULT_BYTES,
+  });
+  activeSqliteQueries++;
   try {
-    db.pragma('query_only = ON');
-    const stmt = db.prepare(sqlText);
-    if (!stmt.reader || !stmt.readonly) throw new ForbiddenError('Only SQLite read queries are allowed');
-    const rows = stmt.all();
-    const columns = rows.length > 0 ? Object.keys(rows[0]).map(name => ({ name })) : [];
-    return formatResult(columns, rows);
+    // A synchronous native SQLite call may never yield to JavaScript in the child.
+    // execFile enforces the deadline here, kills the process and waits for it to close.
+    return await new Promise((resolve, reject) => {
+      const child = childProcess.execFile(process.execPath, [
+        '--max-old-space-size=64', path.join(__dirname, 'sqliteQueryProcess.js'),
+      ], {
+        timeout: SQLITE_TIMEOUT_MS,
+        killSignal: 'SIGKILL',
+        encoding: 'buffer',
+        maxBuffer: SQLITE_MAX_RESULT_BYTES,
+      }, (err, stdout) => {
+        if (err?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+          return reject(new AppError('SQLite query result exceeds the size limit', 422));
+        }
+        if (err?.killed && err.signal === 'SIGKILL') {
+          return reject(new AppError('SQLite query timed out', 504));
+        }
+        if (err) return reject(new Error('SQLite query process failed'));
+
+        try {
+          const response = deserialize(stdout);
+          if (response.forbidden) throw new ForbiddenError(response.message);
+          if (response.resultTooLarge) {
+            throw new AppError('SQLite query result exceeds the size limit', 422);
+          }
+          if (response.error) throw new Error(response.message);
+          resolve(response.result);
+        } catch (error) {
+          reject(error);
+        }
+      });
+      // The child can exit before it reads stdin; execFile handles its exit.
+      child.stdin.on('error', () => {});
+      child.stdin.end(input);
+    });
   } finally {
-    db.close();
+    activeSqliteQueries--;
   }
 }
 
