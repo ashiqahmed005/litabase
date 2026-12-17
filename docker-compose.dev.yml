@@ -20,11 +20,12 @@ services:
       target: dev
     environment:
       NODE_ENV: development
+      BOOTSTRAP_TOKEN: ${BOOTSTRAP_TOKEN:-}
       # SSL disabled — local postgres container has no SSL cert
     volumes:
       - ./backend/src:/app/src   # hot-reload: source changes reflected without rebuild
     ports:
-      - "3000:3000"              # expose for direct API testing
+      - "127.0.0.1:3000:3000"    # expose for local API testing
 
   # ── Example database ──────────────────────────────────────────────────────
   # Pre-loaded e-commerce dataset (customers, products, orders, …).
