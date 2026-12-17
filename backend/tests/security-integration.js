@@ -90,6 +90,15 @@ async function verify(port, password, cert) {
     await adhoc(editor).expect(403);
     await grant('editor', 'connection', connection_id, true);
     assert.deepEqual((await adhoc(editor).expect(200)).body.rows, [[42]]);
+    const sql = fs.readFileSync(path.join(__dirname, 'fixtures/orders-utc.sql'), 'utf8');
+    const compare = token => api('post', 'queries/run', token).send({ connection_id, sql });
+    await compare(viewer).expect(403);
+    for (const actor of [admin, editor]) {
+      const { body } = await compare(actor).expect(200);
+      assert.deepEqual(body.columns, ['previous', 'revenue', 'delta', 'pct', 'completed',
+        'priced', 'unassigned', 'median', 'mean']);
+      assert.deepEqual(body.rows, [['200.00', '190.00', '-10.00', '-5.00', 5, 4, 1, 35, '47.50']]);
+    }
     const credential = (await db.query('SELECT password_encrypted FROM connections')).rows[0];
     await assert.rejects(runQuery({ ...source, ...credential, username: 'postgres' }, 'SELECT 42'), /restricted/);
     const sources = await api('get', 'connections', editor).expect(200);
