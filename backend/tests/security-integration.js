@@ -28,6 +28,13 @@ async function verify(port, password, cert) {
   try {
     validateProductionEnv();
     await db.migrate();
+    await db.migrate();
+    await db.query('CREATE DATABASE legacy_upgrade');
+    const legacyUrl = new URL(process.env.DATABASE_URL);
+    legacyUrl.pathname = '/legacy_upgrade';
+    execFileSync(process.execPath, [path.join(__dirname, 'upgrade-check.js')], {
+      env: { ...process.env, DATABASE_URL: legacyUrl.href }, stdio: 'inherit',
+    });
     await api('get', 'health').expect(200);
     const claims = await Promise.all(['one@example.org', 'two@example.org']
       .map(email => register(email, process.env.BOOTSTRAP_TOKEN)));

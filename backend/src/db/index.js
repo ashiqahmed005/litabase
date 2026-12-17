@@ -19,14 +19,46 @@ async function query(text, params) {
   return res;
 }
 
+// Append new files in order. Never edit a migration after release.
+const migrations = ['schema.sql'];
+
+async function applyMigrations(client) {
+  await client.query(`CREATE TABLE IF NOT EXISTS litabase_migrations (
+    version INTEGER PRIMARY KEY,
+    filename TEXT NOT NULL,
+    checksum TEXT NOT NULL,
+    applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  )`);
+  const { rows } = await client.query(
+    'SELECT version, filename, checksum FROM litabase_migrations ORDER BY version'
+  );
+  if (rows.length > migrations.length) throw new Error('Metadata is newer than this release');
+  for (const [index, filename] of migrations.entries()) {
+    const version = index + 1;
+    const sql = fs.readFileSync(path.join(__dirname, filename), 'utf8').replace(/\r\n/g, '\n');
+    const checksum = require('node:crypto').createHash('sha256').update(sql).digest('hex');
+    const applied = rows[index];
+    if (applied) {
+      if (applied.version !== version || applied.filename !== filename || applied.checksum !== checksum) {
+        throw new Error(`Migration history mismatch at version ${version}`);
+      }
+      continue;
+    }
+    await client.query(sql);
+    await client.query(
+      'INSERT INTO litabase_migrations(version, filename, checksum) VALUES ($1,$2,$3)',
+      [version, filename, checksum]
+    );
+  }
+}
+
 async function migrate() {
-  const schema = fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8');
   const { upgradeCredential } = require('../services/crypto');
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     await client.query('SELECT pg_advisory_xact_lock(82734101)');
-    await client.query(schema);
+    await applyMigrations(client);
     const { rows } = await client.query(
       'SELECT id, password_encrypted FROM connections WHERE password_encrypted IS NOT NULL FOR UPDATE'
     );
