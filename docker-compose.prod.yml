@@ -4,6 +4,7 @@
 # All services run in Docker (no native npm processes).
 # Set these env vars before running (or use a .env file):
 #   POSTGRES_PASSWORD, JWT_SECRET, ENCRYPTION_KEY, SMTP_*, EMAIL_FROM
+#   LITABASE_TLS_HOST, LITABASE_TLS_DIR
 
 services:
   postgres:
@@ -34,11 +35,18 @@ services:
   frontend:
     image: nginx:alpine
     restart: always
+    environment:
+      LITABASE_TLS_HOST: ${LITABASE_TLS_HOST:?Set the public TLS hostname}
+      NGINX_ENVSUBST_FILTER: "^LITABASE_TLS_HOST$"
+    # Hide the image's stock HTTP configuration even if template rendering fails.
+    tmpfs:
+      - /etc/nginx/conf.d
     volumes:
       - ./frontend/dist:/usr/share/nginx/html:ro
-      - ./docker/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./docker/nginx.conf:/etc/nginx/templates/default.conf.template:ro
+      - "${LITABASE_TLS_DIR:?Set the directory containing the TLS PEM files}:/run/litabase-tls:ro"
     ports:
       - "80:80"
-      - "443:443"   # HTTPS — mount SSL certs via nginx or a reverse proxy
+      - "443:443"
     depends_on:
       - backend
