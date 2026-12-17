@@ -1,3 +1,4 @@
+const { isIP } = require('node:net');
 const { sourceTls, startPostgresRead, startMysqlRead } = require('./sourcePolicy');
 const { ForbiddenError } = require('../errors/AppError');
 const { decrypt } = require('./crypto');
@@ -212,6 +213,11 @@ async function runPostgres(connection, sqlText) {
 }
 
 async function runMysql(connection, sqlText) {
+  // mysql2 omits IP literals from SNI but does not pass the IP to certificate verification.
+  if (connection.ssl_enabled && isIP(connection.host)) {
+    throw new ForbiddenError('MySQL TLS requires a DNS hostname that matches the server certificate');
+  }
+
   const mysql = require('mysql2/promise');
   const password = connection.password_encrypted ? decrypt(connection.password_encrypted) : '';
   const conn = await mysql.createConnection({
