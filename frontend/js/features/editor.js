@@ -126,7 +126,7 @@ function _tableSuggestions(connection, table, columns = []) {
     const c = _columnRef(connection, numCol);
     suggestions.push({
       label: `${numCol} stats`,
-      sql: `SELECT\n  COUNT(*) AS row_count,\n  MIN(${c}) AS min_${numCol},\n  MAX(${c}) AS max_${numCol},\n  AVG(${c}) AS avg_${numCol}\nFROM ${ref};`,
+      sql: `SELECT\n  COUNT(*) AS row_count,\n  MIN(${c}) AS min_value,\n  MAX(${c}) AS max_value,\n  AVG(${c}) AS avg_value\nFROM ${ref};`,
     });
   }
 
