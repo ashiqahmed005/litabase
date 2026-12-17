@@ -1,6 +1,7 @@
 // ===== Application Bootstrap =====
 // Sole responsibility: initialise modules and start the app.
 // If logic is tempting to add here, it belongs in a feature instead.
+import { initSetup } from './features/setup.js';
 import { Modal } from './ui/modal.js';
 import { Router } from './core/router.js';
 import { AdminFeature } from './features/admin.js';
@@ -20,6 +21,7 @@ document.addEventListener('DOMContentLoaded', () => {
   Router.init(); // wire browser back/forward buttons
 
   // Each feature registers its own DOM events and Router.onEnter hooks.
+  initSetup();
   AuthFeature.init();
   AdminFeature.init();
   EditorFeature.init();

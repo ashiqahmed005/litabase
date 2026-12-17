@@ -33,7 +33,7 @@ async function check() {
     const pinned = await id('SELECT revision_id AS id FROM widgets');
     assert.ok(pinned);
     assert.equal((await db.query('SELECT * FROM query_revisions')).rowCount, 1);
-    assert.equal((await db.query('SELECT * FROM litabase_migrations')).rowCount, 2);
+    assert.equal((await db.query('SELECT * FROM litabase_migrations')).rowCount, 3);
 
     async function login(role) {
       const result = await request(app).post('/api/auth/login')

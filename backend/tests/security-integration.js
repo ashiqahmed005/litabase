@@ -239,6 +239,33 @@ async function verify(port, password, cert) {
     await db.migrate();
     await db.migrate();
     assert.equal(decrypt(await stored()), password);
+    await api('get','setup',editor).expect(403);
+    await db.query('CREATE TABLE starter (id integer); INSERT INTO starter VALUES (1),(2); GRANT SELECT ON starter TO reader');
+    const config = {project:'Starter',sample:false,authorize:true,source:{...source,ssl_enabled:true}};
+    const connect = settings => api('post','setup/source',admin).send(settings);
+    await connect({...config,source:{...config.source,password:'invalid'}}).expect(400);
+    const setup = (await connect(config).expect(200)).body;
+    assert.ok(setup.connection_id);
+    assert.deepEqual((await connect(config).expect(200)).body,setup);
+    const finish = (state, schema, table) => api('post','setup/finish',admin)
+      .send({connection:state.connection_id,schema,table}).expect(200);
+    const saved = (await finish(setup,'public','starter')).body;
+    assert.deepEqual((await finish(setup,'public','starter')).body,saved);
+    async function verifyDashboard(state,count) {
+      const dash = (await api('get','dashboards/'+state.dashboard_id,admin).expect(200)).body;
+      const widget = dash.widgets[0];
+      const result = await api('post','queries/'+widget.query_id+'/run',admin).send({widget_id:widget.id}).expect(200);
+      assert.equal(Number(result.body.rows[0][0]),count);
+    }
+    await verifyDashboard(saved,2);
+    await api('delete','connections/'+setup.connection_id,admin).expect(409);
+    const starter = (await api('get','dashboards/'+saved.dashboard_id,admin).expect(200)).body.widgets[0];
+    await api('delete','queries/'+starter.query_id,admin).expect(200);
+    await api('delete','connections/'+setup.connection_id,admin).expect(200);
+    const sample = (await connect({project:'Orders',sample:true,authorize:true}).expect(200)).body;
+    await db.migrate();
+    assert.equal((await api('get','setup',admin).expect(200)).body.connection_id,sample.connection_id);
+    await verifyDashboard((await finish(sample,'main','orders')).body,6);
     console.log('Production metadata, invitations, access, source policy, migration and rollback checks passed.');
   } finally {
     await db.pool.end();

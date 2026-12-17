@@ -44,3 +44,11 @@ Run `sh start.sh down` to stop and `sh start.sh` to recreate. Reuse the same pro
 ## Verification
 
 Run `sh backend/tests/release-smoke.sh` from a development checkout with Node, OpenSSL and Docker. It builds and loads the archive, disables pulls and builds during startup, checks frontend assets, registers an administrator and verifies login after recreation. It checks credential separation using a second project and deletes only the temporary test volumes. The test reuses the builder daemon. A separate disconnected host and browser walkthrough remain to be qualified.
+
+## I3 · First dashboard
+
+After registration, choose **Project setup** on Dashboards. Name the starter dashboard, confirm UTC and select **Try sample data** or a read-only database. Authorizing the source grants SQL and metadata access to your administrator account. Select a table, check its columns and save the row count. The dashboard stays private until shared. No AI or mail settings are required. **Finish later** preserves a successfully connected source on the server. Unsubmitted passwords and form entries are discarded.
+
+The sample uses six synthetic SQLite orders created in memory for each read. Remove the starter query, dashboard and connection in that order to discard the example. For a database on the host, use host.docker.internal on Docker Desktop. On Linux configure a suitable host gateway or routable database hostname. Check the hostname against the TLS certificate. The API container's localhost refers to the API itself.
+
+For SQLite, add an approved read-only bind mount to the backend service in the unpacked compose.yaml before starting. For example, set its volumes list to ["/absolute/path/report.db:/data/report.db:ro"] and enter /data/report.db in setup. Use a consistent export of the database. Back up the custom Compose configuration independently.
