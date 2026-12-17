@@ -12,6 +12,7 @@ import { QueryService } from '../services/query.service.js';
 import { DashboardService } from '../services/dashboard.service.js';
 import { populateSelect } from '../ui/templates.js';
 import { h } from '../core/dom.js';
+import { buildDrilldownSql } from '../core/drilldownSql.js';
 
 // ── Reactive state ────────────────────────────────────────────────────────────
 const widgets$ = signal([]);
@@ -75,25 +76,6 @@ function _widgetFormEl(queries, widget = null) {
 
 // ── Private handlers ──────────────────────────────────────────────────────────
 
-function _quoteIdentifier(name, type) {
-  if (type === 'mysql') return `\`${String(name).replace(/`/g, '``')}\``;
-  return `"${String(name).replace(/"/g, '""')}"`;
-}
-
-function _sqlLiteral(value) {
-  if (value === null || value === undefined) return 'NULL';
-  const s = String(value);
-  if (/^-?\d+(\.\d+)?$/.test(s.trim())) return s.trim();
-  return `'${s.replace(/'/g, "''")}'`;
-}
-
-function _drilldownSql(baseSql, xCol, label, dialect = 'postgres') {
-  const base = String(baseSql || '').replace(/;\s*$/, '').trim();
-  if (!base) return null;
-  const quotedCol = _quoteIdentifier(xCol, dialect);
-  return `SELECT *\nFROM (\n${base.split('\n').map(l => '  ' + l).join('\n')}\n) AS drilldown_source\nWHERE ${quotedCol} = ${_sqlLiteral(label)}\nLIMIT 200;`;
-}
-
 async function _openWidgetDrilldown(widget, point) {
   let query;
   try { query = await QueryService.get(widget.query_id); }
@@ -104,8 +86,7 @@ async function _openWidgetDrilldown(widget, point) {
     h('div', { class: 'drilldown-row' }, h('strong', {}, 'Filter: '), `${point.xCol} = ${String(point.label)}`),
     h('div', { class: 'drilldown-row' }, h('strong', {}, 'Metric: '), `${point.yCol} = ${point.value}`),
   );
-  const dialect = query.connection_type || 'postgres';
-  const filterSql = _drilldownSql(query.sql_text, point.xCol, point.label, dialect);
+  const filterSql = buildDrilldownSql(query.sql_text, point.xCol, point.label, query.connection_type);
   const wrap = h('div', { class: 'form' },
     detail,
     h('p', { class: 'form-hint' }, 'Open this value in the SQL editor as a filtered query.'),
@@ -119,7 +100,9 @@ async function _openWidgetDrilldown(widget, point) {
           Modal.close();
           Router.navigate('editor');
           requestAnimationFrame(() => {
-            Events.emit('query:open-sql', { sql: filterSql, connectionId: query.connection_id });
+            Events.emit('query:open-sql', {
+              sql: filterSql, connectionId: query.connection_id, connectionType: query.connection_type,
+            });
           });
         },
       }, 'Open in Editor'),

@@ -17,6 +17,7 @@ import { QueryService } from '../services/query.service.js';
 import { ConnectionService } from '../services/connection.service.js';
 import { ConnectionsFeature } from './connections.js';
 import { h } from '../core/dom.js';
+import { buildDrilldownSql } from '../core/drilldownSql.js';
 
 let _editor     = null;
 let _lastResult = null;
@@ -245,34 +246,16 @@ async function _run() {
   }
 }
 
-function _sqlLiteral(value) {
-  if (value === null || value === undefined) return 'NULL';
-  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
-  if (typeof value === 'boolean') return value ? 'TRUE' : 'FALSE';
-  const s = String(value);
-  if (/^-?\d+(\.\d+)?$/.test(s.trim())) return s.trim();
-  return `'${s.replace(/'/g, "''")}'`;
-}
-
-function _baseSql() {
-  return EditorFeature.getSql().replace(/;\s*$/, '').trim();
-}
-
 function _openDrilldown({ label, value, xCol, yCol }) {
   const detail = h('div', { class: 'drilldown-detail' },
     h('div', { class: 'drilldown-row' }, h('strong', {}, 'Dimension: '), `${xCol}`),
     h('div', { class: 'drilldown-row' }, h('strong', {}, 'Value: '), `${String(label)}`),
     h('div', { class: 'drilldown-row' }, h('strong', {}, 'Metric: '), `${yCol} = ${value}`),
   );
-  const base = _baseSql();
-  const selectedConnId = document.getElementById('connection-select')?.value;
-  const dialect = (_tableContext?.connection?.id && String(_tableContext.connection.id) === String(selectedConnId))
-    ? _tableContext.connection.type
-    : 'postgres';
-  const quotedCol = _quoteIdentifier(xCol, dialect);
-  const filterSql = base
-    ? `SELECT *\nFROM (\n${base.split('\n').map(l => '  ' + l).join('\n')}\n) AS drilldown_source\nWHERE ${quotedCol} = ${_sqlLiteral(label)}\nLIMIT 200;`
-    : `-- No base query available\n-- Filter: ${xCol} = ${String(label)}`;
+  const select = document.getElementById('connection-select');
+  const connectionId = select.value;
+  const dialect = select.selectedOptions[0]?.dataset.type;
+  const filterSql = buildDrilldownSql(EditorFeature.getSql(), xCol, label, dialect);
 
   const wrap = h('div', { class: 'form' },
     detail,
@@ -280,15 +263,18 @@ function _openDrilldown({ label, value, xCol, yCol }) {
     h('div', { class: 'modal-footer' },
       h('button', { type: 'button', class: 'btn btn-secondary', 'data-dismiss': 'modal' }, 'Close'),
       h('button', {
-        type: 'button', class: 'btn btn-secondary',
+        type: 'button', class: 'btn btn-secondary', disabled: !filterSql,
         onClick: async () => {
           try { await navigator.clipboard.writeText(filterSql); Toast.success('Filtered SQL copied'); }
           catch { Toast.error('Could not copy to clipboard'); }
         },
       }, 'Copy SQL'),
       h('button', {
-        type: 'button', class: 'btn btn-primary',
+        type: 'button', class: 'btn btn-primary', disabled: !filterSql,
         onClick: async () => {
+          if (select.value !== connectionId || select.selectedOptions[0]?.dataset.type !== dialect) {
+            return Toast.error('The connection changed. Reopen the drill-down to run it.');
+          }
           EditorFeature.setSql(filterSql);
           Modal.close();
           await _run();
@@ -387,12 +373,16 @@ export const EditorFeature = {
       } catch(err) { Toast.error(err.message); }
     });
 
-    Events.on('query:open-sql', ({ sql, connectionId, run = false }) => {
+    Events.on('query:open-sql', ({ sql, connectionId, connectionType, run = false }) => {
       Router.navigate('editor');
       requestAnimationFrame(async () => {
         await ConnectionsFeature.loadIntoSelect();
         _initEditor();
-        if (connectionId) document.getElementById('connection-select').value = String(connectionId);
+        const select = document.getElementById('connection-select');
+        if (connectionId) select.value = String(connectionId);
+        if (connectionType && select.selectedOptions[0]?.dataset.type !== connectionType) {
+          return Toast.error('The drill-down connection is no longer available or has changed type.');
+        }
         EditorFeature.setSql(sql);
         if (run) await _run();
       });

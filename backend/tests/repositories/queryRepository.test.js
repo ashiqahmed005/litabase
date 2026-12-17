@@ -16,9 +16,11 @@ describe('findAll()', () => {
 });
 
 describe('findById()', () => {
-  it('returns the query for a known id', async () => {
-    db.query.mockResolvedValue({ rows: [q] });
-    expect(await repo.findById('q1')).toEqual(q);
+  it('returns the query and connection dialect for a known id', async () => {
+    const query = { ...q, connection_type: 'mysql' };
+    db.query.mockResolvedValue({ rows: [query] });
+    expect(await repo.findById('q1')).toEqual(query);
+    expect(db.query).toHaveBeenCalledWith(expect.stringContaining('c.type AS connection_type'), ['q1']);
   });
 
   it('returns null for an unknown id', async () => {

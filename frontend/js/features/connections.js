@@ -242,6 +242,7 @@ export const ConnectionsFeature = {
       }
       const { populateSelect } = await import('../ui/templates.js');
       populateSelect(sel, conns, c => c.id, c => `${c.name} (${c.type})`);
+      conns.forEach((conn, index) => { sel.options[index].dataset.type = conn.type; });
     } catch (error) { return Toast.error(error.message); }
   },
 
