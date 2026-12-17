@@ -11,3 +11,6 @@ node_modules/
 .DS_Store
 coverage/
 dist/
+
+/frontend/test-results/
+/frontend/playwright-report/
