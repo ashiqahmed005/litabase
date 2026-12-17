@@ -88,13 +88,30 @@ describe('runQuery — postgres', () => {
 describe('runQuery — mysql', () => {
   beforeEach(() => jest.clearAllMocks());
 
+  it.each(['127.0.0.1', '::1'])('rejects TLS for IP host %s before opening a connection', async (host) => {
+    const { createConnection } = require('mysql2/promise');
+    await expect(runQuery({ ...mysqlConn, host, ssl_enabled: true }, 'SELECT 1'))
+      .rejects.toThrow(/MySQL TLS requires a DNS hostname/);
+    expect(createConnection).not.toHaveBeenCalled();
+  });
+
+  it('requires a trusted certificate matching the hostname for MySQL TLS', async () => {
+    const { createConnection } = require('mysql2/promise');
+    mockMysqlConn.execute.mockResolvedValue([[{ id: 1 }], [{ name: 'id' }]]);
+    await runQuery({ ...mysqlConn, host: 'db.example.com', ssl_enabled: true }, 'SELECT 1');
+    expect(createConnection).toHaveBeenCalledWith(expect.objectContaining({
+      host: 'db.example.com',
+      ssl: expect.objectContaining({ rejectUnauthorized: true, verifyIdentity: true }),
+    }));
+  });
+
   it('connects, executes, and disconnects', async () => {
     mockMysqlConn.execute.mockResolvedValue([
       [{ id: 1 }],
       [{ name: 'id' }],
     ]);
 
-    await runQuery(mysqlConn, 'SELECT 1');
+    await runQuery({ ...mysqlConn, host: '127.0.0.1' }, 'SELECT 1');
 
     expect(mockMysqlConn.execute).toHaveBeenCalledWith('SELECT 1');
     expect(mockMysqlConn.end).toHaveBeenCalled();
