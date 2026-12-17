@@ -310,3 +310,25 @@ Dependabot opens weekly batched PRs for npm (backend + frontend) and GitHub Acti
 ## License
 
 MIT
+
+### Visual regression tests
+
+With Docker running, run these commands from the repository root in a POSIX shell.
+
+```sh
+cd frontend
+npm ci
+npm run test:visual
+```
+
+Playwright checks the production build in Chromium at desktop and mobile sizes.
+Login, registration and the dashboard list use fixed API responses and a fixed
+clock. No database or credentials are required. The first run downloads the
+Linux amd64 Playwright image. Keep its version in `visual/run.sh` aligned with
+`@playwright/test`.
+
+To inspect failures from the frontend directory, run
+`npx playwright show-report playwright-report/visual`. CI uploads the report
+with screenshot differences and traces on failure. For intentional UI changes,
+run `npm run test:visual:update`, review the changed PNGs in
+`visual/screenshots/`, and commit them alongside the UI changes.

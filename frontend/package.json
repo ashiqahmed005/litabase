@@ -12,7 +12,9 @@
     "lint": "eslint \"js/**/*.js\"",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "test:visual": "npm run build && sh visual/run.sh",
+    "test:visual:update": "npm run build && sh visual/run.sh --update-snapshots=all"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",
@@ -27,6 +29,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
+    "@playwright/test": "1.58.2",
     "@types/sortablejs": "^1.15.9",
     "@vitest/coverage-v8": "^4.1.12",
     "eslint": "^9.39.5",
