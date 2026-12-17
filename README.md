@@ -70,7 +70,7 @@ litabase/
 ### 1 — Clone and start
 
 ```bash
-git clone https://github.com/your-org/litabase.git
+git clone https://github.com/ashiqahmed005/litabase.git
 cd litabase
 chmod +x dev.sh
 ./dev.sh
