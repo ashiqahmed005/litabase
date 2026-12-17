@@ -8,6 +8,8 @@ import { Modal } from '../ui/modal.js';
 import { Toast } from '../ui/toast.js';
 import { WidgetGrid } from '../components/WidgetGrid.js';
 import { Charts } from '../charts/charts.js';
+import { buildDrilldownSql } from '../core/drilldownSql.js';
+import { ConnectionService } from '../services/connection.service.js';
 import { QueryService } from '../services/query.service.js';
 import { DashboardService } from '../services/dashboard.service.js';
 import { populateSelect } from '../ui/templates.js';
@@ -75,37 +77,23 @@ function _widgetFormEl(queries, widget = null) {
 
 // ── Private handlers ──────────────────────────────────────────────────────────
 
-function _quoteIdentifier(name, type) {
-  if (type === 'mysql') return `\`${String(name).replace(/`/g, '``')}\``;
-  return `"${String(name).replace(/"/g, '""')}"`;
-}
-
-function _sqlLiteral(value) {
-  if (value === null || value === undefined) return 'NULL';
-  const s = String(value);
-  if (/^-?\d+(\.\d+)?$/.test(s.trim())) return s.trim();
-  return `'${s.replace(/'/g, "''")}'`;
-}
-
-function _drilldownSql(baseSql, xCol, label, dialect = 'postgres') {
-  const base = String(baseSql || '').replace(/;\s*$/, '').trim();
-  if (!base) return null;
-  const quotedCol = _quoteIdentifier(xCol, dialect);
-  return `SELECT *\nFROM (\n${base.split('\n').map(l => '  ' + l).join('\n')}\n) AS drilldown_source\nWHERE ${quotedCol} = ${_sqlLiteral(label)}\nLIMIT 200;`;
-}
-
 async function _openWidgetDrilldown(widget, point) {
-  let query;
-  try { query = await QueryService.get(widget.query_id); }
-  catch (err) { return Toast.error(err.message); }
+  let query, connections;
+  try {
+    [query, connections] = await Promise.all([
+      QueryService.get(widget.query_id),
+      ConnectionService.list(),
+    ]);
+  } catch (err) { return Toast.error(err.message); }
+  const connection = connections.find(c => String(c.id) === String(query.connection_id));
+  if (!connection) return Toast.error('The query connection is unavailable');
 
   const detail = h('div', { class: 'drilldown-detail' },
     h('div', { class: 'drilldown-row' }, h('strong', {}, 'Widget: '), widget.title || widget.query_name || 'Widget'),
     h('div', { class: 'drilldown-row' }, h('strong', {}, 'Filter: '), `${point.xCol} = ${String(point.label)}`),
     h('div', { class: 'drilldown-row' }, h('strong', {}, 'Metric: '), `${point.yCol} = ${point.value}`),
   );
-  const dialect = query.connection_type || 'postgres';
-  const filterSql = _drilldownSql(query.sql_text, point.xCol, point.label, dialect);
+  const filterSql = buildDrilldownSql(query.sql_text, point.xCol, point.label, connection.type);
   const wrap = h('div', { class: 'form' },
     detail,
     h('p', { class: 'form-hint' }, 'Open this value in the SQL editor as a filtered query.'),
