@@ -17,7 +17,13 @@ Stack the branches in order. Each ticket's exit check is a release requirement. 
 
 ## Access administration
 
-Use the existing authenticated JSON API with an admin bearer token. For a fresh production database set BOOTSTRAP_TOKEN to a random secret of at least 32 characters and enter it in the registration code field. Remove it after claiming the instance. Local development allows the first registration without a code unless configured. Never expose an unclaimed development server.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:384795b2f8d793d2bcb079c9c5987e489788b0751e78eb181e8277a50425bd5b -->
+
+Use the existing authenticated JSON API with an admin bearer token. For a fresh database in any environment, set `BOOTSTRAP_TOKEN` to a random secret of at least 32 characters and enter it in the registration code field. Remove it after claiming the instance. Without a configured token, administrator enrollment is disabled.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 - POST /api/auth/invitations with email and role (viewer or editor). Give the returned code privately to that email owner. It expires in 24 hours. Issuing another code for the email invalidates the first.
 - PUT /api/auth/grants with email, resource (dashboard or connection), id (resource UUID) and enabled (boolean). Set enabled to false to revoke. Share dashboards only with viewers and grant approved connections only to editors. Existing viewers start without shares. A dashboard share permits the full result of each pinned query, including newly pinned queries. Review the result columns before sharing.

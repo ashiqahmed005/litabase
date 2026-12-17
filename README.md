@@ -126,7 +126,15 @@ ENCRYPTION_KEY=32-char-secret-key-change-this!!
 
 ### 3 — Register the first user
 
-Open `http://localhost:5173` and register. The first local account becomes admin. Later registrations require an invitation. See [access and upgrade instructions](docs/security-tickets.md).
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:f5f0538514b10eadcf7a3ad84fae0e39405d8c1f608fa7cac3d01fc40a435070 -->
+
+For a fresh database, generate a private setup code with `openssl rand -hex 32`. Set it as `BOOTSTRAP_TOKEN` in `backend/.env` for `./dev.sh` and restart the backend. If you run the backend with development Compose, set it in the project root `.env` or export it before starting Compose. The Compose API is published at `127.0.0.1:3000`.
+
+Open `http://localhost:5173` and enter the token in **Invitation or administrator setup code** when registering. After claiming the instance, remove the token and restart or recreate the backend. Later registrations require an invitation. See [access and upgrade instructions](docs/security-tickets.md).
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ---
 

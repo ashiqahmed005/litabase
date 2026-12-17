@@ -22,9 +22,8 @@ async function register(req, res) {
   const passwordHash = await bcrypt.hash(password, 12);
   const code = req.body.code;
   const secret = process.env.BOOTSTRAP_TOKEN;
-  const bootstrap = secret
-    ? secret.length >= 32 && crypto.timingSafeEqual(digest(code || ''), digest(secret))
-    : process.env.NODE_ENV !== 'production';
+  const bootstrap = Boolean(secret && secret.length >= 32 && code
+    && crypto.timingSafeEqual(digest(code), digest(secret)));
   const user = await userRepo.register({
     name, email, passwordHash, digest: code && digest(code).toString('hex'), bootstrap,
   });

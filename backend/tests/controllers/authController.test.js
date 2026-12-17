@@ -34,34 +34,55 @@ describe('register()', () => {
       .rejects.toBeInstanceOf(ConflictError);
   });
 
-  it('makes the first registered user an admin', async () => {
-    userRepo.findByEmail.mockResolvedValue(null);
-    userRepo.countAll.mockResolvedValue(0);
-    bcrypt.hash.mockResolvedValue('hashed');
-    userRepo.register.mockResolvedValue({ id: '1', name: 'Alice', email: 'a@b.com', role: 'admin' });
+  const setupToken = 'a'.repeat(32);
+  const registration = { name: 'Alice', email: 'a@b.com', password: 'pw' };
 
-    await ctrl.register({ body: { name: 'Alice', email: 'a@b.com', password: 'pw' } }, makeRes());
+  beforeEach(() => {
+    jest.replaceProperty(process, 'env', { ...process.env, NODE_ENV: 'development' });
+    delete process.env.BOOTSTRAP_TOKEN;
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it('allows administrator setup with the matching configured token', async () => {
+    process.env.BOOTSTRAP_TOKEN = setupToken;
+    userRepo.findByEmail.mockResolvedValue(null);
+    bcrypt.hash.mockResolvedValue('hashed');
+    userRepo.register.mockResolvedValue({ id: '1', name: registration.name, email: registration.email, role: 'admin' });
+
+    await ctrl.register({ body: { ...registration, code: setupToken } }, makeRes());
 
     expect(userRepo.register).toHaveBeenCalledWith(expect.objectContaining({ bootstrap: true }));
   });
 
-  it('rejects a registration without a valid claim or invite', async () => {
+  it.each([
+    ['unset token', undefined, undefined],
+    ['empty token', '', undefined],
+    ['short matching token', 'short', 'short'],
+    ['missing registration code', setupToken, undefined],
+    ['wrong registration code', setupToken, 'b'.repeat(32)],
+  ])('rejects administrator setup with %s', async (_label, token, code) => {
+    if (token !== undefined) process.env.BOOTSTRAP_TOKEN = token;
     userRepo.findByEmail.mockResolvedValue(null);
     userRepo.register.mockResolvedValue(null);
-    await expect(ctrl.register({ body: { name: 'Bob', email: 'b@c.com', password: 'pw' } }, makeRes()))
+
+    await expect(ctrl.register({ body: { ...registration, code } }, makeRes()))
       .rejects.toMatchObject({ statusCode: 403 });
+    expect(userRepo.register).toHaveBeenCalledWith(expect.objectContaining({ bootstrap: false }));
   });
 
-  it('returns 201 with token and user on success', async () => {
+  it('returns 201 for an invited user without a bootstrap token', async () => {
     userRepo.findByEmail.mockResolvedValue(null);
-    userRepo.countAll.mockResolvedValue(1);
     bcrypt.hash.mockResolvedValue('hashed');
     const user = { id: '1', name: 'A', email: 'a@b.com', role: 'viewer' };
     userRepo.register.mockResolvedValue(user);
 
     const res = makeRes();
-    await ctrl.register({ body: { name: 'A', email: 'a@b.com', password: 'pw' } }, res);
+    await ctrl.register({ body: { name: 'A', email: 'a@b.com', password: 'pw', code: 'invite' } }, res);
 
+    expect(userRepo.register).toHaveBeenCalledWith(expect.objectContaining({
+      bootstrap: false, digest: require('node:crypto').createHash('sha256').update('invite').digest('hex'),
+    }));
     expect(res.status).toHaveBeenCalledWith(201);
     expect(res.json).toHaveBeenCalledWith({ token: 'signed-token', user });
   });
