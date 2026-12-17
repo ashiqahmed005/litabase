@@ -108,6 +108,11 @@ CREATE TABLE IF NOT EXISTS query_revisions (
 );
 CREATE OR REPLACE FUNCTION capture_query_revision() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+  IF TG_OP = 'UPDATE' AND
+     (NEW.name, NEW.sql_text, NEW.connection_id) IS NOT DISTINCT FROM
+     (OLD.name, OLD.sql_text, OLD.connection_id) THEN
+    RETURN NEW;
+  END IF;
   INSERT INTO query_revisions(query_id, revision, name, sql_text, connection_id)
     SELECT NEW.id, COALESCE(MAX(revision),0)+1, NEW.name, NEW.sql_text, NEW.connection_id
     FROM query_revisions WHERE query_id=NEW.id;

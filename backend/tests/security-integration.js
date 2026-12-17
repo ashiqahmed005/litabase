@@ -135,6 +135,9 @@ async function verify(port, password, cert) {
     const report = require('../src/repositories/scheduleRepository');
     assert.equal((await report.findWidgetsForDashboard(dash))[0].sql_text, 'SELECT 42 AS answer');
     const history = (await api('get', revisions, admin).expect(200)).body;
+    await api('put', 'queries/' + q.body.id, editor).send({ sql_text: 'SELECT 99 AS answer' }).expect(200);
+    const afterSave = (await api('get', revisions, admin).expect(200)).body;
+    assert.deepEqual(afterSave.map(r => r.id), history.map(r => r.id), 'unchanged save created a revision');
     const change = { revision: history[0].id, expected: history.find(r => r.published).id };
     await api('get', revisions, viewer).expect(403);
     await api('put', revisions, editor).send(change).expect(403);
@@ -157,6 +160,11 @@ async function verify(port, password, cert) {
     const me = roster.accounts.find(u => u.role === 'admin');
     const member = roster.accounts.find(u => u.role === 'viewer');
     await api('delete', 'admin/users/' + me.id.toUpperCase(), admin).expect(403);
+    assert.equal(roster.accounts.filter(u => u.role === 'admin').length, 1);
+    for (const change of [{ action: 'role', role: 'editor' }, { action: 'suspend' }]) {
+      await api('put', 'admin/users/' + me.id, admin).send(change).expect(403);
+      await api('get', 'admin', admin).expect(200);
+    }
     const updateUser = body => api('put', 'admin/users/' + member.id, admin).send(body).expect(204);
     const login = () => api('post', 'auth/login').send({ email: member.email, password });
     await updateUser({action:'suspend'});
