@@ -109,7 +109,7 @@ describe('stopSchedule()', () => {
 const sched = { id: 's1', name: 'Weekly Report', dashboard_id: 'd1', dashboard_name: 'Sales', recipients: ['a@b.com'] };
 
 const widget = {
-  id: 'w1', title: 'Revenue', query_name: 'rev_query', sql_text: 'SELECT 1',
+  id: 'connection-1', widget_id: 'w1', title: 'Revenue', query_name: 'rev_query', sql_text: 'SELECT 1',
   type: 'postgres', host: 'localhost', port: 5432,
   database_name: 'db', username: 'user', password_encrypted: null, ssl_enabled: false,
 };
@@ -146,14 +146,17 @@ describe('runSchedule()', () => {
   });
 
   it('audits scheduled query outcomes without recording query, source or recipient data', async () => {
-    const privateWidget = {...widget, sql_text:'SELECT secret FROM private_table', host:'db.internal', username:'db-user'};
+    const privateWidget = {...widget, widget_id:'widget-1', sql_text:'SELECT secret FROM private_table', host:'db.internal', username:'db-user'};
+    const secondWidget = {...privateWidget, widget_id:'widget-2'};
     const privateSchedule = {...sched, created_by:'owner-1', recipients:['private@example.org']};
-    scheduleRepo.findWidgetsForDashboard.mockResolvedValue([privateWidget]);
+    scheduleRepo.findWidgetsForDashboard.mockResolvedValue([privateWidget, secondWidget]);
     runQuery.mockResolvedValue({columns:['secret'],rows:[['private-value']],rowCount:1});
 
     await runScheduled(privateSchedule);
 
-    expect(adminRepo.recordEvent).toHaveBeenCalledWith('owner-1','query.run.scheduled','w1',expect.any(String));
+    expect(adminRepo.recordEvent.mock.calls.map(([actor, action, target]) => [actor, action, target])).toEqual([
+      ['owner-1','query.run.scheduled','widget-1'], ['owner-1','query.run.scheduled','widget-2'],
+    ]);
     const detail = JSON.parse(adminRepo.recordEvent.mock.calls[0][3]);
     expect(detail).toEqual(expect.objectContaining({outcome:'success',row_count:1}));
     expect(JSON.stringify(adminRepo.recordEvent.mock.calls)).not.toMatch(/SELECT secret|private_table|db\.internal|db-user|private-value|private@example\.org/);
@@ -185,6 +188,17 @@ describe('runSchedule()', () => {
     expect(sendReport).not.toHaveBeenCalled();
     expect(JSON.stringify(adminRepo.recordEvent.mock.calls)).not.toContain('secret');
     errorLog.mockRestore();
+  });
+
+  it('attributes manual runs to the initiator while querying as the schedule owner', async () => {
+    const schedule = {...sched, created_by:'schedule-owner'};
+    scheduleRepo.findWidgetsForDashboard.mockResolvedValue([widget]);
+    runQuery.mockResolvedValue({columns:['rev'],rows:[['100']],rowCount:1});
+
+    await runSchedule(schedule, {manual:true, actorId:'initiating-admin'});
+
+    expect(adminRepo.recordEvent).toHaveBeenCalledWith('initiating-admin','query.run.scheduled','w1',expect.any(String));
+    expect(runQuery).toHaveBeenCalledWith(widget, 'SELECT 1', {ownerId:'schedule-owner', lane:'scheduled'});
   });
 
   it('claims a scheduled occurrence before work and suppresses duplicate deliveries', async () => {

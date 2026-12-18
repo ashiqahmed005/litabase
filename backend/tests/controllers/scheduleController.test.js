@@ -108,9 +108,9 @@ describe('run()', () => {
     scheduleRepo.findById.mockResolvedValue(sched);
     scheduleRepo.canDeliver.mockResolvedValue(true);
     const res = makeRes();
-    await ctrl.run({ params: { id: 's1' } }, res);
+    await ctrl.run({ params: { id: 's1' }, user }, res);
     expect(scheduleRepo.canDeliver).toHaveBeenCalledWith(sched, undefined, {allowPaused:true});
-    expect(scheduler.runSchedule).toHaveBeenCalledWith(sched, {manual:true});
+    expect(scheduler.runSchedule).toHaveBeenCalledWith(sched, {manual:true, actorId:'u1'});
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: true }));
   });
 
@@ -120,6 +120,6 @@ describe('run()', () => {
     scheduleRepo.canDeliver.mockResolvedValue(true);
     const res = makeRes();
     await ctrl.run({params:{id:'s1'},user},res);
-    expect(scheduler.runSchedule).toHaveBeenCalledWith(paused,{manual:true});
+    expect(scheduler.runSchedule).toHaveBeenCalledWith(paused,{manual:true,actorId:'u1'});
   });
 });
