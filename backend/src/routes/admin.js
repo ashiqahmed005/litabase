@@ -4,9 +4,11 @@ const { authenticate, requireRole } = require('../middleware/auth');
 const asyncHandler = require('../middleware/asyncHandler');
 const { validate, validateId } = require('../middleware/validate');
 const admin = require('../repositories/adminRepository');
+const diagnostics = require('../controllers/diagnosticsController');
 
 router.use(authenticate, requireRole('admin'));
 router.param('id', validateId);
+router.get('/diagnostics', asyncHandler(diagnostics.snapshot));
 router.get('/', asyncHandler(async (_req, res) => {
   res.set('Cache-Control', 'no-store').json(await admin.overview());
 }));
