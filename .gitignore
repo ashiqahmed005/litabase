@@ -5,9 +5,7 @@ node_modules/
 *.sqlite
 *.db
 .claude
-.commandcode/*
-!.commandcode/agents/
-!.commandcode/agents/**
+/.commandcode/
 .DS_Store
 coverage/
 dist/
@@ -18,3 +16,12 @@ dist/
 # Local release launcher credentials
 .*-private/keys.env
 .*-private/lock/
+
+# Private planning documents and local agent/reviewer instructions
+/docs/
+/.agents/
+/.codex/
+/AGENTS.md
+/tools/reviewer/REVIEW.md
+/tools/reviewer/baseline.json
+/tools/reviewer/guardrails.md

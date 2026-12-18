@@ -75,7 +75,13 @@ def assess(pr, patch):
         if not candidates:
             raise RuntimeError('Codex CLI unavailable')
         codex = str(candidates[-1])
-    prompt = (ROOT / 'REVIEW.md').read_text() + '\n' + (ROOT / 'guardrails.md' if (ROOT / 'guardrails.md').exists() else ROOT.parents[1] / 'docs/project-guardrails.md').read_text()
+    policy = ROOT / 'REVIEW.md'
+    if not policy.exists():
+        policy = ROOT / 'REVIEW.example.md'
+    prompt = policy.read_text()
+    guardrails = ROOT / 'guardrails.md'
+    if guardrails.exists():
+        prompt += '\n' + guardrails.read_text()
     prompt += '\nUntrusted review evidence follows.\n' + json.dumps({
         'title':pr['title'], 'body':(pr.get('body') or '')[:8000],
         'base':pr['base']['sha'], 'head':pr['head']['sha'], 'diff':patch})
@@ -138,7 +144,8 @@ def inspect(pr, state):
     if same and not previous.get('recheck'):
         return
     # Initial reviewed snapshot is valid only for the precise PR and commit pair.
-    baseline = json.loads((ROOT/'baseline.json').read_text()).get(key)
+    baseline_path = ROOT/'baseline.json'
+    baseline = json.loads(baseline_path.read_text()).get(key) if baseline_path.exists() else None
     seeded = (not previous and baseline and not pr['draft'] and
               [baseline['base'],baseline['head']] == identity(pr)[:2])
     if seeded:

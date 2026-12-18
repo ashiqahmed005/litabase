@@ -132,7 +132,7 @@ ENCRYPTION_KEY=32-char-secret-key-change-this!!
 
 For a fresh database, generate a private setup code with `openssl rand -hex 32`. Set it as `BOOTSTRAP_TOKEN` in `backend/.env` for `./dev.sh` and restart the backend. If you run the backend with development Compose, set it in the project root `.env` or export it before starting Compose. The Compose API is published at `127.0.0.1:3000`.
 
-Open `http://localhost:5173` and enter the token in **Invitation or administrator setup code** when registering. After claiming the instance, remove the token and restart or recreate the backend. Later registrations require an invitation. See [access and upgrade instructions](docs/security-tickets.md).
+Open `http://localhost:5173` and enter the token in **Invitation or administrator setup code** when registering. After claiming the instance, remove the token and restart or recreate the backend. Later registrations require an invitation.
 
 <!-- /coderabbit-ai-generated:v1 -->
 
@@ -200,7 +200,13 @@ cd frontend && npm ci && npm run build && cd ..
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 ```
 
-For an external metadata database use the [external deployment instructions](docs/production-milestone.md#s15-and-s19) and start only backend and frontend with `--no-deps`. For the bundled stack, leave DATABASE_URL unset.
+For an external metadata database, use a dedicated PostgreSQL application database with migration rights. Set `DATABASE_URL` and `METADATA_TLS=verify`; set `METADATA_CA_FILE` when a private CA is required. Back up existing metadata and preserve the matching `ENCRYPTION_KEY` first. The external database does not automatically receive the bundled database's data. Start only backend and frontend with `--no-deps`:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up --build -d --no-deps backend frontend
+```
+
+For the bundled stack, leave `DATABASE_URL` unset.
 
 Services started:
 

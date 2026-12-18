@@ -22,10 +22,15 @@ if __name__ == '__main__':
         raise SystemExit('Reviewer already installed. Remove the job before reinstalling.')
     dest.mkdir(parents=True,exist_ok=True)
     plist.parent.mkdir(parents=True,exist_ok=True)
-    for name in ['watch.py','REVIEW.md','baseline.json']:
-        shutil.copyfile(watch.ROOT/name,dest/name)
-    shutil.copyfile(watch.ROOT.parents[1]/'docs/project-guardrails.md',dest/'guardrails.md')
-    shutil.copyfile(watch.ROOT.parents[1]/'docs/pr-review-baseline.md',dest/'Initial review.md')
+    shutil.copyfile(watch.ROOT/'watch.py',dest/'watch.py')
+    policy = watch.ROOT/'REVIEW.md'
+    if not policy.exists():
+        policy = watch.ROOT/'REVIEW.example.md'
+    shutil.copyfile(policy,dest/'REVIEW.md')
+    for name in ['baseline.json','guardrails.md']:
+        local_file = watch.ROOT/name
+        if local_file.exists():
+            shutil.copyfile(local_file,dest/name)
     job = {'Label':label,'ProgramArguments':[sys.executable,'-I',str(dest/'watch.py')],
            'WorkingDirectory':str(dest),'RunAtLoad':True,'StartInterval':3600,
            'EnvironmentVariables':{'PATH':'/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin'},
