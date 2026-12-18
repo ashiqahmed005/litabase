@@ -31,7 +31,7 @@ function startSchedule(schedule) {
     return;
   }
 
-  const task = cron.schedule(schedule.cron_expression, () => runCurrentSchedule(schedule.id));
+  const task = cron.schedule(schedule.cron_expression, context => runCurrentSchedule(schedule.id, context?.date));
   activeTasks.set(schedule.id, task);
 }
 
@@ -43,9 +43,9 @@ async function refreshSchedule(scheduleId) {
   else stopSchedule(scheduleId);
 }
 
-async function runCurrentSchedule(scheduleId) {
+async function runCurrentSchedule(scheduleId, scheduledFor) {
   const current = await scheduleRepo.findById(scheduleId);
-  if (current?.is_active) await runSchedule(current);
+  if (current?.is_active) await runSchedule(current, {scheduledFor});
 }
 
 function stopSchedule(scheduleId) {
@@ -57,10 +57,14 @@ function stopSchedule(scheduleId) {
   }
 }
 
-async function runSchedule(schedule, {manual = false} = {}) {
+async function runSchedule(schedule, {manual = false, scheduledFor} = {}) {
   console.log(`Scheduler: running "${schedule.name}"`);
   try {
     const deliveryOptions = manual ? {allowPaused:true} : {};
+    if (!manual) {
+      if (!(scheduledFor instanceof Date) || !Number.isFinite(scheduledFor.getTime())) return;
+      if (!await scheduleRepo.claimScheduledRun(schedule.id, scheduledFor)) return;
+    }
     if (!await scheduleRepo.canDeliver(schedule, undefined, deliveryOptions)) {
       return;
     }

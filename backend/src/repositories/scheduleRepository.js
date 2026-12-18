@@ -87,6 +87,14 @@ async function markLastRun(id) {
   await db.query('UPDATE schedules SET last_run_at = NOW() WHERE id = $1', [id]);
 }
 
+async function claimScheduledRun(id, scheduledFor) {
+  const { rowCount } = await db.query(
+    `UPDATE schedules SET last_scheduled_for=$2
+     WHERE id=$1 AND is_active AND (last_scheduled_for IS NULL OR last_scheduled_for < $2)
+     RETURNING id`, [id, scheduledFor]);
+  return rowCount === 1;
+}
+
 async function canDeliver(schedule, widgets, { allowPaused = false } = {}) {
   const inputs = widgets ? JSON.stringify(widgets.map(w => w.delivery_input)) : null;
   const { rows } = await db.query(
@@ -104,4 +112,4 @@ async function canDeliver(schedule, widgets, { allowPaused = false } = {}) {
   return rows.length > 0;
 }
 
-module.exports = { canDeliver, findAll, findById, findAllActive, findWidgetsForDashboard, create, update, remove, markLastRun };
+module.exports = { canDeliver, findAll, findById, findAllActive, findWidgetsForDashboard, create, update, remove, markLastRun, claimScheduledRun };

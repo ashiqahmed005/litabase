@@ -185,6 +185,16 @@ async function verify(port, password, cert) {
     await createSchedule(editor).expect(403);
     await grant('editor','delivery',dash,true);
     const job = (await createSchedule(editor).expect(201)).body;
+    const sameTick = new Date('2026-12-18T12:00:00Z');
+    const duplicateClaims = await Promise.all([
+      report.claimScheduledRun(job.id, sameTick),
+      report.claimScheduledRun(job.id, sameTick),
+    ]);
+    assert.deepEqual(duplicateClaims.sort(), [false, true]);
+    const laterTick = new Date('2026-12-18T12:01:00Z');
+    assert.equal(await report.claimScheduledRun(job.id, laterTick), true);
+    assert.equal(await report.claimScheduledRun(job.id, sameTick), false,
+      'an older delayed tick must not move the claim marker backwards');
     assert.equal(await report.canDeliver(job),true);
     const reportInputs = await report.findWidgetsForDashboard(dash);
     assert.equal(await report.canDeliver(job, reportInputs), true);

@@ -17,6 +17,7 @@ const mockTask = { stop: jest.fn() };
 beforeEach(() => {
   jest.clearAllMocks();
   scheduleRepo.canDeliver.mockResolvedValue(true);
+  scheduleRepo.claimScheduledRun.mockResolvedValue(true);
   cron.validate.mockReturnValue(true);
   cron.schedule.mockReturnValue(mockTask);
   sendReport.mockResolvedValue(undefined);
@@ -110,10 +111,12 @@ const widget = {
   database_name: 'db', username: 'user', password_encrypted: null, ssl_enabled: false,
 };
 
+const runScheduled = schedule => runSchedule(schedule, {scheduledFor:new Date('2026-12-18T12:00:00Z')});
+
 describe('runSchedule()', () => {
   it('does not execute or deliver when the schedule owner lost access', async () => {
     scheduleRepo.canDeliver.mockResolvedValueOnce(false);
-    await runSchedule(sched);
+    await runScheduled(sched);
     expect(runQuery).not.toHaveBeenCalled();
     expect(sendReport).not.toHaveBeenCalled();
   });
@@ -122,7 +125,7 @@ describe('runSchedule()', () => {
     scheduleRepo.findWidgetsForDashboard.mockResolvedValue([widget]);
     scheduleRepo.canDeliver.mockResolvedValueOnce(true).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
     runQuery.mockResolvedValue({ columns: [], rows: [] });
-    await runSchedule(sched);
+    await runScheduled(sched);
     expect(sendReport).not.toHaveBeenCalled();
     expect(scheduleRepo.canDeliver).toHaveBeenLastCalledWith(sched, [widget], {});
     expect(scheduleRepo.markLastRun).not.toHaveBeenCalled();
@@ -132,18 +135,47 @@ describe('runSchedule()', () => {
     scheduleRepo.findWidgetsForDashboard.mockResolvedValue([widget]);
     runQuery.mockResolvedValue({ columns: ['rev'], rows: [['100']], rowCount: 1 });
 
-    await runSchedule(sched);
+    await runScheduled(sched);
 
     expect(runQuery).toHaveBeenCalledTimes(1);
     expect(sendReport).toHaveBeenCalledTimes(1);
     expect(scheduleRepo.markLastRun).toHaveBeenCalledWith('s1');
   });
 
+  it('claims a scheduled occurrence before work and suppresses duplicate deliveries', async () => {
+    const occurrence = new Date('2026-12-18T12:00:00Z');
+    scheduleRepo.claimScheduledRun.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    scheduleRepo.findWidgetsForDashboard.mockResolvedValue([]);
+    await Promise.all([
+      runSchedule(sched, {scheduledFor:occurrence}),
+      runSchedule(sched, {scheduledFor:occurrence}),
+    ]);
+    expect(scheduleRepo.claimScheduledRun).toHaveBeenCalledTimes(2);
+    expect(scheduleRepo.claimScheduledRun).toHaveBeenCalledWith(sched.id, occurrence);
+    expect(sendReport).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not claim scheduled occurrences for manual runs', async () => {
+    scheduleRepo.findWidgetsForDashboard.mockResolvedValue([]);
+    await runSchedule(sched, {manual:true});
+    expect(scheduleRepo.claimScheduledRun).not.toHaveBeenCalled();
+    expect(sendReport).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails closed when the scheduled timestamp is missing or invalid', async () => {
+    await runSchedule(sched);
+    await runSchedule(sched, {scheduledFor:'not-a-date'});
+    expect(scheduleRepo.claimScheduledRun).not.toHaveBeenCalled();
+    expect(scheduleRepo.findWidgetsForDashboard).not.toHaveBeenCalled();
+    expect(runQuery).not.toHaveBeenCalled();
+    expect(sendReport).not.toHaveBeenCalled();
+  });
+
   it('passes recipient list and schedule name as email subject', async () => {
     scheduleRepo.findWidgetsForDashboard.mockResolvedValue([widget]);
     runQuery.mockResolvedValue({ columns: [], rows: [], rowCount: 0 });
 
-    await runSchedule(sched);
+    await runScheduled(sched);
 
     const call = sendReport.mock.calls[0][0];
     expect(call.to).toEqual(['a@b.com']);
@@ -157,7 +189,7 @@ describe('runSchedule()', () => {
       .mockRejectedValueOnce(new Error('timeout'))
       .mockResolvedValueOnce({ columns: ['n'], rows: [['1']], rowCount: 1 });
 
-    await runSchedule(sched);
+    await runScheduled(sched);
 
     expect(runQuery).toHaveBeenCalledTimes(1);
     expect(sendReport).not.toHaveBeenCalled();
@@ -168,7 +200,7 @@ describe('runSchedule()', () => {
     scheduleRepo.findWidgetsForDashboard.mockResolvedValue([]);
     const xssSched = { ...sched, dashboard_name: '<script>alert(1)</script>' };
 
-    await runSchedule(xssSched);
+    await runScheduled(xssSched);
 
     const html = sendReport.mock.calls[0][0].html;
     expect(html).not.toContain('<script>');
@@ -180,7 +212,7 @@ describe('runSchedule()', () => {
     scheduleRepo.findWidgetsForDashboard.mockResolvedValue([evilWidget]);
     runQuery.mockResolvedValue({ columns: ['c'], rows: [['v']], rowCount: 1 });
 
-    await runSchedule(sched);
+    await runScheduled(sched);
 
     const html = sendReport.mock.calls[0][0].html;
     expect(html).not.toContain('<img');
@@ -195,7 +227,7 @@ describe('runSchedule()', () => {
       rowCount: 1,
     });
 
-    await runSchedule(sched);
+    await runScheduled(sched);
 
     const html = sendReport.mock.calls[0][0].html;
     expect(html).toContain('&lt;b&gt;bold&lt;/b&gt;');
@@ -203,14 +235,14 @@ describe('runSchedule()', () => {
 
   it('does not throw when no widgets are found', async () => {
     scheduleRepo.findWidgetsForDashboard.mockResolvedValue([]);
-    await expect(runSchedule(sched)).resolves.not.toThrow();
+    await expect(runScheduled(sched)).resolves.not.toThrow();
   });
 
   it('attaches a CSV file named after the schedule', async () => {
     scheduleRepo.findWidgetsForDashboard.mockResolvedValue([widget]);
     runQuery.mockResolvedValue({ columns: ['x'], rows: [['1']], rowCount: 1 });
 
-    await runSchedule({ ...sched, name: 'My Report' });
+    await runScheduled({ ...sched, name: 'My Report' });
 
     const { csvAttachment } = sendReport.mock.calls[0][0];
     expect(csvAttachment.filename).toBe('My_Report.csv');
@@ -225,7 +257,7 @@ describe('runSchedule()', () => {
       .mockResolvedValueOnce({ columns: ['=1'], rows: [['+1']], rowCount: 1 })
       .mockResolvedValueOnce({ columns: ['count'], rows: [[12]], rowCount: 1 });
 
-    await runSchedule(sched);
+    await runScheduled(sched);
 
     const { csvAttachment } = sendReport.mock.calls[0][0];
     expect(csvAttachment.content).toBe(`"# Summary, details\r\ncontinued"\n'=1\n'+1\n\n# Totals\ncount\n12\n`);
@@ -242,7 +274,7 @@ it('stops before the next widget if the original delivery inputs become stale', 
     .mockResolvedValueOnce(false);
   runQuery.mockResolvedValue({ columns: ['count'], rows: [[1]] });
 
-  await runSchedule(schedule);
+  await runScheduled(schedule);
 
   expect(runQuery).toHaveBeenCalledTimes(1);
   expect(runQuery).toHaveBeenCalledWith(widget, 'SELECT 1', { ownerId: schedule.created_by, lane:'scheduled' });
