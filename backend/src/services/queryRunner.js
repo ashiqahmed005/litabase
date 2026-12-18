@@ -51,13 +51,10 @@ const TABLE_LIST_SQL = {
 
 function normalizeIdentifier(value, label) {
   if (typeof value !== 'string') throw new Error(`${label} is required`);
-  const trimmed = value.trim();
-  if (!trimmed) throw new Error(`${label} is required`);
-  if (trimmed.length > 128) throw new Error(`${label} is too long`);
-  if (!/^[A-Za-z_][A-Za-z0-9_$]*$/.test(trimmed)) {
-    throw new Error(`Invalid ${label}`);
-  }
-  return trimmed;
+  if (!value.length) throw new Error(`${label} is required`);
+  if (value.length > 255) throw new Error(`${label} is too long`);
+  if (value.includes('\0')) throw new Error(`Invalid ${label}`);
+  return value;
 }
 
 function quoteIdentifier(identifier, type) {
@@ -103,14 +100,14 @@ async function listColumns(connection, { schema, table }) {
           ON tc.constraint_name = kcu.constraint_name
          AND tc.table_schema = kcu.table_schema
         WHERE tc.constraint_type = 'PRIMARY KEY'
-          AND tc.table_schema = ${quoteLiteral(resolvedSchema)}
-          AND tc.table_name = ${quoteLiteral(tableName)}
+          AND tc.table_schema = $1
+          AND tc.table_name = $2
       ) pk ON pk.column_name = c.column_name
-      WHERE c.table_schema = ${quoteLiteral(resolvedSchema)}
-        AND c.table_name = ${quoteLiteral(tableName)}
+      WHERE c.table_schema = $1
+        AND c.table_name = $2
       ORDER BY c.ordinal_position
     `;
-    const result = await runQuery(connection, sql);
+    const result = await runQuery(connection, sql, { values: [resolvedSchema, tableName] });
     if (!result.rows.length) return null;
     return result.rows.map(row => ({
       name: row[0],
@@ -135,10 +132,10 @@ async function listColumns(connection, { schema, table }) {
         COLUMN_KEY = 'PRI' AS is_primary_key
       FROM information_schema.columns
       WHERE table_schema = DATABASE()
-        AND table_name = ${quoteLiteral(tableName)}
+        AND table_name = ?
       ORDER BY ORDINAL_POSITION
     `;
-    const result = await runQuery(connection, sql);
+    const result = await runQuery(connection, sql, { values: [tableName] });
     if (!result.rows.length) return null;
     return result.rows.map(row => ({
       name: row[0],
@@ -182,19 +179,19 @@ async function listColumns(connection, { schema, table }) {
 const { execute, interruptible } = require('./execution');
 
 async function runQuery(connection, sqlText, options) {
-  return execute(signal => dispatch(connection, sqlText, signal), options);
+  return execute(signal => dispatch(connection, sqlText, signal, options?.values), options);
 }
 
-async function dispatch(connection, sqlText, signal) {
+async function dispatch(connection, sqlText, signal, values) {
   const { type } = connection;
   if (['postgres', 'mysql'].includes(type) && (!connection.username || !connection.host)) {
     throw new ForbiddenError('Explicit source host and read-only login required');
   }
 
   if (type === 'postgres') {
-    return runPostgres(connection, sqlText, signal);
+    return runPostgres(connection, sqlText, signal, values);
   } else if (type === 'mysql') {
-    return runMysql(connection, sqlText, signal);
+    return runMysql(connection, sqlText, signal, values);
   } else if (type === 'sqlite') {
     return runSqlite(connection, sqlText, signal);
   } else {
@@ -202,7 +199,7 @@ async function dispatch(connection, sqlText, signal) {
   }
 }
 
-async function runPostgres(connection, sqlText, signal) {
+async function runPostgres(connection, sqlText, signal, values) {
   const { Client } = require('pg');
   const password = connection.password_encrypted ? decrypt(connection.password_encrypted) : '';
   const config = {
@@ -217,25 +214,32 @@ async function runPostgres(connection, sqlText, signal) {
   };
   const client = new Client(config);
   await client.connect();
+  if (signal.aborted) { client.end().catch(() => {}); signal.throwIfAborted(); }
   try {
     const result = await interruptible(signal, async () => {
       await startPostgresRead(client);
       signal.throwIfAborted();
-      return client.query({ text: sqlText, queryMode: 'extended' });
-    }, async () => {
+      return client.query({ text: sqlText, values, queryMode: 'extended' });
+    }, async stop => {
       const control = new Client({ ...config, connectionTimeoutMillis: 2000, statement_timeout: 2000 });
+      const close = () => control.end().catch(() => {});
+      stop.addEventListener('abort', close, { once: true });
       try {
         await control.connect();
+        stop.throwIfAborted();
         await control.query('SELECT pg_cancel_backend($1)', [client.processID]);
-      } finally { await control.end(); }
+      } finally {
+        stop.removeEventListener('abort', close);
+        await close();
+      }
     }, () => client.end().catch(() => {}));
     return formatResult(result.fields, result.rows);
   } finally {
-    await client.end();
+    if (!signal.aborted) await client.end();
   }
 }
 
-async function runMysql(connection, sqlText, signal) {
+async function runMysql(connection, sqlText, signal, values) {
   const mysql = require('mysql2/promise');
   const password = connection.password_encrypted ? decrypt(connection.password_encrypted) : '';
   const config = {
@@ -248,20 +252,31 @@ async function runMysql(connection, sqlText, signal) {
     connectTimeout: 5000,
   };
   const conn = await mysql.createConnection(config);
+  if (signal.aborted) { conn.destroy(); signal.throwIfAborted(); }
   try {
     const [rows, fields] = await interruptible(signal, async () => {
       await startMysqlRead(conn);
       signal.throwIfAborted();
-      return conn.execute(sqlText);
-    }, async () => {
+      return values ? conn.execute(sqlText, values) : conn.execute(sqlText);
+    }, async stop => {
       const control = await mysql.createConnection({ ...config, connectTimeout: 2000 });
+      let closed = false;
+      const close = () => {
+        if (!closed) control.destroy();
+        closed = true;
+      };
+      stop.addEventListener('abort', close, { once: true });
       try {
+        stop.throwIfAborted();
         await control.query({ sql: 'KILL QUERY ?', values: [conn.threadId], timeout: 2000 });
-      } finally { await control.end(); }
+      } finally {
+        stop.removeEventListener('abort', close);
+        close();
+      }
     }, () => conn.destroy());
     return formatResult(fields, rows);
   } finally {
-    await conn.end();
+    if (!signal.aborted) await conn.end();
   }
 }
 

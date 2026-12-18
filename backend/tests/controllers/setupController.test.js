@@ -40,11 +40,10 @@ it('tests before persistence and never returns a password', async () => {
   expect(db.query.mock.calls[2][0]).toContain('connection_grants');
 });
 
-it('resumes instead of duplicating a connection', async () => {
-  db.query.mockResolvedValue(result(step));
-  await setup.connect({user,body:{sample:true,project:'Shop'}},res);
-  expect(db.query).toHaveBeenCalledTimes(1);
-  expect(res.json).toHaveBeenCalledWith(step);
+it('rejects a second tab that submitted a different source', async () => {
+  db.query.mockResolvedValueOnce(result(step)).mockResolvedValueOnce(result({type:'postgres',name:'Shop',database_name:'shop',ssl_enabled:false}));
+  await expect(setup.connect({user,body:{...body,source:{...source,password:'different'}}},res))
+    .rejects.toMatchObject({statusCode:409});
 });
 
 it('handles missing databases, login failures and empty schemas before granting access', async () => {
@@ -63,23 +62,23 @@ it('refuses revoked or unknown sources and invisible columns', async () => {
   expect(runner.runQuery).not.toHaveBeenCalled();
 });
 
-it('validates access again before writing and handles concurrent completion', async () => {
+it('validates source identity and version before writing and handles concurrent completion', async () => {
   const request = {user,body:finish};
-  db.query.mockResolvedValueOnce(result(source)).mockResolvedValueOnce(result())
-    .mockResolvedValueOnce(result(source)).mockResolvedValueOnce(result(step)).mockResolvedValueOnce(result())
-    .mockResolvedValueOnce(result(source)).mockResolvedValueOnce(result({...step,dashboard_id:'d'}));
+  db.query.mockResolvedValueOnce(result(source)).mockResolvedValueOnce(result({...step,connection_id:'other'}))
+    .mockResolvedValueOnce(result()).mockResolvedValueOnce(result({...source,verified_version:'v1'}))
+    .mockResolvedValueOnce(result({...step,connection_id:'c'})).mockResolvedValueOnce(result({version:'v2'}));
   await expect(setup.finish(request,res)).rejects.toThrow('Source changed');
   await expect(setup.finish(request,res)).rejects.toMatchObject({statusCode:403});
-  await setup.finish(request,res);
-  expect(res.json).toHaveBeenCalledWith({...step,dashboard_id:'d'});
+  await expect(setup.finish(request,res)).rejects.toThrow('Source changed during verification');
 });
 
 it('uses a quoted row count and saves a single widget', async () => {
-  db.query.mockResolvedValueOnce(result(source)).mockResolvedValueOnce(result(step))
-    .mockResolvedValueOnce(result({})).mockResolvedValueOnce(result({id:'q'}))
+  db.query.mockResolvedValueOnce(result({...source,verified_version:'v1'}))
+    .mockResolvedValueOnce(result({...step,connection_id:'c'})).mockResolvedValueOnce(result({version:'v1'}))
+    .mockResolvedValueOnce(result({}, {rowCount:1})).mockResolvedValueOnce(result({id:'q'}))
     .mockResolvedValueOnce(result({id:'d'})).mockResolvedValueOnce(result())
     .mockResolvedValueOnce(result()).mockResolvedValueOnce(result({...step,dashboard_id:'d'}));
   await setup.finish({user,body:finish},res);
-  expect(runner.runQuery).toHaveBeenCalledWith(source,'SELECT COUNT(*) AS row_count FROM "public"."orders"');
+  expect(runner.runQuery).toHaveBeenCalledWith(expect.objectContaining(source),'SELECT COUNT(*) AS row_count FROM "public"."orders"');
   expect(db.query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO widgets'),['d','q','Rows in orders']);
 });

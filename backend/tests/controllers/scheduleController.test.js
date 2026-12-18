@@ -19,7 +19,7 @@ function makeRes() {
   return res;
 }
 
-const sched = { id: 's1', name: 'Daily', dashboard_id: 'd1', cron_expression: '0 9 * * *', is_active: true };
+const sched = { id: 's1', name: 'Daily', dashboard_id: 'd1', cron_expression: '0 9 * * *', is_active: true, created_by: 'u1' };
 const user  = { id: 'u1', role: 'editor' };
 
 describe('list()', () => {
@@ -108,6 +108,7 @@ describe('run()', () => {
 
   it('triggers the schedule as fire-and-forget and returns success', async () => {
     scheduleRepo.findById.mockResolvedValue(sched);
+    scheduleRepo.canDeliver.mockResolvedValue(true);
     const res = makeRes();
     await ctrl.run({ params: { id: 's1' } }, res);
     expect(scheduler.runSchedule).toHaveBeenCalledWith(sched);

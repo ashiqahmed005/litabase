@@ -63,8 +63,14 @@ case "${1:-up}" in
       exit 1
     fi
     docker load -i images.tar
+    # Provision storage before starting the API. A failed health wait can
+    # leave detached containers running and able to accept writes.
+    if [ ! -e "$state/initialized" ]; then
+      compose create --pull never --no-build postgres
+      docker volume inspect "${project}_metadata" >/dev/null
+      touch "$state/initialized"
+    fi
     compose up -d --wait --wait-timeout 150 --pull never --no-build
-    touch "$state/initialized"
     echo "Open http://127.0.0.1:${LITABASE_PORT:-8080} and use BOOTSTRAP_TOKEN from $keys for the first admin."
     ;;
   down) compose down ;;

@@ -42,8 +42,9 @@ function invite() {
     event.preventDefault();
     submit.disabled = true;
     try {
-      const result = await Http.post('/auth/invitations', {email:email.value.trim(),role:role.value});
-      form.replaceChildren(h('p', {}, 'Send this code privately to ', email.value.trim(),
+      const recipient = email.value.trim();
+      const result = await Http.post('/auth/invitations', {email:recipient,role:role.value});
+      form.replaceChildren(h('p', {}, 'Send this code privately to ', recipient,
         '. It expires in 24 hours and cannot be displayed again.'),
       h('code', {class:'admin-code'}, result.code),
       button('Copy code', async () => {

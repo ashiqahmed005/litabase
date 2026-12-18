@@ -17,6 +17,7 @@ export async function reviewRevision(widget, reload) {
       publish.disabled = true;
       try {
         await Http.put(path, { expected: published.id, revision: select.value });
+        if (!Modal.owns(publish)) return;
         Modal.close();
         await reload();
         Toast.success('Published revision updated');

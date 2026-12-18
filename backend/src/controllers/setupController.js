@@ -1,12 +1,12 @@
 const db = require('../db');
 const admin = require('../repositories/adminRepository');
-const { encrypt } = require('../services/crypto');
+const { encrypt, decrypt } = require('../services/crypto');
 const { listTables, listColumns, quoteIdentifier, runQuery } = require('../services/queryRunner');
 const { ValidationError, ForbiddenError, ConflictError } = require('../errors/AppError');
 
 async function progress(id, client = db) {
   const { rows } = await client.query(
-    'SELECT project,connection_id,dashboard_id FROM setup_progress WHERE user_id=$1', [id]);
+    'SELECT project,connection_id,dashboard_id FROM setup_progress WHERE user_id=$1' + (client === db ? '' : ' FOR UPDATE'), [id]);
   return rows[0] || {};
 }
 
@@ -36,7 +36,15 @@ async function connect(req, res) {
   if (!tables.length) throw new ValidationError('No visible tables. Grant the reader access to a table and retry.');
   const saved = await admin.change(req.user, 'setup-source', project, candidate.type, async client => {
     const current = await progress(req.user.id, client);
-    if (current.connection_id) return current;
+    if (current.connection_id) {
+      const { rows } = await client.query('SELECT * FROM connections WHERE id=$1 FOR SHARE', [current.connection_id]);
+      const existing = rows[0];
+      const same = existing && ['name','type','host','port','database_name','username','ssl_enabled']
+        .every(key => (existing[key] ?? null) === (key === 'name' ? project : (candidate[key] ?? null)))
+        && (existing.password_encrypted ? decrypt(existing.password_encrypted) : '') === (source?.password || '');
+      if (!same) throw new ConflictError('Another setup session saved a different source. Reopen setup.');
+      return current;
+    }
     const c = candidate;
     const { rows } = await client.query(
       `INSERT INTO connections(name,type,host,port,database_name,username,password_encrypted,ssl_enabled,created_by)
@@ -54,7 +62,7 @@ async function connect(req, res) {
 async function finish(req, res) {
   const { connection, schema, table } = req.body;
   const { rows } = await db.query(
-    `SELECT c.* FROM connections c JOIN connection_grants g ON g.connection_id=c.id
+    `SELECT c.*, c.xmin::text AS verified_version FROM connections c JOIN connection_grants g ON g.connection_id=c.id
      JOIN setup_progress p ON p.user_id=g.user_id AND p.connection_id=c.id
      WHERE g.user_id=$1 AND c.id=$2`, [req.user.id, connection]);
   const c = rows[0];
@@ -68,7 +76,14 @@ async function finish(req, res) {
   const saved = await admin.change(req.user, 'setup-dashboard', connection, table, async client => {
     const current = await progress(req.user.id,client);
     if (current.connection_id !== connection) throw new ConflictError('Source changed. Reopen setup.');
-    if (current.dashboard_id) return current;
+    const live = await client.query('SELECT xmin::text AS version FROM connections WHERE id=$1 FOR SHARE', [connection]);
+    if (live.rows[0]?.version !== c.verified_version) throw new ConflictError('Source changed during verification. Reopen setup.');
+    if (current.dashboard_id) {
+      const existing = await client.query(`SELECT q.sql_text FROM widgets w JOIN query_revisions q ON q.id=w.revision_id
+        WHERE w.dashboard_id=$1 ORDER BY w.created_at LIMIT 1`, [current.dashboard_id]);
+      if (existing.rows[0]?.sql_text !== sql) throw new ConflictError('A different starter metric was already saved. Reopen setup.');
+      return current;
+    }
     const grant = await client.query('SELECT 1 FROM connection_grants WHERE user_id=$1 AND connection_id=$2 FOR SHARE',
       [req.user.id,connection]);
     if (!grant.rowCount) throw new ForbiddenError();

@@ -16,7 +16,7 @@ function step(title, fields, action, submit) {
     if (button.disabled) return;
     button.disabled = true;
     error.textContent = 'Checking…';
-    try { await submit(); }
+    try { await submit(() => Modal.owns(form)); }
     catch (err) { error.textContent = err.message; }
     finally { button.disabled = false; }
   } }, fields, error, h('div', {class:'modal-footer'}, later(), button));
@@ -58,7 +58,7 @@ function chooseSource() {
   refresh();
   step('1 of 2 · Set up your project', [field('Project name · UTC',project),field('Data source',type),
     details, h('label',{},authorize,' Grant my account SQL and metadata access to this source.')],
-  'Test and continue', async () => {
+  'Test and continue', async current => {
     const sample = type.value === 'sample';
     const source = { name:project.value, type:type.value, database_name:database.value };
     if (!sample && type.value !== 'sqlite') Object.assign(source, {
@@ -68,13 +68,14 @@ function chooseSource() {
     const saved = await Http.post('/setup/source',{ project:project.value,sample,
       authorize:authorize.checked,source:sample ? undefined : source });
     password.value = '';
-    await chooseTable(saved.connection_id);
+    if (current()) await chooseTable(saved.connection_id, current);
   });
 }
 
-async function chooseTable(connection) {
+async function chooseTable(connection, current = () => true) {
   const path = '/connections/' + connection;
   const { tables } = await Http.get(path + '/tables');
+  if (!current()) return;
   const select = h('select',{class:'select','aria-label':'Table'},tables.map((t,i) =>
     h('option',{value:String(i)},t.schema + '.' + t.name)));
   const preview = h('p',{'aria-live':'polite'});
@@ -96,9 +97,10 @@ async function chooseTable(connection) {
   select.addEventListener('change',inspect);
   step('2 of 2 · Choose a starter metric',[field('Table',select),preview,
     h('p',{},'Count all rows in the selected table and save the result as a dashboard widget.')],
-  'Save and open dashboard',async () => {
+  'Save and open dashboard',async ownsForm => {
     if (!ready) throw new Error('Choose a table with visible columns.');
     const saved = await Http.post('/setup/finish',{connection,...selected()});
+    if (!ownsForm()) return;
     Modal.close();
     await DashboardFeature.open(saved.dashboard_id);
   });

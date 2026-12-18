@@ -21,7 +21,8 @@ async function create(req, res) {
 
 async function update(req, res) {
   const { name, description, layout } = req.body;
-  const dashboard = await dashRepo.update(req.params.id, { name, description, layout });
+  const dashboard = await dashRepo.editDashboard(req.params.id, req.user,
+    client => dashRepo.update(req.params.id, { name, description, layout }, client));
   if (!dashboard) throw new NotFoundError('Dashboard not found');
   res.json(dashboard);
 }
@@ -29,13 +30,14 @@ async function update(req, res) {
 async function remove(req, res) {
   const existing = await dashRepo.findById(req.params.id);
   if (!existing) throw new NotFoundError('Dashboard not found');
-  await dashRepo.remove(req.params.id);
+  await dashRepo.editDashboard(req.params.id, req.user, client => dashRepo.remove(req.params.id, client));
   res.json({ success: true });
 }
 
 async function addWidget(req, res) {
   if (!req.body.query_id) throw new ValidationError('query_id is required');
-  const widget = await dashRepo.addWidget(req.params.id, req.body);
+  const widget = await dashRepo.editDashboard(req.params.id, req.user,
+    client => dashRepo.addWidget(req.params.id, req.body, client));
   res.status(201).json(widget);
 }
 
@@ -49,13 +51,15 @@ async function updateWidget(req, res) {
     throw new ValidationError('At least one widget field is required');
   }
 
-  const widget = await dashRepo.updateWidget(req.params.id, req.params.widgetId, data);
+  const widget = await dashRepo.editDashboard(req.params.id, req.user,
+    client => dashRepo.updateWidget(req.params.id, req.params.widgetId, data, client));
   if (!widget) throw new NotFoundError('Widget not found');
   res.json(widget);
 }
 
 async function removeWidget(req, res) {
-  await dashRepo.removeWidget(req.params.id, req.params.widgetId);
+  await dashRepo.editDashboard(req.params.id, req.user,
+    client => dashRepo.removeWidget(req.params.id, req.params.widgetId, client));
   res.json({ success: true });
 }
 

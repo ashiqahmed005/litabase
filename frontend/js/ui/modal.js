@@ -15,6 +15,11 @@ export const Modal = {
     dialog.showModal();
   },
 
+  owns(element) {
+    const dialog = element.closest('dialog');
+    return element.isConnected && (!dialog || dialog.open);
+  },
+
   close() {
     document.getElementById('modal').close();
   },

@@ -43,7 +43,8 @@ async function overview() {
 }
 
 async function modify(actor, id, action, role) {
-  if (actor.id === id.toLowerCase()) throw new ForbiddenError('Ask another administrator to change your account');
+  const canonical = value => value.replace(/[{}-]/g, '').toLowerCase();
+  if (canonical(actor.id) === canonical(id)) throw new ForbiddenError('Ask another administrator to change your account');
   return change(actor, action, id, role || '', async client => {
     const { rows } = await client.query('SELECT role,email FROM users WHERE id=$1', [id]);
     if (!rows.length) throw new NotFoundError('User not found');

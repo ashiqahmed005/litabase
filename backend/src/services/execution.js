@@ -15,7 +15,7 @@ function bindRequest(req, res, next) {
 
 async function execute(work, options = {}) {
   const request = scope.getStore();
-  const user = request?.user ?? 'scheduled';
+  const user = request?.user ?? options.ownerId ?? 'background';
   const client = options.signal ?? request?.signal;
   const count = active.get(user) || 0;
   if (count >= 2 || total >= 16) throw new AppError('Query capacity reached. Try again shortly.', 429);
@@ -45,18 +45,33 @@ async function execute(work, options = {}) {
   }
 }
 
-// Keep the original connection open until the cancellation command completes.
-// Never reuse the connection for another statement during cancellation.
+// Keep the target session alive until the interrupt settles, but never let
+// an unresponsive driver or control socket hold a capacity slot indefinitely.
 async function interruptible(signal, work, interrupt, disconnect) {
   signal.throwIfAborted();
+  const control = new AbortController();
   let cancellation;
+  let timer;
+  let finish;
+  const stopped = new Promise((_, reject) => {
+    finish = () => reject(signal.reason);
+  });
   function cancel() {
-    const fallback = setTimeout(disconnect, 3000);
-    cancellation = interrupt().catch(() => disconnect()).finally(() => clearTimeout(fallback));
+    const deadline = new Promise(resolve => {
+      timer = setTimeout(resolve, 3000);
+    });
+    cancellation = Promise.race([deadline, Promise.resolve().then(() => interrupt(control.signal))])
+      .catch(() => {})
+      .finally(() => {
+        clearTimeout(timer);
+        control.abort();
+        disconnect();
+        finish();
+      });
   }
   signal.addEventListener('abort', cancel, { once: true });
   try {
-    return await work();
+    return await Promise.race([stopped, work()]);
   } finally {
     signal.removeEventListener('abort', cancel);
     await cancellation;

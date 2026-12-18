@@ -92,7 +92,7 @@ async function canDeliver(schedule, widgets) {
   const { rows } = await db.query(
     `SELECT 1 FROM schedules s JOIN authorized_delivery a
        ON a.user_id=s.created_by AND a.dashboard_id=s.dashboard_id
-     WHERE s.id=$1 AND s.dashboard_id=$2 AND s.is_active
+     WHERE s.id=$1 AND s.dashboard_id=$2 AND s.is_active AND s.created_by=$6
        AND s.recipients=$3 AND s.cron_expression=$4 AND s.name=$5 AND s.created_by=$6
        AND ($7::jsonb IS NULL OR $7::jsonb = (
          SELECT COALESCE(jsonb_agg(${deliveryInput} ORDER BY w.id), '[]'::jsonb)

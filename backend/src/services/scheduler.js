@@ -50,7 +50,7 @@ async function runSchedule(schedule) {
       if (!await scheduleRepo.canDeliver(schedule, widgets)) return;
       const label = widget.title || widget.query_name;
       try {
-        const result = await runQuery(widget, widget.sql_text);
+        const result = await runQuery(widget, widget.sql_text, { ownerId: schedule.created_by });
         htmlBody  += buildHtmlTable(label, result);
         csvParts.push(resultsToCsv([`# ${label}`], []), resultsToCsv(result.columns, result.rows), '');
       } catch {

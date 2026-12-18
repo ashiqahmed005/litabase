@@ -44,9 +44,9 @@ async function columns(req, res) {
   const conn = await connRepo.findById(req.params.id);
   if (!conn) throw new NotFoundError('Connection not found');
 
-  const table = String(req.query.table || '').trim();
+  const table = String(req.query.table || '');
   if (!table) throw new ValidationError('table query parameter is required');
-  const schema = req.query.schema ? String(req.query.schema).trim() : undefined;
+  const schema = req.query.schema ? String(req.query.schema) : undefined;
 
   let items;
   try {

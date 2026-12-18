@@ -71,13 +71,25 @@ async function invite(email, role, digest, client) {
   );
 }
 
-async function grant(userId, resource, id, enabled, client) {
-  const [table, column] = resource === 'delivery'
-    ? ['delivery_grants', 'dashboard_id'] : resource === 'dashboard'
-    ? ['dashboard_grants', 'dashboard_id'] : ['connection_grants', 'connection_id'];
-  await client.query(enabled
-    ? `INSERT INTO ${table}(user_id,${column}) VALUES($1,$2) ON CONFLICT DO NOTHING`
-    : `DELETE FROM ${table} WHERE user_id=$1 AND ${column}=$2`, [userId, id]);
+async function grant(userId, resource, id, enabled) {
+  const [table, column] = resource === 'delivery' ? ['delivery_grants', 'dashboard_id']
+    : resource === 'dashboard' ? ['dashboard_grants', 'dashboard_id']
+      : ['connection_grants', 'connection_id'];
+  const client = await db.pool.connect();
+  try {
+    await client.query('BEGIN');
+    if (resource === 'dashboard' || resource === 'delivery') {
+      const dashboard = await client.query('SELECT id FROM dashboards WHERE id=$1 FOR UPDATE', [id]);
+      if (!dashboard.rowCount) throw Object.assign(new Error('Dashboard not found'), { statusCode: 404 });
+    }
+    await client.query(enabled
+      ? `INSERT INTO ${table}(user_id,${column}) VALUES($1,$2) ON CONFLICT DO NOTHING`
+      : `DELETE FROM ${table} WHERE user_id=$1 AND ${column}=$2`, [userId, id]);
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally { client.release(); }
 }
 
 Object.assign(module.exports, { register, invite, grant });

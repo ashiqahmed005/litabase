@@ -28,13 +28,13 @@ const Joi = require('joi');
 const revision = Joi.string().uuid().required();
 const publicationPath = '/:id/widgets/:widgetId/revisions';
 router.get(publicationPath, requireRole('admin'), asyncHandler(async (req, res) => {
-  res.json(await publication.history(req.params.id, req.params.widgetId));
+  res.json(await publication.history(req.params.id, req.params.widgetId, req.user.id));
 }));
 router.put(publicationPath, requireRole('admin'),
   validate(Joi.object({ revision, expected: revision }).required()),
   asyncHandler(async (req, res) => {
     const row = await admin.change(req.user, 'publish', req.params.widgetId, req.body.revision, async client => {
-      const updated = await publication.publish(req.params.id, req.params.widgetId, req.body.revision, req.body.expected, client);
+      const updated = await publication.publish(req.params.id, req.params.widgetId, req.body.revision, req.body.expected, client, req.user.id);
       if (!updated) throw new ConflictError('Widget or revision changed. Review it again.');
       return updated;
     });

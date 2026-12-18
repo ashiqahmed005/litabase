@@ -1,7 +1,7 @@
 const cron = require('node-cron');
 const scheduleRepo = require('../repositories/scheduleRepository');
 const scheduler    = require('../services/scheduler');
-const { ValidationError, NotFoundError } = require('../errors/AppError');
+const { ValidationError, NotFoundError, ConflictError, ForbiddenError } = require('../errors/AppError');
 
 async function list(req, res) {
   res.json(await scheduleRepo.findAll(req.user));
@@ -42,8 +42,10 @@ async function run(req, res) {
   const schedule = await scheduleRepo.findById(req.params.id);
   if (!schedule) throw new NotFoundError('Schedule not found');
 
+  if (!schedule.is_active) throw new ConflictError('Resume the schedule before running it.');
+  if (!await scheduleRepo.canDeliver(schedule)) throw new ForbiddenError();
   scheduler.runSchedule(schedule); // fire-and-forget — don't await
-  res.json({ success: true, message: 'Schedule triggered' });
+  res.json({ success: true, message: 'Schedule queued for delivery checks' });
 }
 
 module.exports = { list, create, update, remove, run };
