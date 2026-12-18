@@ -1,6 +1,7 @@
 jest.mock('node-cron');
 jest.mock('../../src/repositories/scheduleRepository');
 jest.mock('../../src/services/queryRunner');
+jest.mock('../../src/repositories/adminRepository', () => ({ recordEvent: jest.fn() }));
 jest.mock('../../src/services/emailer', () => ({
   ...jest.requireActual('../../src/services/emailer'),
   sendReport: jest.fn(),
@@ -8,6 +9,7 @@ jest.mock('../../src/services/emailer', () => ({
 
 const cron         = require('node-cron');
 const scheduleRepo = require('../../src/repositories/scheduleRepository');
+const adminRepo = require('../../src/repositories/adminRepository');
 const { runQuery } = require('../../src/services/queryRunner');
 const { sendReport } = require('../../src/services/emailer');
 const { loadAndStartAll, startSchedule, stopSchedule, refreshSchedule, runSchedule } = require('../../src/services/scheduler');
@@ -18,6 +20,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   scheduleRepo.canDeliver.mockResolvedValue(true);
   scheduleRepo.claimScheduledRun.mockResolvedValue(true);
+  adminRepo.recordEvent.mockResolvedValue(undefined);
   cron.validate.mockReturnValue(true);
   cron.schedule.mockReturnValue(mockTask);
   sendReport.mockResolvedValue(undefined);
@@ -140,6 +143,48 @@ describe('runSchedule()', () => {
     expect(runQuery).toHaveBeenCalledTimes(1);
     expect(sendReport).toHaveBeenCalledTimes(1);
     expect(scheduleRepo.markLastRun).toHaveBeenCalledWith('s1');
+  });
+
+  it('audits scheduled query outcomes without recording query, source or recipient data', async () => {
+    const privateWidget = {...widget, sql_text:'SELECT secret FROM private_table', host:'db.internal', username:'db-user'};
+    const privateSchedule = {...sched, created_by:'owner-1', recipients:['private@example.org']};
+    scheduleRepo.findWidgetsForDashboard.mockResolvedValue([privateWidget]);
+    runQuery.mockResolvedValue({columns:['secret'],rows:[['private-value']],rowCount:1});
+
+    await runScheduled(privateSchedule);
+
+    expect(adminRepo.recordEvent).toHaveBeenCalledWith('owner-1','query.run.scheduled','w1',expect.any(String));
+    const detail = JSON.parse(adminRepo.recordEvent.mock.calls[0][3]);
+    expect(detail).toEqual(expect.objectContaining({outcome:'success',row_count:1}));
+    expect(JSON.stringify(adminRepo.recordEvent.mock.calls)).not.toMatch(/SELECT secret|private_table|db\.internal|db-user|private-value|private@example\.org/);
+  });
+
+  it('records a failed scheduled query without storing raw database error text', async () => {
+    const privateSchedule = {...sched, created_by:'owner-1', recipients:['private@example.org']};
+    scheduleRepo.findWidgetsForDashboard.mockResolvedValue([widget]);
+    runQuery.mockRejectedValue(new Error('SELECT secret FROM private_table at db.internal'));
+    const errorLog = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    await runScheduled(privateSchedule);
+
+    expect(adminRepo.recordEvent).toHaveBeenCalledWith('owner-1','query.run.scheduled','w1',expect.any(String));
+    expect(JSON.parse(adminRepo.recordEvent.mock.calls[0][3])).toEqual(expect.objectContaining({outcome:'failure'}));
+    expect(JSON.stringify(adminRepo.recordEvent.mock.calls)).not.toMatch(/SELECT secret|private_table|db\.internal|private@example\.org/);
+    errorLog.mockRestore();
+  });
+
+  it('does not send a report when scheduled query audit storage is unavailable', async () => {
+    scheduleRepo.findWidgetsForDashboard.mockResolvedValue([widget]);
+    runQuery.mockResolvedValue({columns:['rev'],rows:[['100']],rowCount:1});
+    adminRepo.recordEvent.mockRejectedValue(new Error('metadata password=secret'));
+    const errorLog = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    await runScheduled({...sched, created_by:'owner-1'});
+
+    expect(adminRepo.recordEvent).toHaveBeenCalledTimes(1);
+    expect(sendReport).not.toHaveBeenCalled();
+    expect(JSON.stringify(adminRepo.recordEvent.mock.calls)).not.toContain('secret');
+    errorLog.mockRestore();
   });
 
   it('claims a scheduled occurrence before work and suppresses duplicate deliveries', async () => {

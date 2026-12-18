@@ -2,6 +2,24 @@ const cron         = require('node-cron');
 const scheduleRepo = require('../repositories/scheduleRepository');
 const { runQuery } = require('./queryRunner');
 const { sendReport, resultsToCsv } = require('./emailer');
+const adminRepo = require('../repositories/adminRepository');
+const { AppError } = require('../errors/AppError');
+
+async function auditScheduledQuery(schedule, widget, operation) {
+  const started = Date.now();
+  let outcome = 'success'; let result;
+  try { result = await operation(); return result; }
+  catch (error) { outcome = 'failure'; throw error; }
+  finally {
+    try {
+      await adminRepo.recordEvent(schedule.created_by, 'query.run.scheduled', widget.id,
+        JSON.stringify({ outcome, duration_ms: Date.now() - started, ...(result ? { row_count: result.rowCount } : {}) }));
+    } catch (error) {
+      console.error('Audit event write failed');
+      throw new AppError('Unable to record scheduled query audit event', 503);
+    }
+  }
+}
 
 // scheduleId (string) → node-cron Task
 const activeTasks = new Map();
@@ -77,7 +95,8 @@ async function runSchedule(schedule, {manual = false, scheduledFor} = {}) {
       if (!await scheduleRepo.canDeliver(schedule, widgets, deliveryOptions)) return;
       const label = widget.title || widget.query_name;
       try {
-        const result = await runQuery(widget, widget.sql_text, { ownerId: schedule.created_by, lane:'scheduled' });
+        const result = await auditScheduledQuery(schedule, widget,
+          () => runQuery(widget, widget.sql_text, { ownerId: schedule.created_by, lane:'scheduled' }));
         htmlBody  += buildHtmlTable(label, result);
         csvParts.push(resultsToCsv([`# ${label}`], []), resultsToCsv(result.columns, result.rows), '');
       } catch (error) {

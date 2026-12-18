@@ -42,6 +42,11 @@ async function overview() {
     grants:grants.rows, events:events.rows };
 }
 
+async function recordEvent(actor, action, target, detail = '') {
+  await db.query('INSERT INTO admin_events(actor,action,target,detail) VALUES($1,$2,$3,$4)',
+    [actor || null, action, String(target || '').slice(0, 255), detail]);
+}
+
 async function modify(actor, id, action, role) {
   const canonical = value => value.replace(/[{}-]/g, '').toLowerCase();
   if (canonical(actor.id) === canonical(id)) throw new ForbiddenError('Ask another administrator to change your account');
@@ -74,4 +79,4 @@ async function revoke(actor, email) {
   });
 }
 
-module.exports = { change, overview, modify, revoke };
+module.exports = { change, overview, modify, revoke, recordEvent };
