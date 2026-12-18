@@ -7,7 +7,7 @@ async function findByEmail(email) {
 
 async function findById(id) {
   const { rows } = await db.query(
-    'SELECT id, name, email, role, created_at FROM users WHERE id = $1',
+    'SELECT id, name, email, role, created_at, suspended, session_version FROM users WHERE id = $1',
     [id]
   );
   return rows[0] ?? null;
@@ -62,19 +62,20 @@ async function register({ name, email, passwordHash, digest, bootstrap }) {
   }
 }
 
-async function invite(email, role, digest) {
-  await db.query('DELETE FROM invitations WHERE expires_at <= NOW()');
-  await db.query(
+async function invite(email, role, digest, client) {
+  await client.query('DELETE FROM invitations WHERE expires_at <= NOW()');
+  await client.query(
     `INSERT INTO invitations VALUES ($1,$2,$3,NOW()+INTERVAL '24 hours')
      ON CONFLICT(email) DO UPDATE SET digest=EXCLUDED.digest, role=EXCLUDED.role,
      expires_at=EXCLUDED.expires_at`, [email, digest, role]
   );
 }
 
-async function grant(userId, resource, id, enabled) {
-  const [table, column] = resource === 'dashboard'
+async function grant(userId, resource, id, enabled, client) {
+  const [table, column] = resource === 'delivery'
+    ? ['delivery_grants', 'dashboard_id'] : resource === 'dashboard'
     ? ['dashboard_grants', 'dashboard_id'] : ['connection_grants', 'connection_id'];
-  await db.query(enabled
+  await client.query(enabled
     ? `INSERT INTO ${table}(user_id,${column}) VALUES($1,$2) ON CONFLICT DO NOTHING`
     : `DELETE FROM ${table} WHERE user_id=$1 AND ${column}=$2`, [userId, id]);
 }

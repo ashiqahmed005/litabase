@@ -10,7 +10,7 @@ services:
     environment:
       POSTGRES_DB: litabase
       POSTGRES_USER: litabase
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -27,7 +27,7 @@ services:
       PORT: 3000
       SOURCE_CA_FILE: ${SOURCE_CA_FILE:-}
       METADATA_CA_FILE: ${METADATA_CA_FILE:-}
-      DATABASE_URL: postgresql://litabase:${POSTGRES_PASSWORD}@postgres:5432/litabase
+      DATABASE_URL: "${DATABASE_URL:-postgresql://litabase:${POSTGRES_PASSWORD:-}@postgres:5432/litabase}"
       JWT_SECRET: ${JWT_SECRET}
       JWT_EXPIRES_IN: 7d
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}

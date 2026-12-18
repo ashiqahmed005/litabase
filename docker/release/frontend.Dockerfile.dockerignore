@@ -1,0 +1,9 @@
+*
+!docker/nginx.conf
+!frontend/package*.json
+!frontend/index.html
+!frontend/vite.config.js
+!frontend/css/**
+!frontend/js/**
+!frontend/partials/**
+!frontend/public/**

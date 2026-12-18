@@ -3,7 +3,9 @@ const { verifiedTls } = require('./tls');
 function metadataConfig(env = process.env) {
   const connectionString = env.DATABASE_URL;
   const production = env.NODE_ENV === 'production';
-  const mode = env.METADATA_TLS || (production ? 'verify' : 'disable');
+  const bundled = env.BUNDLED_METADATA === 'internal' && connectionString
+    && new URL(connectionString).hostname === 'postgres';
+  const mode = env.METADATA_TLS || (production && !bundled ? 'verify' : 'disable');
   if (!['verify', 'disable'].includes(mode)) throw new Error('Invalid METADATA_TLS');
   // pg parses URL options after explicit client options. Do not let them
   // silently replace the certificate policy or the configured host.

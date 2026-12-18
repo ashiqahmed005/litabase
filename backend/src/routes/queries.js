@@ -13,6 +13,7 @@ const checkQuery = queryGrant(req => req.params.id);
 const checkOwner = queryGrant(req => req.params.id, { requireOwner: true });
 router.param('id', validateId);
 router.use(authenticate);
+router.use(require('../services/execution').bindRequest);
 
 // /run must be declared before /:id to prevent Express matching "run" as an id param
 router.post('/run', author, queryRunLimiter, validate(schemas.queryRun), checkSource,    asyncHandler(ctrl.runAdHoc));

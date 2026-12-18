@@ -70,7 +70,7 @@ litabase/
 ### 1 — Clone and start
 
 ```bash
-git clone https://github.com/your-org/litabase.git
+git clone https://github.com/ashiqahmed005/litabase.git
 cd litabase
 chmod +x dev.sh
 ./dev.sh
@@ -199,6 +199,8 @@ cd frontend && npm ci && npm run build && cd ..
 # Start all services (postgres, backend, nginx)
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 ```
+
+For an external metadata database use the [external deployment instructions](docs/production-milestone.md#s15-and-s19) and start only backend and frontend with `--no-deps`. For the bundled stack, leave DATABASE_URL unset.
 
 Services started:
 
@@ -340,3 +342,7 @@ To inspect failures from the frontend directory, run
 with screenshot differences and traces on failure. For intentional UI changes,
 run `npm run test:visual:update`, review the changed PNGs in
 `visual/screenshots/`, and commit them alongside the UI changes.
+
+## Internal Docker bundle
+
+See the [I1 release guide](docker/release/README.md) for a Docker-only target installation, offline image loading and persistence checks.

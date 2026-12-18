@@ -10,6 +10,7 @@ const { sourceGrant } = require('../middleware/access');
 const check = sourceGrant(req => req.params.id);
 router.param('id', validateId);
 router.use(authenticate, requireRole('admin', 'editor'));
+router.use(require('../services/execution').bindRequest);
 
 router.get('/',              asyncHandler(ctrl.list));
 router.post('/',             requireRole('admin'), validate(schemas.connectionCreate), asyncHandler(ctrl.create));

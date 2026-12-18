@@ -92,6 +92,7 @@ function _deleteCurrent() {
 // ── Public ────────────────────────────────────────────────────────────────────
 
 export const DashboardFeature = {
+  open: _open,
   init() {
     // Keep the browser tab title in sync with the open dashboard name.
     effect(() => {

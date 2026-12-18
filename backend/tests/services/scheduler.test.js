@@ -16,7 +16,7 @@ const mockTask = { stop: jest.fn() };
 
 beforeEach(() => {
   jest.clearAllMocks();
-  scheduleRepo.hasAdminOwner.mockResolvedValue(true);
+  scheduleRepo.canDeliver.mockResolvedValue(true);
   cron.validate.mockReturnValue(true);
   cron.schedule.mockReturnValue(mockTask);
   sendReport.mockResolvedValue(undefined);
@@ -91,10 +91,20 @@ const widget = {
 
 describe('runSchedule()', () => {
   it('does not execute or deliver when the schedule owner lost access', async () => {
-    scheduleRepo.hasAdminOwner.mockResolvedValueOnce(false);
+    scheduleRepo.canDeliver.mockResolvedValueOnce(false);
     await runSchedule(sched);
     expect(runQuery).not.toHaveBeenCalled();
     expect(sendReport).not.toHaveBeenCalled();
+  });
+
+  it('withholds a report when access changes before delivery', async () => {
+    scheduleRepo.findWidgetsForDashboard.mockResolvedValue([widget]);
+    scheduleRepo.canDeliver.mockResolvedValueOnce(true).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    runQuery.mockResolvedValue({ columns: [], rows: [] });
+    await runSchedule(sched);
+    expect(sendReport).not.toHaveBeenCalled();
+    expect(scheduleRepo.canDeliver).toHaveBeenLastCalledWith(sched, [widget]);
+    expect(scheduleRepo.markLastRun).not.toHaveBeenCalled();
   });
 
   it('runs each widget query and sends a report', async () => {

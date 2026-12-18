@@ -3,8 +3,14 @@ const { serialize } = require('node:v8');
 const Database = require('better-sqlite3');
 
 function run({ filename, sqlText, timeout, maxResultBytes }) {
-  const db = new Database(filename, { readonly: true, fileMustExist: true, timeout });
+  let db;
   try {
+    if (filename === ':litabase-sample:') {
+      db = new Database(':memory:');
+      db.exec(`CREATE TABLE orders (id INTEGER PRIMARY KEY, region TEXT, amount REAL);
+        INSERT INTO orders VALUES (1,'North',120),(2,'East',45),(3,'North',65),
+        (4,'West',95),(5,'East',110),(6,'West',75)`);
+    } else db = new Database(filename, { readonly: true, fileMustExist: true, timeout });
     // SQLite's native heap is separate from the Node heap. This limit applies
     // to this process only, and SQLite only allows SQL to lower it.
     db.pragma('hard_heap_limit = 67108864');
@@ -14,28 +20,35 @@ function run({ filename, sqlText, timeout, maxResultBytes }) {
       return { forbidden: true, message: 'Only SQLite read queries are allowed' };
     }
 
-    let columns = [];
+    const columns = stmt.columns().map(field => field.name);
     const rows = [];
-    let resultBytes = 0;
-    for (const row of stmt.iterate()) {
-      if (rows.length === 0) columns = Object.keys(row);
-      const values = columns.map(name => row[name]);
-      // Bound accumulated data, including Buffers that live outside the JS heap.
+    let resultBytes = serialize(columns).length;
+    let jsonBytes = Buffer.byteLength(JSON.stringify(columns));
+    for (const values of stmt.raw().iterate()) {
+      if (rows.length >= 5000) return { error: true, status: 413, message: 'SQLite row limit exceeded' };
       resultBytes += serialize(values).length;
       if (resultBytes > maxResultBytes) return { resultTooLarge: true };
+      // Reject large BLOBs before JSON conversion allocates a large array.
+      for (const value of values) {
+        if (Buffer.isBuffer(value) && value.length * 2 > 5 * 1024 * 1024 - jsonBytes) {
+          return { resultTooLarge: true };
+        }
+      }
+      jsonBytes += Buffer.byteLength(JSON.stringify(values)) + 1;
+      if (jsonBytes > 5 * 1024 * 1024) return { resultTooLarge: true };
       rows.push(values);
     }
     return { result: { columns, rows, rowCount: rows.length } };
   } finally {
-    db.close();
+    db?.close();
   }
 }
 
 let response;
 try {
   response = run(JSON.parse(fs.readFileSync(0, 'utf8')));
-} catch (error) {
-  response = { error: true, message: error.message };
+} catch {
+  response = { error: true, status: 400, message: 'SQLite read failed. Check the file, query and memory limit.' };
 }
 // V8 serialization preserves SQLite BLOBs as Buffers across the process boundary.
 process.stdout.write(serialize(response));

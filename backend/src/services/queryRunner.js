@@ -179,27 +179,34 @@ async function listColumns(connection, { schema, table }) {
  * Runs a SQL query against a user-configured connection.
  * Supports: postgres, mysql, sqlite
  */
-async function runQuery(connection, sqlText) {
+const { execute, interruptible } = require('./execution');
+
+async function runQuery(connection, sqlText, options) {
+  return execute(signal => dispatch(connection, sqlText, signal), options);
+}
+
+async function dispatch(connection, sqlText, signal) {
   const { type } = connection;
   if (['postgres', 'mysql'].includes(type) && (!connection.username || !connection.host)) {
     throw new ForbiddenError('Explicit source host and read-only login required');
   }
 
   if (type === 'postgres') {
-    return runPostgres(connection, sqlText);
+    return runPostgres(connection, sqlText, signal);
   } else if (type === 'mysql') {
-    return runMysql(connection, sqlText);
+    return runMysql(connection, sqlText, signal);
   } else if (type === 'sqlite') {
-    return runSqlite(connection, sqlText);
+    return runSqlite(connection, sqlText, signal);
   } else {
     throw new Error(`Unsupported connection type: ${type}`);
   }
 }
 
-async function runPostgres(connection, sqlText) {
+async function runPostgres(connection, sqlText, signal) {
   const { Client } = require('pg');
   const password = connection.password_encrypted ? decrypt(connection.password_encrypted) : '';
-  const client = new Client({
+  const config = {
+    connectionTimeoutMillis: 5000,
     host: connection.host,
     port: connection.port || 5432,
     database: connection.database_name,
@@ -207,41 +214,58 @@ async function runPostgres(connection, sqlText) {
     password,
     ssl: sourceTls(connection.ssl_enabled),
     statement_timeout: 30000, // 30s timeout
-  });
-
+  };
+  const client = new Client(config);
   await client.connect();
   try {
-    await startPostgresRead(client);
-    const result = await client.query({ text: sqlText, queryMode: 'extended' });
+    const result = await interruptible(signal, async () => {
+      await startPostgresRead(client);
+      signal.throwIfAborted();
+      return client.query({ text: sqlText, queryMode: 'extended' });
+    }, async () => {
+      const control = new Client({ ...config, connectionTimeoutMillis: 2000, statement_timeout: 2000 });
+      try {
+        await control.connect();
+        await control.query('SELECT pg_cancel_backend($1)', [client.processID]);
+      } finally { await control.end(); }
+    }, () => client.end().catch(() => {}));
     return formatResult(result.fields, result.rows);
   } finally {
     await client.end();
   }
 }
 
-async function runMysql(connection, sqlText) {
+async function runMysql(connection, sqlText, signal) {
   const mysql = require('mysql2/promise');
   const password = connection.password_encrypted ? decrypt(connection.password_encrypted) : '';
-  const conn = await mysql.createConnection({
+  const config = {
     host: connection.host,
     port: connection.port || 3306,
     database: connection.database_name,
     user: connection.username,
     password,
     ssl: connection.ssl_enabled ? { ...sourceTls(true), verifyIdentity: true } : undefined,
-    connectTimeout: 10000,
-  });
-
+    connectTimeout: 5000,
+  };
+  const conn = await mysql.createConnection(config);
   try {
-    await startMysqlRead(conn);
-    const [rows, fields] = await conn.execute(sqlText);
+    const [rows, fields] = await interruptible(signal, async () => {
+      await startMysqlRead(conn);
+      signal.throwIfAborted();
+      return conn.execute(sqlText);
+    }, async () => {
+      const control = await mysql.createConnection({ ...config, connectTimeout: 2000 });
+      try {
+        await control.query({ sql: 'KILL QUERY ?', values: [conn.threadId], timeout: 2000 });
+      } finally { await control.end(); }
+    }, () => conn.destroy());
     return formatResult(fields, rows);
   } finally {
     await conn.end();
   }
 }
 
-async function runSqlite(connection, sqlText) {
+async function runSqlite(connection, sqlText, signal) {
   if (activeSqliteQueries >= SQLITE_MAX_CONCURRENT) {
     throw new AppError('SQLite query capacity reached; try again later', 503);
   }
@@ -259,11 +283,14 @@ async function runSqlite(connection, sqlText) {
       const child = childProcess.execFile(process.execPath, [
         '--max-old-space-size=64', path.join(__dirname, 'sqliteQueryProcess.js'),
       ], {
+        env: {},
         timeout: SQLITE_TIMEOUT_MS,
         killSignal: 'SIGKILL',
         encoding: 'buffer',
         maxBuffer: SQLITE_MAX_RESULT_BYTES,
       }, (err, stdout) => {
+        signal.removeEventListener('abort', stop);
+        if (signal.aborted) return reject(signal.reason);
         if (err?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
           return reject(new AppError('SQLite query result exceeds the size limit', 422));
         }
@@ -278,12 +305,14 @@ async function runSqlite(connection, sqlText) {
           if (response.resultTooLarge) {
             throw new AppError('SQLite query result exceeds the size limit', 422);
           }
-          if (response.error) throw new Error(response.message);
+          if (response.error) throw new AppError(response.message, response.status);
           resolve(response.result);
         } catch (error) {
           reject(error);
         }
       });
+      const stop = () => child.kill('SIGKILL');
+      signal.addEventListener('abort', stop, { once: true });
       // The child can exit before it reads stdin; execFile handles its exit.
       child.stdin.on('error', () => {});
       child.stdin.end(input);
