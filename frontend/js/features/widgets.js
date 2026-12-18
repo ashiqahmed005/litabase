@@ -11,6 +11,7 @@ import { Toast } from '../ui/toast.js';
 import { WidgetGrid } from '../components/WidgetGrid.js';
 import { Charts } from '../charts/charts.js';
 import { QueryService } from '../services/query.service.js';
+import { resultCapNotice } from '../core/resultDisplay.js';
 import { DashboardService } from '../services/dashboard.service.js';
 import { populateSelect } from '../ui/templates.js';
 import { h } from '../core/dom.js';
@@ -140,7 +141,8 @@ function _fillFooter(widgetId, result, opts = {}) {
   if (meta) {
     const when = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const ms = result.executionMs != null ? `${result.executionMs}ms · ` : '';
-    meta.textContent = `${ms}${when}`;
+    const capNotice = resultCapNotice(result.truncated);
+    meta.textContent = `${ms}${when}${capNotice ? ` · ${capNotice}` : ''}`;
   }
   if (!stat) return;
   if (opts.statLabel != null) {

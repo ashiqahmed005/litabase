@@ -2,11 +2,30 @@
 // Jest hoists jest.mock() calls, so these intercept the lazy require()s
 // inside the driver functions even though they use require() at call-time.
 
+const mockPgCursor = {
+  text: '',
+  _result: { fields: [] },
+  read: jest.fn((count, callback) => {
+    mockPgClient.execute(mockPgCursor.text).then(result => {
+      const fields = result.fields || [];
+      const rows = result.rows.slice(0, count).map(row => Array.isArray(row)
+        ? row : fields.map(field => row[field.name]));
+      callback(null, rows, { fields });
+    }, callback);
+  }),
+  close: jest.fn().mockResolvedValue(undefined),
+};
+jest.mock('pg-cursor', () => jest.fn(function Cursor(text, values) {
+  mockPgCursor.text = text;
+  mockPgCursor.values = values;
+  return mockPgCursor;
+}));
+
 const mockPgClient = {
   connect: jest.fn().mockResolvedValue(undefined),
   query: jest.fn(arg => typeof arg === 'string'
     ? Promise.resolve({ rows: [{ restricted: true }] })
-    : mockPgClient.execute(arg.text)),
+    : mockPgCursor),
   execute: jest.fn(),
   end:     jest.fn().mockResolvedValue(undefined),
 };
@@ -16,6 +35,22 @@ const mockMysqlConn = {
   query: jest.fn().mockResolvedValue([[{ grants: 'GRANT SELECT ON shop.* TO reader' }]]),
   execute: jest.fn(),
   end:     jest.fn().mockResolvedValue(undefined),
+  connection: {
+    query: jest.fn((sql, values) => ({
+      stream: () => {
+        const { Readable } = require('node:stream');
+        const stream = new Readable({ objectMode:true, read() {} });
+        Promise.resolve(mockMysqlConn.execute(sql, values)).then(([rows, fields]) => {
+          stream.emit('fields', fields);
+          rows.forEach(row => stream.push(row));
+          stream.push(null);
+        }, error => stream.destroy(error));
+        return stream;
+      },
+    })),
+    stream: { destroy: jest.fn() },
+    threadId: 55,
+  },
 };
 jest.mock('mysql2/promise', () => ({
   createConnection: jest.fn().mockResolvedValue(mockMysqlConn),
@@ -62,6 +97,29 @@ describe('runQuery — postgres', () => {
     expect(result.rowCount).toBe(1);
   });
 
+  it('reads one row past the cap, retains only the cap, and closes the cursor', async () => {
+    mockPgClient.execute.mockResolvedValue({
+      fields: [{name:'id'}], rows: Array.from({length:5001}, (_, id) => ({id})),
+    });
+    const result = await runQuery(pgConn, 'SELECT id FROM large_table');
+    expect(mockPgCursor.read.mock.calls[0][0]).toBe(5001);
+    expect(mockPgCursor.close).toHaveBeenCalled();
+    expect(result.rows).toHaveLength(5000);
+    expect(result.rowCount).toBe(5000);
+    expect(result.truncated).toBe(true);
+  });
+
+  it('does not mark an exactly capped result as truncated', async () => {
+    mockPgClient.execute.mockResolvedValue({
+      fields: [{name:'id'}], rows: Array.from({length:5000}, (_, id) => ({id})),
+    });
+    const result = await runQuery(pgConn, 'SELECT id FROM exact_limit');
+    expect(result.rows).toHaveLength(5000);
+    expect(result.rowCount).toBe(5000);
+    expect(result.truncated).toBeUndefined();
+    expect(mockPgCursor.close).toHaveBeenCalled();
+  });
+
   it('calls end() even when query throws', async () => {
     mockPgClient.execute.mockRejectedValue(new Error('query failed'));
 
@@ -83,7 +141,7 @@ describe('runQuery — mysql', () => {
 
     await runQuery(mysqlConn, 'SELECT 1');
 
-    expect(mockMysqlConn.execute).toHaveBeenCalledWith('SELECT 1');
+    expect(mockMysqlConn.connection.query).toHaveBeenCalledWith('SELECT 1');
     expect(mockMysqlConn.end).toHaveBeenCalled();
   });
 
@@ -99,10 +157,41 @@ describe('runQuery — mysql', () => {
     expect(result.rows).toEqual([[5]]);
   });
 
+  it('passes parameter values through the bounded query stream', async () => {
+    mockMysqlConn.execute.mockResolvedValue([[{id:7}], [{name:'id'}]]);
+    await expect(runQuery(mysqlConn, 'SELECT ? AS id', {values:[7]})).resolves.toMatchObject({
+      columns:['id'], rows:[[7]], rowCount:1,
+    });
+    expect(mockMysqlConn.connection.query).toHaveBeenCalledWith('SELECT ? AS id', [7]);
+  });
+
   it('calls end() even when execute throws', async () => {
     mockMysqlConn.execute.mockRejectedValue(new Error('mysql error'));
 
     await expect(runQuery(mysqlConn, 'BAD')).rejects.toThrow('mysql error');
+    expect(mockMysqlConn.end).toHaveBeenCalled();
+  });
+
+  it('stops reading at the row cap and closes the socket on truncation', async () => {
+    mockMysqlConn.execute.mockResolvedValue([
+      Array.from({length: 5001}, (_, id) => ({id})), [{name:'id'}],
+    ]);
+    const result = await runQuery(mysqlConn, 'SELECT id FROM large_table');
+    expect(result.rows).toHaveLength(5000);
+    expect(result.rowCount).toBe(5000);
+    expect(result.truncated).toBe(true);
+    expect(mockMysqlConn.connection.stream.destroy).toHaveBeenCalled();
+  });
+
+  it('does not mark an exactly capped result as truncated', async () => {
+    mockMysqlConn.execute.mockResolvedValue([
+      Array.from({length:5000}, (_, id) => ({id})), [{name:'id'}],
+    ]);
+    const result = await runQuery(mysqlConn, 'SELECT id FROM exact_limit');
+    expect(result.rows).toHaveLength(5000);
+    expect(result.rowCount).toBe(5000);
+    expect(result.truncated).toBeUndefined();
+    expect(mockMysqlConn.connection.stream.destroy).not.toHaveBeenCalled();
     expect(mockMysqlConn.end).toHaveBeenCalled();
   });
 });

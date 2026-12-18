@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const { serialize } = require('node:v8');
 const Database = require('better-sqlite3');
 
-function run({ filename, sqlText, timeout, maxResultBytes }) {
+function run({ filename, sqlText, timeout, maxResultBytes, maxRows }) {
   let db;
   try {
     if (filename === ':litabase-sample:') {
@@ -24,8 +24,12 @@ function run({ filename, sqlText, timeout, maxResultBytes }) {
     const rows = [];
     let resultBytes = serialize(columns).length;
     let jsonBytes = Buffer.byteLength(JSON.stringify(columns));
+    let truncated = false;
     for (const values of stmt.raw().iterate()) {
-      if (rows.length >= 5000) return { error: true, status: 413, message: 'SQLite row limit exceeded' };
+      if (rows.length >= maxRows) {
+        truncated = true;
+        break;
+      }
       resultBytes += serialize(values).length;
       if (resultBytes > maxResultBytes) return { resultTooLarge: true };
       // Reject large BLOBs before JSON conversion allocates a large array.
@@ -38,7 +42,9 @@ function run({ filename, sqlText, timeout, maxResultBytes }) {
       if (jsonBytes > 5 * 1024 * 1024) return { resultTooLarge: true };
       rows.push(values);
     }
-    return { result: { columns, rows, rowCount: rows.length } };
+    const result = { columns, rows, rowCount: rows.length };
+    if (truncated) result.truncated = true;
+    return { result };
   } finally {
     db?.close();
   }

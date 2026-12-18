@@ -14,6 +14,7 @@ import { populateSelect } from '../ui/templates.js';
 import { Utils } from '../core/utils.js';
 import { Charts } from '../charts/charts.js';
 import { QueryService } from '../services/query.service.js';
+import { resultCapNotice } from '../core/resultDisplay.js';
 import { ConnectionService } from '../services/connection.service.js';
 import { ConnectionsFeature } from './connections.js';
 import { h } from '../core/dom.js';
@@ -311,7 +312,9 @@ function _openDrilldown({ label, value, xCol, yCol }) {
 function _displayResults(result) {
   const chartType = document.getElementById('chart-type-select').value;
   document.getElementById('results-section').classList.remove('hidden');
-  document.getElementById('results-count').textContent = `${result.rowCount} row${result.rowCount !== 1 ? 's' : ''}`;
+  const capNotice = resultCapNotice(result.truncated);
+  document.getElementById('results-count').textContent =
+    `${result.rowCount} row${result.rowCount !== 1 ? 's' : ''}${capNotice ? ` · ${capNotice}` : ''}`;
   if (result.executionMs) document.getElementById('exec-time').textContent = `${result.executionMs}ms`;
 
   _syncColumnSelectors(result.columns);

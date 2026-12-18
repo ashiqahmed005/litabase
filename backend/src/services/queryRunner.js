@@ -8,6 +8,7 @@ const { decrypt } = require('./crypto');
 const SQLITE_TIMEOUT_MS = 30_000;
 const SQLITE_MAX_RESULT_BYTES = 8 * 1024 * 1024;
 const SQLITE_MAX_CONCURRENT = 2;
+const MAX_RESULT_ROWS = 5_000;
 let activeSqliteQueries = 0;
 
 const TABLE_LIST_SQL = {
@@ -197,6 +198,7 @@ async function dispatch(connection, sqlText, signal, values) {
 
 async function runPostgres(connection, sqlText, signal, values) {
   const { Client } = require('pg');
+  const Cursor = require('pg-cursor');
   const password = connection.password_encrypted ? decrypt(connection.password_encrypted) : '';
   const config = {
     connectionTimeoutMillis: 5000,
@@ -215,7 +217,8 @@ async function runPostgres(connection, sqlText, signal, values) {
     const result = await interruptible(signal, async () => {
       await startPostgresRead(client);
       signal.throwIfAborted();
-      return client.query({ text: sqlText, values, queryMode: 'extended' });
+      const cursor = client.query(new Cursor(sqlText, values, { rowMode: 'array' }));
+      return readPostgresRows(cursor);
     }, async stop => {
       const control = new Client({ ...config, connectionTimeoutMillis: 2000, statement_timeout: 2000 });
       const close = () => control.end().catch(() => {});
@@ -229,9 +232,28 @@ async function runPostgres(connection, sqlText, signal, values) {
         await close();
       }
     }, () => client.end().catch(() => {}));
-    return formatResult(result.fields, result.rows);
+    return result;
   } finally {
     if (!signal.aborted) await client.end();
+  }
+}
+
+async function readPostgresRows(cursor) {
+  try {
+    const { rows, result: metadata } = await new Promise((resolve, reject) => {
+      cursor.read(MAX_RESULT_ROWS + 1, (error, batch, result) => {
+        if (error) reject(error);
+        else resolve({ rows: batch, result });
+      });
+    });
+    const truncated = rows.length > MAX_RESULT_ROWS;
+    const retained = truncated ? rows.slice(0, MAX_RESULT_ROWS) : rows;
+    const columns = (metadata?.fields || []).map(field => field.name);
+    const result = { columns, rows: retained, rowCount: retained.length };
+    if (truncated) result.truncated = true;
+    return result;
+  } finally {
+    await cursor.close();
   }
 }
 
@@ -249,11 +271,33 @@ async function runMysql(connection, sqlText, signal, values) {
   };
   const conn = await mysql.createConnection(config);
   if (signal.aborted) { destroyMysqlTransport(conn); signal.throwIfAborted(); }
+  let connectionDestroyed = false;
   try {
-    const [rows, fields] = await interruptible(signal, async () => {
+    const result = await interruptible(signal, async () => {
       await startMysqlRead(conn);
       signal.throwIfAborted();
-      return values ? conn.execute(sqlText, values) : conn.execute(sqlText);
+      const query = values ? conn.connection.query(sqlText, values) : conn.connection.query(sqlText);
+      const stream = query.stream({ objectMode: true });
+      let fields = [];
+      stream.once('fields', value => { fields = value || []; });
+      const rows = [];
+      let truncated = false;
+      try {
+        for await (const row of stream) {
+          if (rows.length >= MAX_RESULT_ROWS) {
+            truncated = true;
+            connectionDestroyed = true;
+            destroyMysqlTransport(conn);
+            break;
+          }
+          rows.push(row);
+        }
+      } catch (error) {
+        if (!truncated) throw error;
+      }
+      const result = formatResult(fields, rows);
+      if (truncated) result.truncated = true;
+      return result;
     }, async stop => {
       const control = await mysql.createConnection({ ...config, connectTimeout: 2000 });
       let closed = false;
@@ -270,9 +314,9 @@ async function runMysql(connection, sqlText, signal, values) {
         close();
       }
     }, () => destroyMysqlTransport(conn));
-    return formatResult(fields, rows);
+    return result;
   } finally {
-    if (!signal.aborted) await conn.end();
+    if (!signal.aborted && !connectionDestroyed) await conn.end();
   }
 }
 
@@ -291,6 +335,7 @@ async function runSqlite(connection, sqlText, signal) {
     sqlText,
     timeout: SQLITE_TIMEOUT_MS,
     maxResultBytes: SQLITE_MAX_RESULT_BYTES,
+    maxRows: MAX_RESULT_ROWS,
   });
   activeSqliteQueries++;
   try {

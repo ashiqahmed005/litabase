@@ -86,6 +86,24 @@ it('rejects results that exceed the SQLite result budget', async () => {
   await expect(runQuery(conn, 'SELECT data FROM sample')).rejects.toMatchObject({ statusCode: 422 });
 });
 
+it('returns exactly the SQLite row cap without marking it truncated', async () => {
+  createFixture().close();
+  const result = await runQuery(conn,
+    'WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<5000) SELECT i FROM n');
+  expect(result.rows).toHaveLength(5000);
+  expect(result.rowCount).toBe(5000);
+  expect(result.truncated).toBeUndefined();
+});
+
+it('retains only the SQLite row cap and signals truncation when an extra row exists', async () => {
+  createFixture().close();
+  const result = await runQuery(conn,
+    'WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<5001) SELECT i FROM n');
+  expect(result.rows).toHaveLength(5000);
+  expect(result.rowCount).toBe(5000);
+  expect(result.truncated).toBe(true);
+});
+
 it('isolates expensive work, cancels and rejects clipped results without losing metadata', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'litabase-worker-'));
   const conn = { type: 'sqlite', database_name: path.join(dir,'sample.db') };
@@ -99,7 +117,9 @@ it('isolates expensive work, cancels and rejects clipped results without losing 
     setTimeout(() => controller.abort(), 150);
     await expect(query).rejects.toMatchObject({ statusCode: 499 });
     await expect(runQuery(conn, slow, { timeoutMs: 150 })).rejects.toMatchObject({ statusCode: 504 });
-    await expect(runQuery(conn, slow.replace('sum(i)', 'i'))).rejects.toMatchObject({ statusCode: 413 });
+    const clipped = await runQuery(conn, slow.replace('sum(i)', 'i'));
+    expect(clipped.rows).toHaveLength(5000);
+    expect(clipped.truncated).toBe(true);
     const result = await runQuery(conn, 'SELECT id, label FROM sample');
     expect(result).toEqual({columns:['id','label'],rows:[],rowCount:0});
     const { listColumns } = require('../../src/services/queryRunner');
