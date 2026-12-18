@@ -30,3 +30,79 @@ it('disconnects when remote cancellation fails and waits for cleanup', async () 
   expect(interrupt).toHaveBeenCalledTimes(1);
   expect(disconnect).toHaveBeenCalledTimes(1);
 });
+
+it('rejects an already cancelled request without starting work and releases the slot', async () => {
+  const controller = new AbortController();
+  controller.abort();
+  const work = jest.fn();
+
+  await expect(execute(work, { ownerId: 'pre-cancelled', signal: controller.signal }))
+    .rejects.toMatchObject({ statusCode: 499 });
+  expect(work).not.toHaveBeenCalled();
+  await expect(Promise.all([
+    execute(() => 1, { ownerId: 'pre-cancelled' }),
+    execute(() => 2, { ownerId: 'pre-cancelled' }),
+  ])).resolves.toEqual([1, 2]);
+});
+
+it('caps total active queries across unrelated owners and recovers after a failure', async () => {
+  let settle;
+  const gate = new Promise(resolve => { settle = resolve; });
+  const pending = Array.from({ length: 16 }, (_, i) => execute(async () => {
+    await gate;
+    if (i === 0) throw new Error('query failed');
+    return i;
+  }, { ownerId: 'owner-' + i }));
+  const results = Promise.allSettled(pending);
+  const work = jest.fn(() => 'new query');
+  try {
+    await expect(execute(work, { ownerId: 'extra' })).rejects.toMatchObject({ statusCode: 429 });
+    expect(work).not.toHaveBeenCalled();
+  } finally {
+    settle();
+    await results;
+  }
+  expect((await results)[0]).toMatchObject({ status: 'rejected', reason: expect.any(Error) });
+  await expect(execute(work, { ownerId: 'extra' })).resolves.toBe('new query');
+});
+
+it('times out cooperative work even if the driver resolves after cancellation', async () => {
+  jest.useFakeTimers();
+  try {
+    const pending = execute(signal => new Promise(resolve => {
+      signal.addEventListener('abort', () => resolve('late result'), { once: true });
+    }), { timeoutMs: 20 });
+    const outcome = expect(pending).rejects.toMatchObject({ statusCode: 504 });
+    await jest.advanceTimersByTimeAsync(20);
+    await outcome;
+    expect(jest.getTimerCount()).toBe(0);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('bounds cancellation when both the query and control connection stop responding', async () => {
+  const { interruptible } = require('../../src/services/execution');
+  jest.useFakeTimers();
+  try {
+    const controller = new AbortController();
+    const never = new Promise(() => {});
+    const interrupt = jest.fn(() => never);
+    const disconnect = jest.fn();
+    const pending = interruptible(controller.signal, () => never, interrupt, disconnect);
+    const reason = new Error('cancelled');
+    const outcome = expect(pending).rejects.toBe(reason);
+    controller.abort(reason);
+
+    await jest.advanceTimersByTimeAsync(2999);
+    expect(interrupt).toHaveBeenCalledTimes(1);
+    expect(disconnect).not.toHaveBeenCalled();
+
+    await jest.advanceTimersByTimeAsync(1);
+    await outcome;
+    expect(disconnect).toHaveBeenCalledTimes(1);
+    expect(interrupt.mock.calls[0][0].aborted).toBe(true);
+  } finally {
+    jest.useRealTimers();
+  }
+});

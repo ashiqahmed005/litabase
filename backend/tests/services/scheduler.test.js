@@ -209,3 +209,22 @@ describe('runSchedule()', () => {
     expect(csvAttachment.content).toBe(`"# Summary, details\r\ncontinued"\n'=1\n'+1\n\n# Totals\ncount\n12\n`);
   });
 });
+
+it('stops before the next widget if the original delivery inputs become stale', async () => {
+  const schedule = { ...sched, created_by: 'report-owner' };
+  const widgets = [widget, { ...widget, id: 'w2', sql_text: 'SELECT 2' }];
+  scheduleRepo.findWidgetsForDashboard.mockResolvedValue(widgets);
+  scheduleRepo.canDeliver
+    .mockResolvedValueOnce(true)
+    .mockResolvedValueOnce(true)
+    .mockResolvedValueOnce(false);
+  runQuery.mockResolvedValue({ columns: ['count'], rows: [[1]] });
+
+  await runSchedule(schedule);
+
+  expect(runQuery).toHaveBeenCalledTimes(1);
+  expect(runQuery).toHaveBeenCalledWith(widget, 'SELECT 1', { ownerId: schedule.created_by });
+  expect(scheduleRepo.canDeliver).toHaveBeenLastCalledWith(schedule, widgets);
+  expect(sendReport).not.toHaveBeenCalled();
+  expect(scheduleRepo.markLastRun).not.toHaveBeenCalled();
+});

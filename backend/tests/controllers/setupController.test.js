@@ -82,3 +82,49 @@ it('uses a quoted row count and saves a single widget', async () => {
   expect(runner.runQuery).toHaveBeenCalledWith(expect.objectContaining(source),'SELECT COUNT(*) AS row_count FROM "public"."orders"');
   expect(db.query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO widgets'),['d','q','Rows in orders']);
 });
+
+it.each([
+  ['postgres', 'Sales "EU"', 'Order "Archive"', '"Sales ""EU"""."Order ""Archive"""'],
+  ['mysql', 'Sales `EU`', 'Order `Archive`', '`Sales ``EU```.`Order ``Archive```'],
+  ['sqlite', 'main', 'Order "Archive"', '"main"."Order ""Archive"""'],
+])('quotes discovered identifiers for %s and reuses the matching starter dashboard', async (type, schema, table, target) => {
+  const current = { ...step, dashboard_id: 'dashboard' };
+  const connection = { ...source, type, verified_version: 'v1' };
+  const sql = 'SELECT COUNT(*) AS row_count FROM ' + target;
+  runner.listTables.mockResolvedValue([{ schema, name: table }]);
+  db.query
+    .mockResolvedValueOnce(result(connection))
+    .mockResolvedValueOnce(result(current))
+    .mockResolvedValueOnce(result({ version: 'v1' }))
+    .mockResolvedValueOnce(result({ sql_text: sql }));
+
+  await setup.finish({ user, body: { ...finish, schema, table } }, res);
+
+  expect(runner.listColumns).toHaveBeenCalledWith(connection, { schema, table });
+  expect(runner.runQuery).toHaveBeenCalledWith(connection, sql);
+  expect(res.json).toHaveBeenCalledWith(current);
+  expect(db.query.mock.calls.some(([statement]) => /^\s*(INSERT|UPDATE)/.test(statement))).toBe(false);
+});
+
+it('refuses to overwrite a starter dashboard created for a different metric', async () => {
+  db.query
+    .mockResolvedValueOnce(result({ ...source, verified_version: 'v1' }))
+    .mockResolvedValueOnce(result({ ...step, dashboard_id: 'dashboard' }))
+    .mockResolvedValueOnce(result({ version: 'v1' }))
+    .mockResolvedValueOnce(result({ sql_text: 'SELECT COUNT(*) AS row_count FROM "public"."returns"' }));
+
+  await expect(setup.finish({ user, body: finish }, res)).rejects.toMatchObject({ statusCode: 409 });
+  expect(res.json).not.toHaveBeenCalled();
+});
+
+it('makes no setup writes if the connection grant is revoked during verification', async () => {
+  db.query
+    .mockResolvedValueOnce(result({ ...source, verified_version: 'v1' }))
+    .mockResolvedValueOnce(result(step))
+    .mockResolvedValueOnce(result({ version: 'v1' }))
+    .mockResolvedValueOnce(result());
+
+  await expect(setup.finish({ user, body: finish }, res)).rejects.toMatchObject({ statusCode: 403 });
+  expect(runner.runQuery).toHaveBeenCalledTimes(1);
+  expect(db.query.mock.calls.some(([statement]) => /^\s*(INSERT|UPDATE)/.test(statement))).toBe(false);
+});

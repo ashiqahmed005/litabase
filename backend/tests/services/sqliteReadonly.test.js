@@ -110,3 +110,19 @@ it('isolates expensive work, cancels and rejects clipped results without losing 
     fs.rmSync(dir, {recursive:true,force:true});
   }
 });
+
+it('reads column metadata for a discovered SQLite table with a quote and dot in its name', async () => {
+  const db = new Database(conn.database_name);
+  try {
+    db.exec('CREATE TABLE "Orders ""EU"".2026" (total INTEGER NOT NULL)');
+  } finally {
+    db.close();
+  }
+
+  const tables = await listTables(conn);
+  expect(tables).toEqual([{ schema: 'main', name: 'Orders "EU".2026', type: 'table' }]);
+  const [{ schema, name: table }] = tables;
+  await expect(listColumns(conn, { schema, table })).resolves.toMatchObject([
+    { name: 'total', normalized_type: 'number', nullable: false },
+  ]);
+});
