@@ -45,6 +45,21 @@ Run `sh start.sh down` to stop and `sh start.sh` to recreate. Reuse the same pro
 
 Run `sh backend/tests/release-smoke.sh` from a development checkout with Node, OpenSSL and Docker. It builds and loads the archive, disables pulls and builds during startup, checks frontend assets, registers an administrator and verifies login after recreation. It checks credential separation using a second project and deletes only the temporary test volumes. The test reuses the builder daemon. A separate disconnected host and browser walkthrough remain to be qualified.
 
+## Diagnostics and troubleshooting
+
+The API exposes `/api/health/live` for process liveness and `/api/health/ready` for readiness. Readiness checks only the Litabase metadata database; it does not test configured analytics sources. A `503` reports a fixed `metadata: unavailable` status without returning database URLs or driver errors. Compose waits for readiness before marking the backend healthy.
+
+An administrator can open **Administration → System diagnostics** to inspect API, metadata, and migration status and download a JSON report. The export contains only application/runtime versions, uptime, timestamps, and bounded status values. It excludes environment settings, credentials, database addresses, account data, SQL, and query results. If the API is unavailable, the page cannot fetch the admin report; use the local checks below.
+
+| Symptom | Safe check and next step |
+|---|---|
+| Metadata database unavailable | Check that Docker is using the expected context and that the `postgres` service is healthy. From this bundle run `sh start.sh check` to verify metadata connectivity, migration history, and encrypted credential readability. Review container logs locally; redact them before sharing. |
+| Port already in use | Set a free `LITABASE_PORT`, for example `LITABASE_PORT=8081 sh start.sh`, and reuse that value for later commands. Do not remove another project's container or volume to free the port. |
+| Metadata volume is unwritable or PostgreSQL stays unhealthy | Check available Docker disk space and the `postgres` container's health/logs. The named volume is managed by PostgreSQL; do not change ownership, run `chmod` on its files, or delete it as a troubleshooting shortcut. Back up before repair. |
+| Startup is blocked by a pending or mismatched migration | The API does not listen until startup migrations succeed, so the UI cannot report this failure. Run `sh start.sh check`; retain the original bundle and private keys, and restore from a verified backup if recovery is needed. Never edit `litabase_migrations` by hand or regenerate keys for existing data. |
+
+Do not share `keys.env`, rendered Compose configuration, or unredacted logs. The diagnostic JSON is safe to attach to a support request; review any additional files separately.
+
 ## I3 · First dashboard
 
 After registration, choose **Project setup** on Dashboards. Name the starter dashboard, confirm UTC and select **Try sample data** or a read-only database. Authorizing the source grants SQL and metadata access to your administrator account. Select a table, check its columns and save the row count. The dashboard stays private until shared. No AI or mail settings are required. **Finish later** preserves a successfully connected source on the server. Unsubmitted passwords and form entries are discarded.

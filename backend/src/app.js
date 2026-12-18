@@ -4,6 +4,7 @@ const cors    = require('cors');
 const helmet  = require('helmet');
 const path    = require('path');
 const { AppError } = require('./errors/AppError');
+const health = require('./controllers/healthController');
 
 const app = express();
 
@@ -65,6 +66,8 @@ app.use('/api/schedules',   require('./routes/schedules'));
 app.get('/api/health', (_req, res) =>
   res.json({ status: 'ok', timestamp: new Date().toISOString() })
 );
+app.get('/api/health/live', health.live);
+app.get('/api/health/ready', health.ready);
 
 // Keep unknown API endpoints as API 404s instead of serving the SPA shell.
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));

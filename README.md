@@ -282,7 +282,10 @@ Authorization: Bearer <token>
 | PUT | `/api/schedules/:id` | Admin | Update schedule |
 | DELETE | `/api/schedules/:id` | Admin | Delete schedule |
 | POST | `/api/schedules/:id/run` | Admin | Trigger manually |
-| GET | `/api/health` | — | Health check |
+| GET | `/api/health` | — | Compatibility health check |
+| GET | `/api/health/live` | — | Process liveness |
+| GET | `/api/health/ready` | — | Metadata database readiness |
+| GET | `/api/admin/diagnostics` | Admin | Redacted runtime and migration status |
 
 ---
 

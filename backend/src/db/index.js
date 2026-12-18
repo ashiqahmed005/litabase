@@ -3,7 +3,23 @@ const fs = require('fs');
 const path = require('path');
 
 const { metadataConfig } = require('../config/metadata');
-const pool = new Pool(metadataConfig());
+const connectionConfig = metadataConfig();
+const pool = new Pool(connectionConfig);
+const healthPool = new Pool({
+  ...connectionConfig,
+  max: 1,
+  connectionTimeoutMillis: 1500,
+  query_timeout: 1500,
+  statement_timeout: 1500,
+  idleTimeoutMillis: 1000,
+  allowExitOnIdle: true,
+});
+// Pool idle-client errors are intentionally swallowed; never log connection data.
+healthPool.on('error', () => {});
+
+async function probeMetadata() {
+  await healthPool.query('SELECT 1');
+}
 
 pool.on('error', (err) => {
   console.error('Unexpected DB pool error:', err);
@@ -53,6 +69,13 @@ async function applyMigrations(client, verifyOnly = false) {
   }
 }
 
+async function migrationStatus() {
+  const { rows } = await query('SELECT version FROM litabase_migrations ORDER BY version');
+  const complete = rows.length === migrations.length &&
+    rows.every((row, index) => row.version === index + 1);
+  return { status: complete ? 'ok' : 'pending', applied: rows.length, expected: migrations.length };
+}
+
 async function migrate() {
   const { upgradeCredential } = require('../services/crypto');
   const client = await pool.connect();
@@ -79,4 +102,4 @@ async function migrate() {
   console.log('Database schema applied.');
 }
 
-module.exports = { query, pool, migrate, applyMigrations };
+module.exports = { query, pool, migrate, applyMigrations, migrationStatus, probeMetadata };
