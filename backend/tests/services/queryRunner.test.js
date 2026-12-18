@@ -133,8 +133,9 @@ describe('listColumns', () => {
 
     const result = await listColumns(pgConn, { schema: 'public', table: 'users' });
 
-    expect(mockPgClient.execute.mock.calls[0][0]).toContain("table_schema = 'public'");
-    expect(mockPgClient.execute.mock.calls[0][0]).toContain("table_name = 'users'");
+    expect(mockPgClient.execute.mock.calls[0][0]).toContain('table_schema = $1');
+    expect(mockPgClient.query.mock.calls.some(([arg]) => arg?.values?.[0] === 'public' && arg?.values?.[1] === 'users')).toBe(true);
+    expect(mockPgClient.execute.mock.calls[0][0]).toContain('table_name = $2');
     expect(result).toEqual([
       {
         name: 'id',
@@ -164,7 +165,7 @@ describe('listColumns', () => {
   });
 
   it('rejects unsafe identifiers', async () => {
-    await expect(listColumns(pgConn, { schema: 'public', table: 'users; DROP TABLE users' }))
+    await expect(listColumns(pgConn, { schema: 'public', table: 'users\0evil' }))
       .rejects.toThrow('Invalid table name');
   });
 });

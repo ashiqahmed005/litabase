@@ -1,0 +1,54 @@
+jest.mock('../../src/db', () => ({ pool:{ connect:jest.fn() }, query:jest.fn() }));
+const db = require('../../src/db');
+const admin = require('../../src/repositories/adminRepository');
+const publication = require('../../src/repositories/publicationRepository');
+const actor = {id:'admin',session_version:1};
+const client = {query:jest.fn(),release:jest.fn()};
+
+beforeEach(() => {
+  jest.resetAllMocks();
+  db.pool.connect.mockResolvedValue(client);
+  client.query.mockResolvedValue({rowCount:1,rows:[{role:'editor'}]});
+});
+
+it('prevents an administrator from removing their own account', async () => {
+  await expect(admin.modify(actor,'ADMIN','remove')).rejects.toMatchObject({statusCode:403});
+  expect(db.pool.connect).not.toHaveBeenCalled();
+});
+it('rolls back administrative changes if the event cannot be recorded', async () => {
+  client.query.mockImplementation(async sql => {
+    if (sql.includes('INSERT INTO admin_events')) throw new Error('audit unavailable');
+    return {rowCount:1,rows:[{role:'viewer'}]};
+  });
+  await expect(admin.modify(actor,'other','role','editor')).rejects.toThrow('audit unavailable');
+  expect(client.query).toHaveBeenLastCalledWith('ROLLBACK');
+  expect(client.release).toHaveBeenCalledTimes(1);
+});
+it('rechecks administrator status before any mutation', async () => {
+  client.query.mockResolvedValue({rowCount:0});
+  const operation = jest.fn();
+  await expect(admin.change(actor,'grant','other','',operation)).rejects.toMatchObject({statusCode:403});
+  expect(operation).not.toHaveBeenCalled();
+});
+it('records invitation revocation in the same transaction', async () => {
+  await admin.revoke(actor,'member@example.org');
+  expect(client.query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO admin_events'),
+    ['admin','revoke invitation','member@example.org','']);
+  expect(client.query).toHaveBeenLastCalledWith('COMMIT');
+});
+it('projects only overview fields and limits audit history', async () => {
+  db.query.mockResolvedValue({rows:[]});
+  expect(await admin.overview()).toEqual({accounts:[],invites:[],resources:[],grants:[],events:[]});
+  const statements = db.query.mock.calls.flat().join(' ');
+  expect(statements).not.toMatch(/password_hash|digest|sql_text/);
+  expect(statements).toContain('LIMIT 100');
+});
+it('does not pick an arbitrary published revision when the widget is ambiguous', async () => {
+  db.query.mockResolvedValue({rows:[{id:1},{id:2}]});
+  expect(await publication.resolve('q',null,{id:'u',role:'viewer'})).toBeNull();
+});
+it('binds publication to the dashboard, widget and reviewed prior revision', async () => {
+  client.query.mockResolvedValue({rows:[]});
+  expect(await publication.publish('d','w','next','prior',client,'u')).toBeUndefined();
+  expect(client.query).toHaveBeenCalledWith(expect.stringContaining('w.revision_id=$4'),['d','w','next','prior','u']);
+});

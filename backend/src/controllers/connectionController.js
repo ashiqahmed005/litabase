@@ -1,7 +1,7 @@
 const connRepo = require('../repositories/connectionRepository');
 const { encrypt } = require('../services/crypto');
 const { runQuery, listTables, listColumns } = require('../services/queryRunner');
-const { ValidationError, NotFoundError } = require('../errors/AppError');
+const { ValidationError, NotFoundError, ConflictError } = require('../errors/AppError');
 
 async function list(req, res) {
   res.json(await connRepo.findAll(req.user));
@@ -44,9 +44,9 @@ async function columns(req, res) {
   const conn = await connRepo.findById(req.params.id);
   if (!conn) throw new NotFoundError('Connection not found');
 
-  const table = String(req.query.table || '').trim();
+  const table = String(req.query.table || '');
   if (!table) throw new ValidationError('table query parameter is required');
-  const schema = req.query.schema ? String(req.query.schema).trim() : undefined;
+  const schema = req.query.schema ? String(req.query.schema) : undefined;
 
   let items;
   try {
@@ -84,7 +84,12 @@ async function remove(req, res) {
   const existing = await connRepo.findById(req.params.id);
   if (!existing) throw new NotFoundError('Connection not found');
 
-  await connRepo.remove(req.params.id);
+  try {
+    await connRepo.remove(req.params.id);
+  } catch (error) {
+    if (error.code === '23503') throw new ConflictError('Remove dependent saved queries before deleting this source.');
+    throw error;
+  }
   res.json({ success: true });
 }
 

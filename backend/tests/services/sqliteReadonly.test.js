@@ -1,4 +1,6 @@
 const fs = require('node:fs');
+const { EventEmitter } = require('node:events');
+const { bindRequest } = require('../../src/services/execution');
 const os = require('node:os');
 const path = require('node:path');
 const childProcess = require('node:child_process');
@@ -33,7 +35,7 @@ it('opens existing SQLite data read-only and refuses to create missing files', a
     columns: ['n', 'data'], rows: [[42, Buffer.from([0, 42, 255])]], rowCount: 1,
   });
   await expect(runQuery(conn, 'SELECT n FROM sample WHERE n = 0')).resolves.toEqual({
-    columns: [], rows: [], rowCount: 0,
+    columns: ['n'], rows: [], rowCount: 0,
   });
   await expect(listTables(conn)).resolves.toEqual([{ schema: 'main', name: 'sample', type: 'table' }]);
   await expect(listColumns(conn, { table: 'sample' })).resolves.toMatchObject([
@@ -58,7 +60,10 @@ it('kills overdue SQLite children, rejects excess work and can run again', async
     const first = runQuery(conn, 'SELECT n FROM sample');
     const second = runQuery(conn, 'SELECT n FROM sample');
     const overdue = Promise.allSettled([first, second]);
-    await expect(runQuery(conn, 'SELECT n FROM sample')).rejects.toMatchObject({ statusCode: 503 });
+    await expect(runQuery(conn, 'SELECT n FROM sample')).rejects.toMatchObject({ statusCode: 429 });
+    const anotherUser = bindRequest({ user: { id: 'other' } }, new EventEmitter(),
+      () => runQuery(conn, 'SELECT n FROM sample'));
+    await expect(anotherUser).rejects.toMatchObject({ statusCode: 503 });
     expect(await overdue).toEqual([
       { status: 'rejected', reason: expect.objectContaining({ statusCode: 504 }) },
       { status: 'rejected', reason: expect.objectContaining({ statusCode: 504 }) },
@@ -79,4 +84,45 @@ it('rejects results that exceed the SQLite result budget', async () => {
     db.close();
   }
   await expect(runQuery(conn, 'SELECT data FROM sample')).rejects.toMatchObject({ statusCode: 422 });
+});
+
+it('isolates expensive work, cancels and rejects clipped results without losing metadata', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'litabase-worker-'));
+  const conn = { type: 'sqlite', database_name: path.join(dir,'sample.db') };
+  const db = new Database(conn.database_name);
+  db.exec('CREATE TABLE sample(id INTEGER PRIMARY KEY, label TEXT NOT NULL)');
+  db.close();
+  const slow = 'WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<50000000) SELECT sum(i) FROM n';
+  try {
+    const controller = new AbortController();
+    const query = runQuery(conn, slow, { signal: controller.signal });
+    setTimeout(() => controller.abort(), 150);
+    await expect(query).rejects.toMatchObject({ statusCode: 499 });
+    await expect(runQuery(conn, slow, { timeoutMs: 150 })).rejects.toMatchObject({ statusCode: 504 });
+    await expect(runQuery(conn, slow.replace('sum(i)', 'i'))).rejects.toMatchObject({ statusCode: 413 });
+    const result = await runQuery(conn, 'SELECT id, label FROM sample');
+    expect(result).toEqual({columns:['id','label'],rows:[],rowCount:0});
+    const { listColumns } = require('../../src/services/queryRunner');
+    const cols = await listColumns(conn, {table: 'sample'});
+    expect(cols[0]).toMatchObject({name:'id',is_primary_key:true});
+    expect(cols[1]).toMatchObject({name:'label',nullable:false});
+  } finally {
+    fs.rmSync(dir, {recursive:true,force:true});
+  }
+});
+
+it('reads column metadata for a discovered SQLite table with a quote and dot in its name', async () => {
+  const db = new Database(conn.database_name);
+  try {
+    db.exec('CREATE TABLE "Orders ""EU"".2026" (total INTEGER NOT NULL)');
+  } finally {
+    db.close();
+  }
+
+  const tables = await listTables(conn);
+  expect(tables).toEqual([{ schema: 'main', name: 'Orders "EU".2026', type: 'table' }]);
+  const [{ schema, name: table }] = tables;
+  await expect(listColumns(conn, { schema, table })).resolves.toMatchObject([
+    { name: 'total', normalized_type: 'number', nullable: false },
+  ]);
 });

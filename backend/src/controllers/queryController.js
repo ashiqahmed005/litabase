@@ -1,3 +1,5 @@
+const publication = require('../repositories/publicationRepository');
+const { ConflictError } = require('../errors/AppError');
 const queryRepo = require('../repositories/queryRepository');
 const connRepo  = require('../repositories/connectionRepository');
 const { runQuery } = require('../services/queryRunner');
@@ -45,12 +47,20 @@ async function update(req, res) {
 async function remove(req, res) {
   const existing = await queryRepo.findById(req.params.id);
   if (!existing) throw new NotFoundError('Query not found');
-  await queryRepo.remove(req.params.id);
+  if (await queryRepo.remove(req.params.id, req.user?.role === 'admin') === false) {
+    throw new ConflictError('Remove dashboard widgets before deleting this query');
+  }
   res.json({ success: true });
 }
 
 async function runSaved(req, res) {
-  const row = await queryRepo.findWithConnection(req.params.id, req.user);
+  const widgetId = req.body?.widget_id;
+  if (widgetId !== undefined && require('joi').string().uuid().validate(widgetId).error) {
+    throw new ValidationError('Invalid widget ID');
+  }
+  const row = widgetId || req.user?.role === 'viewer'
+    ? await publication.resolve(req.params.id, widgetId, req.user)
+    : await queryRepo.findWithConnection(req.params.id, req.user);
   if (!row) throw new NotFoundError('Query not found');
 
   // Shape the connection object queryRunner expects

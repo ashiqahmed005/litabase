@@ -1,4 +1,5 @@
 const db = require('../db');
+const { ConflictError } = require('../errors/AppError');
 
 async function findByEmail(email) {
   const { rows } = await db.query('SELECT * FROM users WHERE email = $1', [email]);
@@ -7,7 +8,7 @@ async function findByEmail(email) {
 
 async function findById(id) {
   const { rows } = await db.query(
-    'SELECT id, name, email, role, created_at FROM users WHERE id = $1',
+    'SELECT id, name, email, role, created_at, suspended, session_version FROM users WHERE id = $1',
     [id]
   );
   return rows[0] ?? null;
@@ -62,19 +63,32 @@ async function register({ name, email, passwordHash, digest, bootstrap }) {
   }
 }
 
-async function invite(email, role, digest) {
-  await db.query('DELETE FROM invitations WHERE expires_at <= NOW()');
-  await db.query(
+async function invite(email, role, digest, client) {
+  await client.query('DELETE FROM invitations WHERE expires_at <= NOW()');
+  await client.query(
     `INSERT INTO invitations VALUES ($1,$2,$3,NOW()+INTERVAL '24 hours')
      ON CONFLICT(email) DO UPDATE SET digest=EXCLUDED.digest, role=EXCLUDED.role,
      expires_at=EXCLUDED.expires_at`, [email, digest, role]
   );
 }
 
-async function grant(userId, resource, id, enabled) {
-  const [table, column] = resource === 'dashboard'
-    ? ['dashboard_grants', 'dashboard_id'] : ['connection_grants', 'connection_id'];
-  await db.query(enabled
+async function grant(userId, resource, id, enabled, client, dashboardSnapshot) {
+  const [table, column] = resource === 'delivery' ? ['delivery_grants', 'dashboard_id']
+    : resource === 'dashboard' ? ['dashboard_grants', 'dashboard_id']
+      : ['connection_grants', 'connection_id'];
+  if (!client) throw new TypeError('An administrative transaction client is required');
+  if (resource === 'dashboard' || resource === 'delivery') {
+    const dashboard = await client.query(`SELECT d.id,
+      md5(COALESCE((SELECT string_agg(w.id::text || ':' || w.query_id::text || ':' || COALESCE(w.revision_id::text,'NULL'), ',' ORDER BY w.id)
+        FROM widgets w WHERE w.dashboard_id=d.id),'')) AS share_snapshot
+      FROM dashboards d WHERE d.id=$1 FOR UPDATE`, [id]);
+    if (!dashboard.rowCount) throw Object.assign(new Error('Dashboard not found'), { statusCode: 404 });
+    if (resource === 'dashboard' && enabled &&
+        (!dashboardSnapshot || dashboard.rows[0].share_snapshot !== dashboardSnapshot)) {
+      throw new ConflictError('Dashboard changed since it was reviewed. Review the current dashboard and grant access again.');
+    }
+  }
+  await client.query(enabled
     ? `INSERT INTO ${table}(user_id,${column}) VALUES($1,$2) ON CONFLICT DO NOTHING`
     : `DELETE FROM ${table} WHERE user_id=$1 AND ${column}=$2`, [userId, id]);
 }

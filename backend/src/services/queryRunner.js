@@ -51,22 +51,15 @@ const TABLE_LIST_SQL = {
 
 function normalizeIdentifier(value, label) {
   if (typeof value !== 'string') throw new Error(`${label} is required`);
-  const trimmed = value.trim();
-  if (!trimmed) throw new Error(`${label} is required`);
-  if (trimmed.length > 128) throw new Error(`${label} is too long`);
-  if (!/^[A-Za-z_][A-Za-z0-9_$]*$/.test(trimmed)) {
-    throw new Error(`Invalid ${label}`);
-  }
-  return trimmed;
+  if (!value.length) throw new Error(`${label} is required`);
+  if (value.length > 255) throw new Error(`${label} is too long`);
+  if (value.includes('\0')) throw new Error(`Invalid ${label}`);
+  return value;
 }
 
 function quoteIdentifier(identifier, type) {
   if (type === 'mysql') return `\`${identifier.replace(/`/g, '``')}\``;
   return `"${identifier.replace(/"/g, '""')}"`;
-}
-
-function quoteLiteral(value) {
-  return `'${String(value).replace(/'/g, "''")}'`;
 }
 
 function normalizeColumnType(dataType, udtName = '') {
@@ -103,14 +96,14 @@ async function listColumns(connection, { schema, table }) {
           ON tc.constraint_name = kcu.constraint_name
          AND tc.table_schema = kcu.table_schema
         WHERE tc.constraint_type = 'PRIMARY KEY'
-          AND tc.table_schema = ${quoteLiteral(resolvedSchema)}
-          AND tc.table_name = ${quoteLiteral(tableName)}
+          AND tc.table_schema = $1
+          AND tc.table_name = $2
       ) pk ON pk.column_name = c.column_name
-      WHERE c.table_schema = ${quoteLiteral(resolvedSchema)}
-        AND c.table_name = ${quoteLiteral(tableName)}
+      WHERE c.table_schema = $1
+        AND c.table_name = $2
       ORDER BY c.ordinal_position
     `;
-    const result = await runQuery(connection, sql);
+    const result = await runQuery(connection, sql, { values: [resolvedSchema, tableName] });
     if (!result.rows.length) return null;
     return result.rows.map(row => ({
       name: row[0],
@@ -135,10 +128,10 @@ async function listColumns(connection, { schema, table }) {
         COLUMN_KEY = 'PRI' AS is_primary_key
       FROM information_schema.columns
       WHERE table_schema = DATABASE()
-        AND table_name = ${quoteLiteral(tableName)}
+        AND table_name = ?
       ORDER BY ORDINAL_POSITION
     `;
-    const result = await runQuery(connection, sql);
+    const result = await runQuery(connection, sql, { values: [tableName] });
     if (!result.rows.length) return null;
     return result.rows.map(row => ({
       name: row[0],
@@ -179,27 +172,34 @@ async function listColumns(connection, { schema, table }) {
  * Runs a SQL query against a user-configured connection.
  * Supports: postgres, mysql, sqlite
  */
-async function runQuery(connection, sqlText) {
+const { execute, interruptible } = require('./execution');
+
+async function runQuery(connection, sqlText, options) {
+  return execute(signal => dispatch(connection, sqlText, signal, options?.values), options);
+}
+
+async function dispatch(connection, sqlText, signal, values) {
   const { type } = connection;
   if (['postgres', 'mysql'].includes(type) && (!connection.username || !connection.host)) {
     throw new ForbiddenError('Explicit source host and read-only login required');
   }
 
   if (type === 'postgres') {
-    return runPostgres(connection, sqlText);
+    return runPostgres(connection, sqlText, signal, values);
   } else if (type === 'mysql') {
-    return runMysql(connection, sqlText);
+    return runMysql(connection, sqlText, signal, values);
   } else if (type === 'sqlite') {
-    return runSqlite(connection, sqlText);
+    return runSqlite(connection, sqlText, signal);
   } else {
     throw new Error(`Unsupported connection type: ${type}`);
   }
 }
 
-async function runPostgres(connection, sqlText) {
+async function runPostgres(connection, sqlText, signal, values) {
   const { Client } = require('pg');
   const password = connection.password_encrypted ? decrypt(connection.password_encrypted) : '';
-  const client = new Client({
+  const config = {
+    connectionTimeoutMillis: 5000,
     host: connection.host,
     port: connection.port || 5432,
     database: connection.database_name,
@@ -207,41 +207,82 @@ async function runPostgres(connection, sqlText) {
     password,
     ssl: sourceTls(connection.ssl_enabled),
     statement_timeout: 30000, // 30s timeout
-  });
-
+  };
+  const client = new Client(config);
   await client.connect();
+  if (signal.aborted) { client.end().catch(() => {}); signal.throwIfAborted(); }
   try {
-    await startPostgresRead(client);
-    const result = await client.query({ text: sqlText, queryMode: 'extended' });
+    const result = await interruptible(signal, async () => {
+      await startPostgresRead(client);
+      signal.throwIfAborted();
+      return client.query({ text: sqlText, values, queryMode: 'extended' });
+    }, async stop => {
+      const control = new Client({ ...config, connectionTimeoutMillis: 2000, statement_timeout: 2000 });
+      const close = () => control.end().catch(() => {});
+      stop.addEventListener('abort', close, { once: true });
+      try {
+        await control.connect();
+        stop.throwIfAborted();
+        await control.query('SELECT pg_cancel_backend($1)', [client.processID]);
+      } finally {
+        stop.removeEventListener('abort', close);
+        await close();
+      }
+    }, () => client.end().catch(() => {}));
     return formatResult(result.fields, result.rows);
   } finally {
-    await client.end();
+    if (!signal.aborted) await client.end();
   }
 }
 
-async function runMysql(connection, sqlText) {
+async function runMysql(connection, sqlText, signal, values) {
   const mysql = require('mysql2/promise');
   const password = connection.password_encrypted ? decrypt(connection.password_encrypted) : '';
-  const conn = await mysql.createConnection({
+  const config = {
     host: connection.host,
     port: connection.port || 3306,
     database: connection.database_name,
     user: connection.username,
     password,
     ssl: connection.ssl_enabled ? { ...sourceTls(true), verifyIdentity: true } : undefined,
-    connectTimeout: 10000,
-  });
-
+    connectTimeout: 5000,
+  };
+  const conn = await mysql.createConnection(config);
+  if (signal.aborted) { destroyMysqlTransport(conn); signal.throwIfAborted(); }
   try {
-    await startMysqlRead(conn);
-    const [rows, fields] = await conn.execute(sqlText);
+    const [rows, fields] = await interruptible(signal, async () => {
+      await startMysqlRead(conn);
+      signal.throwIfAborted();
+      return values ? conn.execute(sqlText, values) : conn.execute(sqlText);
+    }, async stop => {
+      const control = await mysql.createConnection({ ...config, connectTimeout: 2000 });
+      let closed = false;
+      const close = () => {
+        if (!closed) destroyMysqlTransport(control);
+        closed = true;
+      };
+      stop.addEventListener('abort', close, { once: true });
+      try {
+        stop.throwIfAborted();
+        await control.query({ sql: 'KILL QUERY ?', values: [conn.threadId], timeout: 2000 });
+      } finally {
+        stop.removeEventListener('abort', close);
+        close();
+      }
+    }, () => destroyMysqlTransport(conn));
     return formatResult(fields, rows);
   } finally {
-    await conn.end();
+    if (!signal.aborted) await conn.end();
   }
 }
 
-async function runSqlite(connection, sqlText) {
+function destroyMysqlTransport(connection) {
+  const stream = connection.connection?.stream;
+  if (stream?.destroy) stream.destroy();
+  else connection.destroy();
+}
+
+async function runSqlite(connection, sqlText, signal) {
   if (activeSqliteQueries >= SQLITE_MAX_CONCURRENT) {
     throw new AppError('SQLite query capacity reached; try again later', 503);
   }
@@ -259,11 +300,14 @@ async function runSqlite(connection, sqlText) {
       const child = childProcess.execFile(process.execPath, [
         '--max-old-space-size=64', path.join(__dirname, 'sqliteQueryProcess.js'),
       ], {
+        env: {},
         timeout: SQLITE_TIMEOUT_MS,
         killSignal: 'SIGKILL',
         encoding: 'buffer',
         maxBuffer: SQLITE_MAX_RESULT_BYTES,
       }, (err, stdout) => {
+        signal.removeEventListener('abort', stop);
+        if (signal.aborted) return reject(signal.reason);
         if (err?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
           return reject(new AppError('SQLite query result exceeds the size limit', 422));
         }
@@ -278,12 +322,14 @@ async function runSqlite(connection, sqlText) {
           if (response.resultTooLarge) {
             throw new AppError('SQLite query result exceeds the size limit', 422);
           }
-          if (response.error) throw new Error(response.message);
+          if (response.error) throw new AppError(response.message, response.status);
           resolve(response.result);
         } catch (error) {
           reject(error);
         }
       });
+      const stop = () => child.kill('SIGKILL');
+      signal.addEventListener('abort', stop, { once: true });
       // The child can exit before it reads stdin; execFile handles its exit.
       child.stdin.on('error', () => {});
       child.stdin.end(input);

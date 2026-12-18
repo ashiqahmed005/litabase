@@ -84,7 +84,7 @@ describe('EditorFeature SQL editing and execution', () => {
     expect(EditorFeature.getSql()).toBe('SELECT 2;');
 
     document.getElementById('run-query-btn').click();
-    await vi.waitFor(() => expect(mocks.run).toHaveBeenCalledWith('connection-1', 'SELECT 2;'));
+    await vi.waitFor(() => expect(mocks.run).toHaveBeenCalledWith('connection-1', 'SELECT 2;', expect.any(AbortSignal)));
   });
 
   it('runs the visible SQL from the editor keyboard shortcut', async () => {
@@ -95,6 +95,6 @@ describe('EditorFeature SQL editing and execution', () => {
 
     expect(shortcut).toBeDefined();
     expect(shortcut.run()).toBe(true);
-    await vi.waitFor(() => expect(mocks.run).toHaveBeenCalledWith('connection-1', 'SELECT 42;'));
+    await vi.waitFor(() => expect(mocks.run).toHaveBeenCalledWith('connection-1', 'SELECT 42;', expect.any(AbortSignal)));
   });
 });

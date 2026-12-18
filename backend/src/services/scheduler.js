@@ -5,6 +5,13 @@ const { sendReport, resultsToCsv } = require('./emailer');
 
 // scheduleId (string) → node-cron Task
 const activeTasks = new Map();
+const refreshGeneration = new Map();
+
+function nextGeneration(scheduleId) {
+  const generation = (refreshGeneration.get(scheduleId) || 0) + 1;
+  refreshGeneration.set(scheduleId, generation);
+  return generation;
+}
 
 async function loadAndStartAll() {
   const schedules = await scheduleRepo.findAllActive();
@@ -15,6 +22,7 @@ async function loadAndStartAll() {
 }
 
 function startSchedule(schedule) {
+  nextGeneration(schedule.id);
   // Stop any existing task for this schedule before replacing it
   stopSchedule(schedule.id);
 
@@ -23,11 +31,25 @@ function startSchedule(schedule) {
     return;
   }
 
-  const task = cron.schedule(schedule.cron_expression, () => runSchedule(schedule));
+  const task = cron.schedule(schedule.cron_expression, () => runCurrentSchedule(schedule.id));
   activeTasks.set(schedule.id, task);
 }
 
+async function refreshSchedule(scheduleId) {
+  const generation = nextGeneration(scheduleId);
+  const current = await scheduleRepo.findById(scheduleId);
+  if (refreshGeneration.get(scheduleId) !== generation) return;
+  if (current?.is_active) startSchedule(current);
+  else stopSchedule(scheduleId);
+}
+
+async function runCurrentSchedule(scheduleId) {
+  const current = await scheduleRepo.findById(scheduleId);
+  if (current?.is_active) await runSchedule(current);
+}
+
 function stopSchedule(scheduleId) {
+  nextGeneration(scheduleId);
   const task = activeTasks.get(scheduleId);
   if (task) {
     task.stop();
@@ -35,12 +57,12 @@ function stopSchedule(scheduleId) {
   }
 }
 
-async function runSchedule(schedule) {
+async function runSchedule(schedule, {manual = false} = {}) {
   console.log(`Scheduler: running "${schedule.name}"`);
   try {
-    if (!await scheduleRepo.hasAdminOwner(schedule.id)) {
-      stopSchedule(schedule.id);
-      throw new Error('Schedule requires a current admin owner');
+    const deliveryOptions = manual ? {allowPaused:true} : {};
+    if (!await scheduleRepo.canDeliver(schedule, undefined, deliveryOptions)) {
+      return;
     }
     const widgets = await scheduleRepo.findWidgetsForDashboard(schedule.dashboard_id);
 
@@ -48,16 +70,18 @@ async function runSchedule(schedule) {
     const csvParts = [];
 
     for (const widget of widgets) {
+      if (!await scheduleRepo.canDeliver(schedule, widgets, deliveryOptions)) return;
       const label = widget.title || widget.query_name;
       try {
-        const result = await runQuery(widget, widget.sql_text);
+        const result = await runQuery(widget, widget.sql_text, { ownerId: schedule.created_by, lane:'scheduled' });
         htmlBody  += buildHtmlTable(label, result);
         csvParts.push(resultsToCsv([`# ${label}`], []), resultsToCsv(result.columns, result.rows), '');
-      } catch (err) {
-        htmlBody += `<p><strong>Error</strong> in &ldquo;${escapeHtml(label)}&rdquo;: ${escapeHtml(err.message)}</p>`;
+      } catch (error) {
+        throw new Error(`Scheduled widget query failed (${widget.id}): ${error.message}`);
       }
     }
 
+    if (!await scheduleRepo.canDeliver(schedule, widgets, deliveryOptions)) return;
     await sendReport({
       to:      schedule.recipients,
       subject: `Report: ${schedule.name}`,
@@ -104,4 +128,4 @@ function buildHtmlTable(title, result) {
     </table>`;
 }
 
-module.exports = { loadAndStartAll, startSchedule, stopSchedule, runSchedule };
+module.exports = { loadAndStartAll, startSchedule, stopSchedule, refreshSchedule, runSchedule };

@@ -30,3 +30,10 @@ it('appends a private CA to the default trust roots for both pools', () => {
     else process.env.SOURCE_CA_FILE = previous;
   }
 });
+
+it('only enables automatic bundled plaintext for the internal compose service', () => {
+  const internal = { ...prod, BUNDLED_METADATA:'internal' };
+  expect(metadataConfig({ ...internal, DATABASE_URL:'postgresql://postgres/db' }).ssl).toBe(false);
+  expect(metadataConfig(internal).ssl.rejectUnauthorized).toBe(true);
+  expect(metadataConfig({ ...internal, DATABASE_URL:'postgresql://postgres/db', METADATA_TLS:'verify' }).ssl.rejectUnauthorized).toBe(true);
+});

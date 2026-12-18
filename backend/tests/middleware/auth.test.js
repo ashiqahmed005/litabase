@@ -97,3 +97,23 @@ describe('requireRole', () => {
     expect(next).toHaveBeenCalled();
   });
 });
+
+it.each([
+  ['suspended account', { suspended: true, session_version: 1 }, 1],
+  ['stale token', { suspended: false, session_version: 2 }, 1],
+  ['legacy token after session rotation', { suspended: false, session_version: 1 }, undefined],
+])('returns 401 for a %s', async (_label, state, version) => {
+  const user = { id: 'u1', role: 'admin', ...state };
+  users.findById.mockResolvedValue(user);
+  const req = { headers: { authorization: 'Bearer ' + validToken({
+    id: user.id, ...(version === undefined ? {} : { version }),
+  }) } };
+  const res = makeRes();
+  const next = jest.fn();
+
+  await authenticate(req, res, next);
+
+  expect(res.status).toHaveBeenCalledWith(401);
+  expect(next).not.toHaveBeenCalled();
+  expect(req.user).toBeUndefined();
+});

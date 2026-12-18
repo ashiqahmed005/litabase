@@ -3,6 +3,7 @@ import { test, expect } from '@playwright/test';
 const user = { id: 1, name: 'Alex Rivera', role: 'admin', email: 'alex@example.test' };
 const responses = {
   'POST /api/auth/login': { token: 'visual-test', user },
+  'GET /api/setup': { fresh: false },
   'GET /api/connections': [],
   'GET /api/queries': [],
   'GET /api/dashboards': [
@@ -49,4 +50,7 @@ test('dashboard list after login', async ({ page }) => {
   await page.locator('#login-form button[type=submit]').click();
   await expect(page.getByText('Returning customers')).toBeVisible();
   await capture(page, 'dashboards');
+  await page.getByRole('button', { name: 'Project setup' }).click();
+  await expect(page.getByText(/Explore six sample orders/)).toBeVisible();
+  await capture(page, 'project-setup');
 });

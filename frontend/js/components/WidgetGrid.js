@@ -104,6 +104,7 @@ export class WidgetGrid extends Component {
       h('div', { class: 'widget-menu-pop', role: 'menu' },
         h('div', { class: 'widget-menu-size' }, h('span', {}, 'Size'), sizeSelect),
         this.props.onRefresh ? item('Refresh', () => this.props.onRefresh(w.id)) : null,
+        this.props.onReview ? item('Revisions', () => this.props.onReview(w)) : null,
         this.props.onEdit    ? item('Edit',    () => this.props.onEdit(w))       : null,
         item('Remove', () => this.props.onDelete(w.id), 'widget-menu-item--danger'),
       ),

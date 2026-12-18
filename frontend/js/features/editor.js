@@ -224,6 +224,7 @@ function _initEditor() {
   });
 }
 
+let activeQuery = null;
 async function _run() {
   const sqlText      = EditorFeature.getSql();
   const connectionId = document.getElementById('connection-select').value;
@@ -231,17 +232,25 @@ async function _run() {
   if (!connectionId) return Toast.error('Select a connection');
 
   const btn = document.getElementById('run-query-btn');
-  btn.textContent = 'Running…';
-  btn.disabled    = true;
+  activeQuery?.abort();
+  const current = new AbortController();
+  activeQuery = current;
+  btn.textContent = 'Cancel query';
   try {
-    _lastResult = await QueryService.run(connectionId, sqlText);
+    const result = await QueryService.run(connectionId, sqlText, current.signal);
+    if (current.signal.aborted) return;
+    _lastResult = result;
     _displayResults(_lastResult);
   } catch(err) {
+    if (current.signal.aborted) return;
     Toast.error(err.message);
     document.getElementById('results-section').classList.add('hidden');
   } finally {
-    btn.textContent = 'Run Query';
-    btn.disabled    = false;
+    if (current === activeQuery) {
+      activeQuery = null;
+      btn.textContent = 'Run Query';
+      btn.disabled = false;
+    }
   }
 }
 
@@ -418,7 +427,10 @@ export const EditorFeature = {
     Events.on('connection:saved',   () => ConnectionsFeature.loadIntoSelect());
     Events.on('connection:deleted', () => ConnectionsFeature.loadIntoSelect());
 
-    document.getElementById('run-query-btn').addEventListener('click', _run);
+    document.getElementById('run-query-btn').addEventListener('click', () => {
+      if (activeQuery) activeQuery.abort();
+      else _run();
+    });
     document.getElementById('save-query-btn').addEventListener('click', _openSaveModal);
     document.getElementById('export-csv-btn').addEventListener('click', () => {
       if (!_lastResult) return Toast.error('No data to export');

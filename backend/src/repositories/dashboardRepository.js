@@ -1,4 +1,26 @@
 const db = require('../db');
+const { ForbiddenError } = require('../errors/AppError');
+
+async function editDashboard(id, user, write) {
+  const client = await db.pool.connect();
+  try {
+    await client.query('BEGIN');
+    const row = await client.query('SELECT created_by FROM dashboards WHERE id=$1 FOR UPDATE', [id]);
+    if (!row.rowCount || (user.role !== 'admin' && row.rows[0].created_by !== user.id)) throw new ForbiddenError();
+    if (user.role !== 'admin') {
+      const shared = await client.query(`SELECT 1 FROM dashboard_grants WHERE dashboard_id=$1
+        UNION ALL SELECT 1 FROM schedules WHERE dashboard_id=$1
+        UNION ALL SELECT 1 FROM delivery_grants WHERE dashboard_id=$1 LIMIT 1`, [id]);
+      if (shared.rowCount) throw new ForbiddenError();
+    }
+    const result = await write(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally { client.release(); }
+}
 
 function scope(user, param) {
   if (user?.role === 'viewer') {
@@ -6,7 +28,7 @@ function scope(user, param) {
   }
   if (user?.role === 'editor') {
     return `d.created_by=${param} AND NOT EXISTS (
-      SELECT 1 FROM widgets w JOIN queries q ON w.query_id=q.id
+      SELECT 1 FROM widgets w JOIN query_revisions q ON w.revision_id=q.id
       WHERE w.dashboard_id=d.id AND NOT EXISTS (
         SELECT 1 FROM connection_grants WHERE user_id=${param} AND connection_id=q.connection_id
       )
@@ -39,15 +61,20 @@ async function findById(id) {
 async function findWithWidgets(id, user) {
   const access = scope(user, '$2');
   const args = access ? [id, user.id] : [id];
+  const admin = user?.role === 'admin';
   const [dashResult, widgetResult] = await Promise.all([
-    db.query(`SELECT d.* FROM dashboards d WHERE d.id = $1 ${access ? 'AND ' + access : ''}`, args),
+    db.query(`SELECT d.*,
+       md5(COALESCE((SELECT string_agg(w.id::text || ':' || w.query_id::text || ':' || COALESCE(w.revision_id::text,'NULL'), ',' ORDER BY w.id)
+         FROM widgets w WHERE w.dashboard_id=d.id),'')) AS share_snapshot
+       FROM dashboards d WHERE d.id = $1 ${access ? 'AND ' + access : ''}`, args),
     db.query(
-      `SELECT w.*, q.name AS query_name${user?.role === 'viewer' ? '' : ', q.sql_text'}
+      `SELECT w.*, q.name AS query_name${user?.role === 'admin' ? ', q.sql_text, q.connection_id, c.type AS connection_type' : ''}
        FROM widgets w JOIN dashboards d ON d.id=w.dashboard_id
-       LEFT JOIN queries q ON q.id = w.query_id
+       LEFT JOIN query_revisions q ON q.id = w.revision_id AND (${user?.role !== 'admin'} OR EXISTS (SELECT 1 FROM connection_grants WHERE user_id=$2 AND connection_id=q.connection_id))
+       LEFT JOIN connections c ON c.id=q.connection_id
        WHERE w.dashboard_id = $1 ${access ? 'AND ' + access : ''}
        ORDER BY w.created_at ASC`,
-      args
+      admin ? [id, user.id] : args
     ),
   ]);
 
@@ -63,8 +90,8 @@ async function create({ name, description, createdBy }) {
   return rows[0];
 }
 
-async function update(id, { name, description, layout }) {
-  const { rows } = await db.query(
+async function update(id, { name, description, layout }, client = db) {
+  const { rows } = await client.query(
     `UPDATE dashboards SET name=$1, description=$2, layout=$3, updated_at=NOW()
      WHERE id=$4 RETURNING *`,
     [name, description, JSON.stringify(layout ?? []), id]
@@ -72,12 +99,12 @@ async function update(id, { name, description, layout }) {
   return rows[0] ?? null;
 }
 
-async function remove(id) {
-  await db.query('DELETE FROM dashboards WHERE id = $1', [id]);
+async function remove(id, client = db) {
+  await client.query('DELETE FROM dashboards WHERE id = $1', [id]);
 }
 
-async function addWidget(dashboardId, { query_id, title, chart_type, chart_config, position }) {
-  const { rows } = await db.query(
+async function addWidget(dashboardId, { query_id, title, chart_type, chart_config, position }, client = db) {
+  const { rows } = await client.query(
     `INSERT INTO widgets (dashboard_id, query_id, title, chart_type, chart_config, position)
      VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
     [dashboardId, query_id, title ?? null, chart_type ?? 'table',
@@ -86,7 +113,7 @@ async function addWidget(dashboardId, { query_id, title, chart_type, chart_confi
   return rows[0];
 }
 
-async function updateWidget(dashboardId, widgetId, data) {
+async function updateWidget(dashboardId, widgetId, data, client = db) {
   const allowed = ['query_id', 'title', 'chart_type', 'chart_config', 'position'];
   const sets = [];
   const values = [];
@@ -104,7 +131,7 @@ async function updateWidget(dashboardId, widgetId, data) {
   }
 
   if (sets.length === 0) {
-    const { rows } = await db.query(
+    const { rows } = await client.query(
       'SELECT * FROM widgets WHERE id = $1 AND dashboard_id = $2',
       [widgetId, dashboardId]
     );
@@ -112,15 +139,15 @@ async function updateWidget(dashboardId, widgetId, data) {
   }
 
   values.push(widgetId, dashboardId);
-  const { rows } = await db.query(
+  const { rows } = await client.query(
     `UPDATE widgets SET ${sets.join(', ')} WHERE id=$${idx++} AND dashboard_id=$${idx} RETURNING *`,
     values
   );
   return rows[0] ?? null;
 }
 
-async function removeWidget(dashboardId, widgetId) {
-  await db.query('DELETE FROM widgets WHERE id = $1 AND dashboard_id = $2', [widgetId, dashboardId]);
+async function removeWidget(dashboardId, widgetId, client = db) {
+  await client.query('DELETE FROM widgets WHERE id = $1 AND dashboard_id = $2', [widgetId, dashboardId]);
 }
 
-module.exports = { findAll, findById, findWithWidgets, create, update, remove, addWidget, updateWidget, removeWidget };
+module.exports = { editDashboard, findAll, findById, findWithWidgets, create, update, remove, addWidget, updateWidget, removeWidget };

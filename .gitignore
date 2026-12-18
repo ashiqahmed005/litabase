@@ -14,3 +14,7 @@ dist/
 
 /frontend/test-results/
 /frontend/playwright-report/
+
+# Local release launcher credentials
+.*-private/keys.env
+.*-private/lock/
