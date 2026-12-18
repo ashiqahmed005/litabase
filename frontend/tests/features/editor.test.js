@@ -53,6 +53,7 @@ function mountEditorPage() {
   document.body.innerHTML = `
     <div id="sql-editor"></div>
     <select id="connection-select"><option value="connection-1">Connection</option></select>
+    <textarea id="query-parameters-input"></textarea>
     <button id="run-query-btn">Run Query</button>
     <button id="save-query-btn">Save</button>
     <button id="export-csv-btn">Export</button>
@@ -96,6 +97,18 @@ describe('EditorFeature SQL editing and execution', () => {
     expect(shortcut).toBeDefined();
     expect(shortcut.run()).toBe(true);
     await vi.waitFor(() => expect(mocks.run).toHaveBeenCalledWith('connection-1', 'SELECT 42;', expect.any(AbortSignal)));
+  });
+
+  it('sends JSON typed parameter values separately from the visible SQL', async () => {
+    await mocks.enter();
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    EditorFeature.setSql('SELECT $1, $2, $3, $4;');
+    document.getElementById('query-parameters-input').value = '["North", 7, true, null]';
+
+    document.getElementById('run-query-btn').click();
+    await vi.waitFor(() => expect(mocks.run).toHaveBeenCalledWith(
+      'connection-1', 'SELECT $1, $2, $3, $4;', expect.any(AbortSignal), ['North', 7, true, null],
+    ));
   });
 
   it('discloses when the backend capped the result rows', async () => {

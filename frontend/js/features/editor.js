@@ -24,6 +24,14 @@ let _lastResult = null;
 let _tableContext = null;
 const _columnCache = new Map();
 
+function _queryParameters() {
+  const input = document.getElementById('query-parameters-input')?.value.trim();
+  if (!input) return undefined;
+  const parameters = JSON.parse(input);
+  if (!Array.isArray(parameters)) throw new Error('Parameter values must be a JSON array');
+  return parameters;
+}
+
 // ── Form factory ──────────────────────────────────────────────────────────────
 function _saveQueryFormEl() {
   return h('div', { class: 'form' },
@@ -232,13 +240,19 @@ async function _run() {
   if (!sqlText)      return Toast.error('Write a SQL query first');
   if (!connectionId) return Toast.error('Select a connection');
 
+  let parameters;
+  try { parameters = _queryParameters(); }
+  catch { return Toast.error('Enter parameter values as a valid JSON array'); }
+
   const btn = document.getElementById('run-query-btn');
   activeQuery?.abort();
   const current = new AbortController();
   activeQuery = current;
   btn.textContent = 'Cancel query';
   try {
-    const result = await QueryService.run(connectionId, sqlText, current.signal);
+    const result = parameters === undefined
+      ? await QueryService.run(connectionId, sqlText, current.signal)
+      : await QueryService.run(connectionId, sqlText, current.signal, parameters);
     if (current.signal.aborted) return;
     _lastResult = result;
     _displayResults(_lastResult);

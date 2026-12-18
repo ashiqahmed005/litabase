@@ -190,7 +190,7 @@ async function dispatch(connection, sqlText, signal, values) {
   } else if (type === 'mysql') {
     return runMysql(connection, sqlText, signal, values);
   } else if (type === 'sqlite') {
-    return runSqlite(connection, sqlText, signal);
+    return runSqlite(connection, sqlText, signal, values);
   } else {
     throw new Error(`Unsupported connection type: ${type}`);
   }
@@ -326,13 +326,14 @@ function destroyMysqlTransport(connection) {
   else connection.destroy();
 }
 
-async function runSqlite(connection, sqlText, signal) {
+async function runSqlite(connection, sqlText, signal, values) {
   if (activeSqliteQueries >= SQLITE_MAX_CONCURRENT) {
     throw new AppError('SQLite query capacity reached; try again later', 503);
   }
   const input = JSON.stringify({
     filename: connection.database_name,
     sqlText,
+    values,
     timeout: SQLITE_TIMEOUT_MS,
     maxResultBytes: SQLITE_MAX_RESULT_BYTES,
     maxRows: MAX_RESULT_ROWS,

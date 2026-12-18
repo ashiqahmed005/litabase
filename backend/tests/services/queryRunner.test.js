@@ -97,6 +97,15 @@ describe('runQuery — postgres', () => {
     expect(result.rowCount).toBe(1);
   });
 
+  it('binds PostgreSQL values through pg-cursor without interpolating SQL', async () => {
+    mockPgClient.execute.mockResolvedValue({ fields: [{ name: 'value' }], rows: [{ value: 42 }] });
+
+    await runQuery(pgConn, 'SELECT $1::integer AS value', { values: [42] });
+
+    expect(mockPgCursor.text).toBe('SELECT $1::integer AS value');
+    expect(mockPgCursor.values).toEqual([42]);
+  });
+
   it('reads one row past the cap, retains only the cap, and closes the cursor', async () => {
     mockPgClient.execute.mockResolvedValue({
       fields: [{name:'id'}], rows: Array.from({length:5001}, (_, id) => ({id})),

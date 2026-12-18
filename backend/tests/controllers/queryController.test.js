@@ -75,6 +75,19 @@ describe('runAdHoc()', () => {
     expect(JSON.stringify(adminRepo.recordEvent.mock.calls)).not.toMatch(/SELECT 1|rows|password|localhost/);
   });
 
+  it('passes scalar parameters separately from SQL and never includes them in audit details', async () => {
+    connRepo.findById.mockResolvedValue(conn);
+    runQuery.mockResolvedValue({ columns: ['n'], rows: [[7]], rowCount: 1 });
+    const parameters = ['North', 7, true, null];
+    const res = makeRes();
+
+    await ctrl.runAdHoc({ body: { connection_id: 'c1', sql: 'SELECT $1, $2, $3, $4', parameters }, user }, res);
+
+    expect(runQuery).toHaveBeenCalledWith(conn, 'SELECT $1, $2, $3, $4', { values: parameters });
+    expect(adminRepo.recordEvent).toHaveBeenCalledWith('u1','query.run.adhoc','c1',expect.any(String));
+    expect(adminRepo.recordEvent.mock.calls[0][3]).not.toContain('North');
+  });
+
   it('audits failure without exposing SQL/error text and preserves the query error', async () => {
     connRepo.findById.mockResolvedValue(conn);
     runQuery.mockRejectedValue(new Error('secret SELECT password FROM users'));
@@ -170,5 +183,18 @@ describe('runSaved()', () => {
       'SELECT 1'
     );
     expect(res.json.mock.calls[0][0]).toHaveProperty('executionMs');
+  });
+
+  it('passes direct saved-query parameters to the source driver', async () => {
+    const row = { ...q, ...conn, sql_text: 'SELECT $1', password_encrypted: null };
+    queryRepo.findWithConnection.mockResolvedValue(row);
+    runQuery.mockResolvedValue({ columns: ['n'], rows: [[7]], rowCount: 1 });
+    const parameters = [7];
+    const res = makeRes();
+
+    await ctrl.runSaved({ params: { id: 'q1' }, body: { parameters }, user }, res);
+
+    expect(runQuery).toHaveBeenCalledWith(expect.objectContaining({ type: 'postgres' }), 'SELECT $1', { values: parameters });
+    expect(res.json.mock.calls[0][0]).toMatchObject({ rows: [[7]], rowCount: 1 });
   });
 });

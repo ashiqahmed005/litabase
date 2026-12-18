@@ -42,13 +42,15 @@ async function findOne(req, res) {
 }
 
 async function runAdHoc(req, res) {
-  const { connection_id, sql } = req.body;
+  const { connection_id, sql, parameters } = req.body;
   if (!connection_id || !sql) throw new ValidationError('connection_id and sql are required');
 
   const conn = await connRepo.findById(connection_id);
   if (!conn) throw new NotFoundError('Connection not found');
 
-  const result = await auditedRun(req.user, 'query.run.adhoc', connection_id, () => runQuery(conn, sql));
+  const result = await auditedRun(req.user, 'query.run.adhoc', connection_id, () => parameters === undefined
+    ? runQuery(conn, sql)
+    : runQuery(conn, sql, { values: parameters }));
   res.json(result);
 }
 
@@ -95,7 +97,10 @@ async function runSaved(req, res) {
     password_encrypted: row.password_encrypted, ssl_enabled: row.ssl_enabled,
   };
 
-  const result = await auditedRun(req.user, 'query.run.saved', req.params.id, () => runQuery(conn, row.sql_text));
+  const parameters = req.body?.parameters;
+  const result = await auditedRun(req.user, 'query.run.saved', req.params.id, () => parameters === undefined
+    ? runQuery(conn, row.sql_text)
+    : runQuery(conn, row.sql_text, { values: parameters }));
   res.json(result);
 }
 

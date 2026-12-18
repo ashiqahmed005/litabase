@@ -23,6 +23,6 @@ router.get('/:id', author, checkQuery, asyncHandler(ctrl.findOne));
 router.post('/',         requireRole('admin', 'editor'), validate(schemas.queryCreate), checkSource, asyncHandler(ctrl.create));
 router.put('/:id',       requireRole('admin', 'editor'), validate(schemas.queryUpdate), checkOwner, checkSource, asyncHandler(ctrl.update));
 router.delete('/:id',    requireRole('admin', 'editor'), checkOwner, asyncHandler(ctrl.remove));
-router.post('/:id/run',  queryRunLimiter, asyncHandler(ctrl.runSaved));
+router.post('/:id/run',  queryRunLimiter, validate(schemas.queryRunSaved), asyncHandler(ctrl.runSaved));
 
 module.exports = router;

@@ -70,6 +70,14 @@
       <div id="table-suggestions" class="table-suggestions hidden" aria-live="polite"></div>
       <div id="sql-editor" class="sql-editor-wrap" role="textbox" aria-multiline="true"
            aria-label="SQL editor"></div>
+      <div class="query-parameters">
+        <label for="query-parameters-input">Bound parameter values</label>
+        <textarea id="query-parameters-input" class="form-textarea" rows="2"
+          aria-describedby="query-parameters-hint" placeholder='["North", 100, true, null]'></textarea>
+        <div id="query-parameters-hint" class="form-hint">
+          Optional JSON array in placeholder order. Use PostgreSQL $1, $2 placeholders; use ? for MySQL and SQLite.
+        </div>
+      </div>
       <div id="results-section" class="results-section hidden" aria-live="polite" aria-atomic="false">
         <div class="results-toolbar">
           <span id="results-count" class="results-count"></span>
