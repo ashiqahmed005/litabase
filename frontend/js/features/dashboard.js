@@ -10,6 +10,10 @@ import { Utils } from '../core/utils.js';
 import { DashboardGrid } from '../components/DashboardGrid.js';
 import { DashboardService } from '../services/dashboard.service.js';
 import { WidgetsFeature } from './widgets.js';
+import {
+  parseDashboardFilterInput,
+  describeDashboardFilters,
+} from '../core/dashboardFilters.js';
 import { h } from '../core/dom.js';
 
 // ── Reactive state ────────────────────────────────────────────────────────────
@@ -44,6 +48,14 @@ async function _loadPage() {
   } catch(err) { Toast.error(err.message); }
 }
 
+function _syncActiveFilterPill() {
+  const pill = document.getElementById('dashboard-active-filter');
+  if (!pill) return;
+  const desc = describeDashboardFilters(Store.getDashboardFilters());
+  pill.textContent = desc ? `Filtering: ${desc}` : '';
+  pill.classList.toggle('hidden', !desc);
+}
+
 async function _open(id) {
   Store.setDashboardId(id);
   Router.navigate('dashboard-view');
@@ -53,6 +65,10 @@ async function _open(id) {
     document.getElementById('dashboard-title').textContent = dash.name;
     const filterInput = document.getElementById('dashboard-widget-filter');
     if (filterInput) filterInput.value = '';
+    Store.setDashboardFilters([]);
+    const dataFilterInput = document.getElementById('dashboard-data-filter');
+    if (dataFilterInput) dataFilterInput.value = '';
+    _syncActiveFilterPill();
     WidgetsFeature.render(dash.widgets);
   } catch(err) { Toast.error(err.message); }
 }
@@ -100,6 +116,23 @@ export const DashboardFeature = {
         ? `${activeName$.get()} — Litabase`
         : 'Litabase';
     }, activeName$);
+
+    document.getElementById('apply-dashboard-filter-btn').addEventListener('click', () => {
+      const input = document.getElementById('dashboard-data-filter');
+      const filters = parseDashboardFilterInput(input.value);
+      if (!filters.length && String(input.value || '').trim()) {
+        return Toast.error('Use column=value pairs, e.g. region=North');
+      }
+      WidgetsFeature.setDashboardFilters(filters);
+      _syncActiveFilterPill();
+      Toast.info(filters.length ? 'Dashboard filter applied' : 'Dashboard filter cleared');
+    });
+    document.getElementById('clear-dashboard-filter-btn').addEventListener('click', () => {
+      const input = document.getElementById('dashboard-data-filter');
+      if (input) input.value = '';
+      WidgetsFeature.setDashboardFilters([]);
+      _syncActiveFilterPill();
+    });
 
     Router.onEnter('dashboards', () => {
       activeName$.set(''); // clear title when returning to dashboard list

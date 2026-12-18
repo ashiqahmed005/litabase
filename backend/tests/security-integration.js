@@ -176,6 +176,32 @@ async function verify(port, password, cert) {
     assert.deepEqual((await refresh().expect(200)).body.rows, [[99]]);
     await api('put', revisions, admin).send({ revision: change.expected, expected: change.revision }).expect(200);
     assert.deepEqual((await refresh().expect(200)).body.rows, [[42]]);
+    // LITA-202: dashboard filters transform the PINNED revision SQL at runtime.
+    const filteredQuery = await api('post', 'queries', admin).send({
+      connection_id, name: 'region rows', sql_text: "SELECT 1 AS n, 'North' AS region",
+    }).expect(201);
+    const filteredDash = (await api('post', 'dashboards', admin).send({ name: 'Featured' }).expect(201)).body.id;
+    const filteredWidget = (await api('post', 'dashboards/' + filteredDash + '/widgets', admin)
+      .send({ query_id: filteredQuery.body.id }).expect(201)).body;
+    await grant('viewer', 'dashboard', filteredDash, true);
+    const filteredRun = () => api('post', 'queries/' + filteredQuery.body.id + '/run', viewer);
+    assert.deepEqual((await filteredRun().expect(200)).body.rows, [[1, 'North']]);
+    const filtered = await filteredRun().send({
+      widget_id: filteredWidget.id,
+      filters: [{ column: 'region', op: 'eq', values: ['North'] }],
+    }).expect(200);
+    assert.deepEqual(filtered.body.rows, [[1, 'North']]);
+    // Filters without a widget_id are rejected (pinned path only).
+    await filteredRun().send({
+      filters: [{ column: 'region', op: 'eq', values: ['North'] }],
+    }).expect(400);
+    // Injection-shaped values are literal-escaped, not executed.
+    const hostile = await filteredRun().send({
+      widget_id: filteredWidget.id,
+      filters: [{ column: 'region', op: 'eq', values: ["North' OR '1'='1"] }],
+    }).expect(200);
+    assert.deepEqual(hostile.body.rows, []);
+    await grant('viewer', 'dashboard', filteredDash, false);
     await grant('viewer', 'dashboard', dash, false);
     await refresh().expect(404);
     const schedule = {name:'Scoped delivery',dashboard_id:dash,cron_expression:'0 0 1 1 *',

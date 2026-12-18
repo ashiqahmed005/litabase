@@ -7,6 +7,7 @@ const flush = async () => { await Promise.resolve(); await Promise.resolve(); };
 beforeEach(async () => {
   Store.clearUser();
   Store.setDashboardId(null);
+  Store.setDashboardFilters([]);
   await flush();
 });
 
@@ -83,6 +84,35 @@ describe('Store — dashboardId', () => {
     const unsub  = Store.dashboardId$.subscribe(() => { notified = true; });
 
     Store.setDashboardId(7);
+    await flush();
+
+    expect(notified).toBe(true);
+    unsub();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+describe('Store — dashboardFilters (LITA-202)', () => {
+  it('getDashboardFilters() returns [] initially', () => {
+    expect(Store.getDashboardFilters()).toEqual([]);
+  });
+
+  it('setDashboardFilters() stores a copy', () => {
+    const filters = [{ column: 'region', op: 'eq', values: ['North'] }];
+    Store.setDashboardFilters(filters);
+    expect(Store.getDashboardFilters()).toEqual(filters);
+  });
+
+  it('ignores non-array input', () => {
+    Store.setDashboardFilters('nope');
+    expect(Store.getDashboardFilters()).toEqual([]);
+  });
+
+  it('dashboardFilters$ signal notifies subscribers on change', async () => {
+    let notified = false;
+    const unsub = Store.dashboardFilters$.subscribe(() => { notified = true; });
+
+    Store.setDashboardFilters([{ column: 'a', op: 'eq', values: ['1'] }]);
     await flush();
 
     expect(notified).toBe(true);

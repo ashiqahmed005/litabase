@@ -1,6 +1,7 @@
 // ===== Widgets Feature =====
 // Responsibility: render, load, add, and delete widgets within a dashboard.
 import { createWidgetQueue } from '../core/widgetQueue.js';
+import { normalizeDashboardFilters } from '../core/dashboardFilters.js';
 import { reviewRevision } from './publication.js';
 import { signal } from '../framework/signal.js';
 import { Store } from '../core/store.js';
@@ -185,7 +186,7 @@ async function _loadWidgetData(widget, chartsMap) {
     }
   };
   try {
-    const result = await enqueueWidget(() => stale() ? null : QueryService.runSaved(widget.query_id, widget.id));
+    const result = await enqueueWidget(() => stale() ? null : QueryService.runSaved(widget.query_id, widget.id, Store.getDashboardFilters()));
     if (stale() || !result) return;
     if (!widget.chart_type || widget.chart_type === 'table') {
       container.className = 'widget-content widget-table-wrap';
@@ -349,6 +350,16 @@ export const WidgetsFeature = {
   setFilter(text) {
     widgetFilter$.set({ text: String(text || '') });
     _applyWidgetFilter();
+  },
+
+  // Dashboard data product (LITA-202): set dashboard-wide SQL filters and
+  // rerun the linked widgets. The existing refresh() path (WidgetGrid.update
+  // → _postRender → onLoadData) plus the widgetQueue/stale guards already
+  // serialize the burst, so this is just: store the payload + refresh.
+  setDashboardFilters(filters) {
+    const normalized = normalizeDashboardFilters(filters);
+    Store.setDashboardFilters(normalized);
+    this.refresh();
   },
 
   setDensity(d) {

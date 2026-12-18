@@ -5,6 +5,10 @@ const connRepo  = require('../repositories/connectionRepository');
 const { runQuery } = require('../services/queryRunner');
 const { AppError, ValidationError, NotFoundError } = require('../errors/AppError');
 const adminRepo = require('../repositories/adminRepository');
+const {
+  validateDashboardFilters,
+  applyDashboardFilters,
+} = require('../services/dashboardFilters');
 
 async function auditedRun(actor, action, target, operation) {
   const started = Date.now();
@@ -80,8 +84,12 @@ async function remove(req, res) {
 
 async function runSaved(req, res) {
   const widgetId = req.body?.widget_id;
+  const filters = req.body?.filters;
   if (widgetId !== undefined && require('joi').string().uuid().validate(widgetId).error) {
     throw new ValidationError('Invalid widget ID');
+  }
+  if (Array.isArray(filters) && filters.length && !widgetId) {
+    throw new ValidationError('Dashboard filters require a widget_id');
   }
   const row = widgetId || req.user?.role === 'viewer'
     ? await publication.resolve(req.params.id, widgetId, req.user)
@@ -95,7 +103,13 @@ async function runSaved(req, res) {
     password_encrypted: row.password_encrypted, ssl_enabled: row.ssl_enabled,
   };
 
-  const result = await auditedRun(req.user, 'query.run.saved', req.params.id, () => runQuery(conn, row.sql_text));
+  let effectiveSql = row.sql_text;
+  if (Array.isArray(filters) && filters.length) {
+    validateDashboardFilters(filters);
+    effectiveSql = applyDashboardFilters(row.sql_text, filters, row.type || 'postgres');
+  }
+
+  const result = await auditedRun(req.user, 'query.run.saved', req.params.id, () => runQuery(conn, effectiveSql));
   res.json(result);
 }
 

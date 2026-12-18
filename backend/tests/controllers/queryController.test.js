@@ -1,10 +1,12 @@
 jest.mock('../../src/repositories/queryRepository');
 jest.mock('../../src/repositories/connectionRepository');
 jest.mock('../../src/services/queryRunner');
+jest.mock('../../src/repositories/publicationRepository', () => ({ resolve: jest.fn() }));
 jest.mock('../../src/repositories/adminRepository', () => ({ recordEvent: jest.fn() }));
 
 const queryRepo    = require('../../src/repositories/queryRepository');
 const connRepo     = require('../../src/repositories/connectionRepository');
+const publication  = require('../../src/repositories/publicationRepository');
 const { runQuery } = require('../../src/services/queryRunner');
 const adminRepo = require('../../src/repositories/adminRepository');
 const ctrl         = require('../../src/controllers/queryController');
@@ -170,5 +172,52 @@ describe('runSaved()', () => {
       'SELECT 1'
     );
     expect(res.json.mock.calls[0][0]).toHaveProperty('executionMs');
+  });
+
+  // ── LITA-202: dashboard filters (runtime, pinned-revision only) ────────────
+
+  it('throws ValidationError when filters are sent without a widget_id', async () => {
+    await expect(ctrl.runSaved({
+      params: { id: 'q1' },
+      body: { filters: [{ column: 'region', op: 'eq', values: ['North'] }] },
+      user,
+    }, makeRes())).rejects.toBeInstanceOf(ValidationError);
+  });
+
+  it('applies dashboard filters to the PINNED revision SQL, not the live draft', async () => {
+    const pinned = { ...conn, sql_text: 'SELECT region FROM orders', password_encrypted: null };
+    publication.resolve.mockResolvedValue(pinned);
+    runQuery.mockResolvedValue({ columns: ['region'], rows: [['North']], rowCount: 1 });
+
+    const res = makeRes();
+    const widgetId = '12345678-1234-4234-8234-123456789abc';
+    await ctrl.runSaved({
+      params: { id: 'q1' },
+      body: { widget_id: widgetId, filters: [{ column: 'region', op: 'eq', values: ['North'] }] },
+      user,
+    }, res);
+
+    expect(publication.resolve).toHaveBeenCalledWith('q1', widgetId, user);
+    expect(queryRepo.findWithConnection).not.toHaveBeenCalled();
+    const [, sql] = runQuery.mock.calls[0];
+    expect(sql).toContain('dashboard_filter');
+    expect(sql).toContain('WHERE "region" = \'North\'');
+    expect(res.json.mock.calls[0][0]).toHaveProperty('executionMs');
+  });
+
+  it('ignores dashboard filters for unfiltered widget runs', async () => {
+    const pinned = { ...conn, sql_text: 'SELECT 1', password_encrypted: null };
+    publication.resolve.mockResolvedValue(pinned);
+    runQuery.mockResolvedValue({ columns: ['n'], rows: [[1]], rowCount: 1 });
+
+    const res = makeRes();
+    const widgetId = '12345678-1234-4234-8234-123456789abc';
+    await ctrl.runSaved({
+      params: { id: 'q1' },
+      body: { widget_id: widgetId },
+      user,
+    }, res);
+
+    expect(runQuery).toHaveBeenCalledWith(expect.anything(), 'SELECT 1');
   });
 });
