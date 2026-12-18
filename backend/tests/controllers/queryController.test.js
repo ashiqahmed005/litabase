@@ -1,14 +1,19 @@
 jest.mock('../../src/repositories/queryRepository');
 jest.mock('../../src/repositories/connectionRepository');
 jest.mock('../../src/services/queryRunner');
+jest.mock('../../src/repositories/adminRepository', () => ({ recordEvent: jest.fn() }));
 
 const queryRepo    = require('../../src/repositories/queryRepository');
 const connRepo     = require('../../src/repositories/connectionRepository');
 const { runQuery } = require('../../src/services/queryRunner');
+const adminRepo = require('../../src/repositories/adminRepository');
 const ctrl         = require('../../src/controllers/queryController');
 const { ValidationError, NotFoundError } = require('../../src/errors/AppError');
 
-beforeEach(() => jest.clearAllMocks());
+beforeEach(() => {
+  jest.clearAllMocks();
+  adminRepo.recordEvent.mockResolvedValue(undefined);
+});
 
 function makeRes() {
   const res = { json: jest.fn(), status: jest.fn() };
@@ -61,10 +66,37 @@ describe('runAdHoc()', () => {
     runQuery.mockResolvedValue({ columns: ['n'], rows: [[1]], rowCount: 1 });
 
     const res = makeRes();
-    await ctrl.runAdHoc({ body: { connection_id: 'c1', sql: 'SELECT 1' } }, res);
+    await ctrl.runAdHoc({ body: { connection_id: 'c1', sql: 'SELECT 1' }, user }, res);
 
     expect(runQuery).toHaveBeenCalledWith(conn, 'SELECT 1');
     expect(res.json.mock.calls[0][0]).toHaveProperty('executionMs');
+    expect(res.json.mock.calls[0][0]).toMatchObject({columns:['n'],rows:[[1]],rowCount:1});
+    expect(adminRepo.recordEvent).toHaveBeenCalledWith('u1','query.run.adhoc','c1',expect.stringContaining('"outcome":"success"'));
+    expect(JSON.stringify(adminRepo.recordEvent.mock.calls)).not.toMatch(/SELECT 1|rows|password|localhost/);
+  });
+
+  it('audits failure without exposing SQL/error text and preserves the query error', async () => {
+    connRepo.findById.mockResolvedValue(conn);
+    runQuery.mockRejectedValue(new Error('secret SELECT password FROM users'));
+    const req={body:{connection_id:'c1',sql:'secret SELECT password FROM users'},user};
+    await expect(ctrl.runAdHoc(req,makeRes())).rejects.toThrow('secret SELECT password FROM users');
+    expect(adminRepo.recordEvent).toHaveBeenCalledWith('u1','query.run.adhoc','c1',expect.stringContaining('"outcome":"failure"'));
+    expect(JSON.stringify(adminRepo.recordEvent.mock.calls)).not.toMatch(/secret|password|users/);
+  });
+
+  it('fails closed without returning results when audit storage is unavailable', async () => {
+    connRepo.findById.mockResolvedValue(conn);
+    runQuery.mockResolvedValue({ columns: ['n'], rows: [[1]], rowCount: 1 });
+    adminRepo.recordEvent.mockRejectedValue(new Error('metadata password=secret'));
+    const errorLog = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const res = makeRes();
+
+    await expect(ctrl.runAdHoc({ body: { connection_id: 'c1', sql: 'SELECT 1' }, user }, res))
+      .rejects.toMatchObject({statusCode:503, message:'Unable to record query audit event'});
+
+    expect(res.json).not.toHaveBeenCalled();
+    expect(JSON.stringify(adminRepo.recordEvent.mock.calls)).not.toContain('secret');
+    errorLog.mockRestore();
   });
 });
 

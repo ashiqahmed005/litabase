@@ -43,7 +43,7 @@ async function run(req, res) {
   if (!schedule) throw new NotFoundError('Schedule not found');
 
   if (!await scheduleRepo.canDeliver(schedule, undefined, {allowPaused:true})) throw new ForbiddenError();
-  scheduler.runSchedule(schedule, {manual:true}); // fire-and-forget — don't await
+  scheduler.runSchedule(schedule, {manual:true, actorId:req.user.id}); // fire-and-forget — don't await
   res.json({ success: true, message: 'Schedule queued for delivery checks' });
 }
 

@@ -2,6 +2,24 @@ const cron         = require('node-cron');
 const scheduleRepo = require('../repositories/scheduleRepository');
 const { runQuery } = require('./queryRunner');
 const { sendReport, resultsToCsv } = require('./emailer');
+const adminRepo = require('../repositories/adminRepository');
+const { AppError } = require('../errors/AppError');
+
+async function auditScheduledQuery(schedule, widget, actorId, operation) {
+  const started = Date.now();
+  let outcome = 'success'; let result;
+  try { result = await operation(); return result; }
+  catch (error) { outcome = 'failure'; throw error; }
+  finally {
+    try {
+      await adminRepo.recordEvent(actorId ?? schedule.created_by, 'query.run.scheduled', widget.widget_id ?? widget.id,
+        JSON.stringify({ outcome, duration_ms: Date.now() - started, ...(result ? { row_count: result.rowCount } : {}) }));
+    } catch (error) {
+      console.error('Audit event write failed');
+      throw new AppError('Unable to record scheduled query audit event', 503);
+    }
+  }
+}
 
 // scheduleId (string) → node-cron Task
 const activeTasks = new Map();
@@ -57,7 +75,7 @@ function stopSchedule(scheduleId) {
   }
 }
 
-async function runSchedule(schedule, {manual = false, scheduledFor} = {}) {
+async function runSchedule(schedule, {manual = false, scheduledFor, actorId} = {}) {
   console.log(`Scheduler: running "${schedule.name}"`);
   try {
     const deliveryOptions = manual ? {allowPaused:true} : {};
@@ -77,11 +95,12 @@ async function runSchedule(schedule, {manual = false, scheduledFor} = {}) {
       if (!await scheduleRepo.canDeliver(schedule, widgets, deliveryOptions)) return;
       const label = widget.title || widget.query_name;
       try {
-        const result = await runQuery(widget, widget.sql_text, { ownerId: schedule.created_by, lane:'scheduled' });
+        const result = await auditScheduledQuery(schedule, widget, manual ? actorId : schedule.created_by,
+          () => runQuery(widget, widget.sql_text, { ownerId: schedule.created_by, lane:'scheduled' }));
         htmlBody  += buildHtmlTable(label, result);
         csvParts.push(resultsToCsv([`# ${label}`], []), resultsToCsv(result.columns, result.rows), '');
       } catch (error) {
-        throw new Error(`Scheduled widget query failed (${widget.id}): ${error.message}`);
+        throw new Error(`Scheduled widget query failed (${widget.widget_id ?? widget.id}): ${error.message}`);
       }
     }
 

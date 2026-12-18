@@ -36,6 +36,12 @@ it('records invitation revocation in the same transaction', async () => {
     ['admin','revoke invitation','member@example.org','']);
   expect(client.query).toHaveBeenLastCalledWith('COMMIT');
 });
+it('records query audit metadata with parameterized values and permits a system actor', async () => {
+  await admin.recordEvent(null,'query.run.scheduled','widget-1','{"outcome":"success"}');
+  expect(db.query).toHaveBeenCalledWith(
+    'INSERT INTO admin_events(actor,action,target,detail) VALUES($1,$2,$3,$4)',
+    [null,'query.run.scheduled','widget-1','{"outcome":"success"}']);
+});
 it('projects only overview fields and limits audit history', async () => {
   db.query.mockResolvedValue({rows:[]});
   expect(await admin.overview()).toEqual({accounts:[],invites:[],resources:[],grants:[],events:[]});

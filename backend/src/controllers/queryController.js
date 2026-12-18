@@ -3,7 +3,33 @@ const { ConflictError } = require('../errors/AppError');
 const queryRepo = require('../repositories/queryRepository');
 const connRepo  = require('../repositories/connectionRepository');
 const { runQuery } = require('../services/queryRunner');
-const { ValidationError, NotFoundError } = require('../errors/AppError');
+const { AppError, ValidationError, NotFoundError } = require('../errors/AppError');
+const adminRepo = require('../repositories/adminRepository');
+
+async function auditedRun(actor, action, target, operation) {
+  const started = Date.now();
+  let durationMs;
+  let outcome = 'success';
+  let result;
+  try {
+    result = await operation();
+  } catch (error) {
+    outcome = 'failure';
+    throw error;
+  } finally {
+    durationMs = Date.now() - started;
+    // Fail closed if audit storage is unavailable. Never log SQL, source details,
+    // database error text or results.
+    try {
+      await adminRepo.recordEvent(actor?.id, action, target,
+        JSON.stringify({ outcome, duration_ms: durationMs, ...(result ? { row_count: result.rowCount } : {}) }));
+    } catch (error) {
+      console.error('Audit event write failed');
+      throw new AppError('Unable to record query audit event', 503);
+    }
+  }
+  return { ...result, executionMs: durationMs };
+}
 
 async function list(req, res) {
   res.json(await queryRepo.findAll(req.user));
@@ -22,9 +48,8 @@ async function runAdHoc(req, res) {
   const conn = await connRepo.findById(connection_id);
   if (!conn) throw new NotFoundError('Connection not found');
 
-  const start = Date.now();
-  const result = await runQuery(conn, sql);
-  res.json({ ...result, executionMs: Date.now() - start });
+  const result = await auditedRun(req.user, 'query.run.adhoc', connection_id, () => runQuery(conn, sql));
+  res.json(result);
 }
 
 async function create(req, res) {
@@ -70,9 +95,8 @@ async function runSaved(req, res) {
     password_encrypted: row.password_encrypted, ssl_enabled: row.ssl_enabled,
   };
 
-  const start = Date.now();
-  const result = await runQuery(conn, row.sql_text);
-  res.json({ ...result, executionMs: Date.now() - start });
+  const result = await auditedRun(req.user, 'query.run.saved', req.params.id, () => runQuery(conn, row.sql_text));
+  res.json(result);
 }
 
 module.exports = { list, findOne, runAdHoc, create, update, remove, runSaved };

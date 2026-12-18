@@ -36,7 +36,7 @@ async function query(text, params) {
 }
 
 // Append new files in order. Never edit a migration after release.
-const migrations = ['schema.sql', 'migrations/002-delivery.sql', 'migrations/003-setup.sql', 'migrations/004-schedule-idempotency.sql'];
+const migrations = ['schema.sql', 'migrations/002-delivery.sql', 'migrations/003-setup.sql', 'migrations/004-schedule-idempotency.sql', 'migrations/005-audit-actor-nullable.sql'];
 
 async function applyMigrations(client, verifyOnly = false) {
   if (!verifyOnly) await client.query(`CREATE TABLE IF NOT EXISTS litabase_migrations (

@@ -1,0 +1,1 @@
+ALTER TABLE admin_events ALTER COLUMN actor DROP NOT NULL;
