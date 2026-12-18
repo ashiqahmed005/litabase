@@ -1,4 +1,5 @@
 const db = require('../db');
+const { ConflictError } = require('../errors/AppError');
 
 async function findByEmail(email) {
   const { rows } = await db.query('SELECT * FROM users WHERE email = $1', [email]);
@@ -71,25 +72,25 @@ async function invite(email, role, digest, client) {
   );
 }
 
-async function grant(userId, resource, id, enabled) {
+async function grant(userId, resource, id, enabled, client, dashboardSnapshot) {
   const [table, column] = resource === 'delivery' ? ['delivery_grants', 'dashboard_id']
     : resource === 'dashboard' ? ['dashboard_grants', 'dashboard_id']
       : ['connection_grants', 'connection_id'];
-  const client = await db.pool.connect();
-  try {
-    await client.query('BEGIN');
-    if (resource === 'dashboard' || resource === 'delivery') {
-      const dashboard = await client.query('SELECT id FROM dashboards WHERE id=$1 FOR UPDATE', [id]);
-      if (!dashboard.rowCount) throw Object.assign(new Error('Dashboard not found'), { statusCode: 404 });
+  if (!client) throw new TypeError('An administrative transaction client is required');
+  if (resource === 'dashboard' || resource === 'delivery') {
+    const dashboard = await client.query(`SELECT d.id,
+      md5(COALESCE((SELECT string_agg(w.id::text || ':' || w.query_id::text || ':' || COALESCE(w.revision_id::text,'NULL'), ',' ORDER BY w.id)
+        FROM widgets w WHERE w.dashboard_id=d.id),'')) AS share_snapshot
+      FROM dashboards d WHERE d.id=$1 FOR UPDATE`, [id]);
+    if (!dashboard.rowCount) throw Object.assign(new Error('Dashboard not found'), { statusCode: 404 });
+    if (resource === 'dashboard' && enabled &&
+        (!dashboardSnapshot || dashboard.rows[0].share_snapshot !== dashboardSnapshot)) {
+      throw new ConflictError('Dashboard changed since it was reviewed. Review the current dashboard and grant access again.');
     }
-    await client.query(enabled
-      ? `INSERT INTO ${table}(user_id,${column}) VALUES($1,$2) ON CONFLICT DO NOTHING`
-      : `DELETE FROM ${table} WHERE user_id=$1 AND ${column}=$2`, [userId, id]);
-    await client.query('COMMIT');
-  } catch (error) {
-    await client.query('ROLLBACK');
-    throw error;
-  } finally { client.release(); }
+  }
+  await client.query(enabled
+    ? `INSERT INTO ${table}(user_id,${column}) VALUES($1,$2) ON CONFLICT DO NOTHING`
+    : `DELETE FROM ${table} WHERE user_id=$1 AND ${column}=$2`, [userId, id]);
 }
 
 Object.assign(module.exports, { register, invite, grant });

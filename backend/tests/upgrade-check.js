@@ -51,10 +51,12 @@ async function check() {
     const roster = (await get('admin', admin).expect(200)).body;
     assert.equal(roster.grants.length, 0);
     assert.deepEqual(roster.resources.map(r => r.id).sort(), [source, dash].sort());
+    const shareSnapshot = (await get('dashboards/' + dash, admin).expect(200)).body.share_snapshot;
     for (const { resource, id } of roster.resources) {
       const role = resource === 'dashboard' ? 'viewer' : 'editor';
       await request(app).put('/api/auth/grants').set('Authorization', 'Bearer ' + admin)
-        .send({email: role + '@example.org', resource, id, enabled: true}).expect(204);
+        .send({email: role + '@example.org', resource, id, enabled: true,
+          ...(resource === 'dashboard' ? {dashboard_snapshot:shareSnapshot} : {})}).expect(204);
     }
     await db.migrate();
     assert.equal(await id('SELECT revision_id AS id FROM widgets'), pinned);

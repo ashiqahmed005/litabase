@@ -46,6 +46,15 @@ it('rejects a second tab that submitted a different source', async () => {
     .rejects.toMatchObject({statusCode:409});
 });
 
+it('resumes the saved source when the identical request omits false ssl_enabled', async () => {
+  const saved = {type:'postgres',name:'Shop',database_name:'shop',username:undefined,
+    host:undefined,port:undefined,ssl_enabled:false,password_encrypted:null};
+  db.query.mockResolvedValueOnce(result(step)).mockResolvedValueOnce(result(saved));
+  await setup.connect({user,body:{...body,source:{...source,password:''}}},res);
+  expect(res.json).toHaveBeenCalledWith(step);
+  expect(admin.change).toHaveBeenCalledTimes(1);
+});
+
 it('handles missing databases, login failures and empty schemas before granting access', async () => {
   await expect(setup.connect({user,body:{source:{}}},res)).rejects.toThrow('database name');
   runner.listTables.mockRejectedValueOnce(new Error('private')).mockResolvedValueOnce([]);

@@ -63,7 +63,10 @@ async function findWithWidgets(id, user) {
   const args = access ? [id, user.id] : [id];
   const admin = user?.role === 'admin';
   const [dashResult, widgetResult] = await Promise.all([
-    db.query(`SELECT d.* FROM dashboards d WHERE d.id = $1 ${access ? 'AND ' + access : ''}`, args),
+    db.query(`SELECT d.*,
+       md5(COALESCE((SELECT string_agg(w.id::text || ':' || w.query_id::text || ':' || COALESCE(w.revision_id::text,'NULL'), ',' ORDER BY w.id)
+         FROM widgets w WHERE w.dashboard_id=d.id),'')) AS share_snapshot
+       FROM dashboards d WHERE d.id = $1 ${access ? 'AND ' + access : ''}`, args),
     db.query(
       `SELECT w.*, q.name AS query_name${user?.role === 'admin' ? ', q.sql_text, q.connection_id, c.type AS connection_type' : ''}
        FROM widgets w JOIN dashboards d ON d.id=w.dashboard_id

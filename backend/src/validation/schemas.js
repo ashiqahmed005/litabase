@@ -19,6 +19,7 @@ const grant = Joi.object({
   resource: Joi.string().valid('dashboard', 'connection', 'delivery').required(),
   id: uuid.required(),
   enabled: Joi.boolean().required(),
+  dashboard_snapshot: Joi.string().hex().length(32),
 }).required();
 const register = Joi.object({
   code: Joi.string().max(256),

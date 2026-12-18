@@ -248,7 +248,7 @@ async function runMysql(connection, sqlText, signal, values) {
     connectTimeout: 5000,
   };
   const conn = await mysql.createConnection(config);
-  if (signal.aborted) { conn.destroy(); signal.throwIfAborted(); }
+  if (signal.aborted) { destroyMysqlTransport(conn); signal.throwIfAborted(); }
   try {
     const [rows, fields] = await interruptible(signal, async () => {
       await startMysqlRead(conn);
@@ -258,7 +258,7 @@ async function runMysql(connection, sqlText, signal, values) {
       const control = await mysql.createConnection({ ...config, connectTimeout: 2000 });
       let closed = false;
       const close = () => {
-        if (!closed) control.destroy();
+        if (!closed) destroyMysqlTransport(control);
         closed = true;
       };
       stop.addEventListener('abort', close, { once: true });
@@ -269,11 +269,17 @@ async function runMysql(connection, sqlText, signal, values) {
         stop.removeEventListener('abort', close);
         close();
       }
-    }, () => conn.destroy());
+    }, () => destroyMysqlTransport(conn));
     return formatResult(fields, rows);
   } finally {
     if (!signal.aborted) await conn.end();
   }
+}
+
+function destroyMysqlTransport(connection) {
+  const stream = connection.connection?.stream;
+  if (stream?.destroy) stream.destroy();
+  else connection.destroy();
 }
 
 async function runSqlite(connection, sqlText, signal) {

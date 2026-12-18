@@ -10,7 +10,7 @@ const cron         = require('node-cron');
 const scheduleRepo = require('../../src/repositories/scheduleRepository');
 const { runQuery } = require('../../src/services/queryRunner');
 const { sendReport } = require('../../src/services/emailer');
-const { loadAndStartAll, startSchedule, stopSchedule, runSchedule } = require('../../src/services/scheduler');
+const { loadAndStartAll, startSchedule, stopSchedule, refreshSchedule, runSchedule } = require('../../src/services/scheduler');
 
 const mockTask = { stop: jest.fn() };
 
@@ -63,6 +63,27 @@ describe('startSchedule()', () => {
     startSchedule({ id: 'bad', cron_expression: 'not-a-cron', name: 'B' });
     expect(cron.schedule).not.toHaveBeenCalled();
   });
+
+  it('refreshes from the current database row instead of a stale update response', async () => {
+    const current = {id:'same',cron_expression:'0 10 * * *',name:'Current',is_active:true};
+    scheduleRepo.findById.mockResolvedValue(current);
+    await refreshSchedule('same');
+    expect(scheduleRepo.findById).toHaveBeenCalledWith('same');
+    expect(cron.schedule).toHaveBeenCalledWith(current.cron_expression,expect.any(Function));
+  });
+
+  it('discards an older database refresh that completes after a newer one', async () => {
+    let finishOld;
+    scheduleRepo.findById.mockReturnValueOnce(new Promise(resolve => { finishOld = resolve; }));
+    const oldRefresh = refreshSchedule('racing');
+    const current = {id:'racing',cron_expression:'0 10 * * *',name:'Current',is_active:true};
+    scheduleRepo.findById.mockResolvedValueOnce(current);
+    await refreshSchedule('racing');
+    finishOld({...current,cron_expression:'0 9 * * *',name:'Stale'});
+    await oldRefresh;
+    expect(cron.schedule).toHaveBeenCalledTimes(1);
+    expect(cron.schedule).toHaveBeenCalledWith(current.cron_expression,expect.any(Function));
+  });
 });
 
 // ─── stopSchedule ─────────────────────────────────────────────────────────────
@@ -103,7 +124,7 @@ describe('runSchedule()', () => {
     runQuery.mockResolvedValue({ columns: [], rows: [] });
     await runSchedule(sched);
     expect(sendReport).not.toHaveBeenCalled();
-    expect(scheduleRepo.canDeliver).toHaveBeenLastCalledWith(sched, [widget]);
+    expect(scheduleRepo.canDeliver).toHaveBeenLastCalledWith(sched, [widget], {});
     expect(scheduleRepo.markLastRun).not.toHaveBeenCalled();
   });
 
@@ -129,7 +150,7 @@ describe('runSchedule()', () => {
     expect(call.subject).toBe('Report: Weekly Report');
   });
 
-  it('continues with remaining widgets when one query fails', async () => {
+  it('withholds the entire report when any widget query fails', async () => {
     const w2 = { ...widget, id: 'w2', title: 'Errors' };
     scheduleRepo.findWidgetsForDashboard.mockResolvedValue([widget, w2]);
     runQuery
@@ -138,8 +159,9 @@ describe('runSchedule()', () => {
 
     await runSchedule(sched);
 
-    expect(runQuery).toHaveBeenCalledTimes(2);
-    expect(sendReport).toHaveBeenCalledTimes(1); // still sends the report
+    expect(runQuery).toHaveBeenCalledTimes(1);
+    expect(sendReport).not.toHaveBeenCalled();
+    expect(scheduleRepo.markLastRun).not.toHaveBeenCalled();
   });
 
   it('HTML-escapes the dashboard name against XSS', async () => {
@@ -223,8 +245,8 @@ it('stops before the next widget if the original delivery inputs become stale', 
   await runSchedule(schedule);
 
   expect(runQuery).toHaveBeenCalledTimes(1);
-  expect(runQuery).toHaveBeenCalledWith(widget, 'SELECT 1', { ownerId: schedule.created_by });
-  expect(scheduleRepo.canDeliver).toHaveBeenLastCalledWith(schedule, widgets);
+  expect(runQuery).toHaveBeenCalledWith(widget, 'SELECT 1', { ownerId: schedule.created_by, lane:'scheduled' });
+  expect(scheduleRepo.canDeliver).toHaveBeenLastCalledWith(schedule, widgets, {});
   expect(sendReport).not.toHaveBeenCalled();
   expect(scheduleRepo.markLastRun).not.toHaveBeenCalled();
 });

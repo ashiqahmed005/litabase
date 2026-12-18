@@ -13,6 +13,21 @@ it('limits each user independently and releases capacity on completion', async (
   expect(await request('a', () => 3)).toBe(3);
 });
 
+it('reserves scheduled query slots independently of interactive per-user slots', async () => {
+  let release;
+  const blocked = new Promise(resolve => { release = resolve; });
+  const interactive = bindRequest({user:{id:'owner'}}, new EventEmitter(),
+    () => execute(() => blocked));
+  const interactive2 = bindRequest({user:{id:'owner'}}, new EventEmitter(),
+    () => execute(() => blocked));
+  const pending = [interactive, interactive2];
+  await expect(bindRequest({user:{id:'owner'}}, new EventEmitter(), () => execute(() => 1)))
+    .rejects.toMatchObject({statusCode:429});
+  await expect(execute(() => 2, {ownerId:'owner',lane:'scheduled'})).resolves.toBe(2);
+  release();
+  await Promise.all(pending);
+});
+
 it('cancels work on premature socket close', async () => {
   const response = new EventEmitter();
   const result = bindRequest({user:{id:'viewer'}}, response, () => execute(signal =>
@@ -48,19 +63,27 @@ it('rejects an already cancelled request without starting work and releases the 
 it('caps total active queries across unrelated owners and recovers after a failure', async () => {
   let settle;
   const gate = new Promise(resolve => { settle = resolve; });
-  const pending = Array.from({ length: 16 }, (_, i) => execute(async () => {
+  let settleScheduled;
+  const scheduledGate = new Promise(resolve => { settleScheduled = resolve; });
+  const pending = Array.from({ length: 14 }, (_, i) => execute(async () => {
     await gate;
     if (i === 0) throw new Error('query failed');
     return i;
   }, { ownerId: 'owner-' + i }));
+  const scheduled = Array.from({length:2}, (_, i) => execute(() => scheduledGate,
+    {ownerId:'scheduled-' + i,lane:'scheduled'}));
   const results = Promise.allSettled(pending);
+  const scheduledResults = Promise.allSettled(scheduled);
   const work = jest.fn(() => 'new query');
   try {
     await expect(execute(work, { ownerId: 'extra' })).rejects.toMatchObject({ statusCode: 429 });
     expect(work).not.toHaveBeenCalled();
+    await expect(execute(work,{ownerId:'scheduled-extra',lane:'scheduled'}))
+      .rejects.toMatchObject({statusCode:429});
   } finally {
     settle();
-    await results;
+    settleScheduled();
+    await Promise.all([results,scheduledResults]);
   }
   expect((await results)[0]).toMatchObject({ status: 'rejected', reason: expect.any(Error) });
   await expect(execute(work, { ownerId: 'extra' })).resolves.toBe('new query');

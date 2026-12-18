@@ -3,7 +3,10 @@ const { AppError } = require('../errors/AppError');
 
 const scope = new AsyncLocalStorage();
 const active = new Map();
-let total = 0;
+const INTERACTIVE_TOTAL_LIMIT = 14;
+const SCHEDULED_TOTAL_LIMIT = 2;
+let interactiveTotal = 0;
+let scheduledTotal = 0;
 
 function bindRequest(req, res, next) {
   const controller = new AbortController();
@@ -16,15 +19,21 @@ function bindRequest(req, res, next) {
 async function execute(work, options = {}) {
   const request = scope.getStore();
   const user = request?.user ?? options.ownerId ?? 'background';
+  const lane = options.lane === 'scheduled' ? 'scheduled' : 'interactive';
+  const key = `${lane}:${user}`;
   const client = options.signal ?? request?.signal;
-  const count = active.get(user) || 0;
-  if (count >= 2 || total >= 16) throw new AppError('Query capacity reached. Try again shortly.', 429);
+  const count = active.get(key) || 0;
+  if (count >= 2 || (lane === 'scheduled' ? scheduledTotal >= SCHEDULED_TOTAL_LIMIT
+    : interactiveTotal >= INTERACTIVE_TOTAL_LIMIT)) {
+    throw new AppError('Query capacity reached. Try again shortly.', 429);
+  }
   const controller = new AbortController();
   const cancel = () => controller.abort(new AppError('Query cancelled', 499));
   const timeout = setTimeout(() => controller.abort(new AppError('Query timed out', 504)), options.timeoutMs ?? 30000);
   client?.addEventListener('abort', cancel, { once: true });
-  active.set(user, count + 1);
-  total++;
+  active.set(key, count + 1);
+  if (lane === 'scheduled') scheduledTotal++;
+  else interactiveTotal++;
   try {
     if (client?.aborted) cancel();
     controller.signal.throwIfAborted();
@@ -38,10 +47,11 @@ async function execute(work, options = {}) {
   } finally {
     clearTimeout(timeout);
     client?.removeEventListener('abort', cancel);
-    total--;
-    const remaining = active.get(user) - 1;
-    if (remaining) active.set(user, remaining);
-    else active.delete(user);
+    if (lane === 'scheduled') scheduledTotal--;
+    else interactiveTotal--;
+    const remaining = active.get(key) - 1;
+    if (remaining) active.set(key, remaining);
+    else active.delete(key);
   }
 }
 

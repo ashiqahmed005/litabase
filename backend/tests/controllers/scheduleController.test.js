@@ -76,15 +76,13 @@ describe('update()', () => {
   it('starts the schedule when is_active is true', async () => {
     scheduleRepo.update.mockResolvedValue({ ...sched, is_active: true });
     await ctrl.update({ params: { id: 's1' }, body: {} }, makeRes());
-    expect(scheduler.startSchedule).toHaveBeenCalled();
-    expect(scheduler.stopSchedule).not.toHaveBeenCalled();
+    expect(scheduler.refreshSchedule).toHaveBeenCalledWith('s1');
   });
 
   it('stops the schedule when is_active is false', async () => {
     scheduleRepo.update.mockResolvedValue({ ...sched, is_active: false });
     await ctrl.update({ params: { id: 's1' }, body: { is_active: false } }, makeRes());
-    expect(scheduler.stopSchedule).toHaveBeenCalledWith('s1');
-    expect(scheduler.startSchedule).not.toHaveBeenCalled();
+    expect(scheduler.refreshSchedule).toHaveBeenCalledWith('s1');
   });
 });
 
@@ -111,7 +109,17 @@ describe('run()', () => {
     scheduleRepo.canDeliver.mockResolvedValue(true);
     const res = makeRes();
     await ctrl.run({ params: { id: 's1' } }, res);
-    expect(scheduler.runSchedule).toHaveBeenCalledWith(sched);
+    expect(scheduleRepo.canDeliver).toHaveBeenCalledWith(sched, undefined, {allowPaused:true});
+    expect(scheduler.runSchedule).toHaveBeenCalledWith(sched, {manual:true});
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: true }));
+  });
+
+  it('permits a one-off run for a paused schedule when delivery access is still valid', async () => {
+    const paused = {...sched,is_active:false};
+    scheduleRepo.findById.mockResolvedValue(paused);
+    scheduleRepo.canDeliver.mockResolvedValue(true);
+    const res = makeRes();
+    await ctrl.run({params:{id:'s1'},user},res);
+    expect(scheduler.runSchedule).toHaveBeenCalledWith(paused,{manual:true});
   });
 });

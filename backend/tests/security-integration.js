@@ -57,8 +57,13 @@ async function verify(port, password, cert) {
     // Issuing the next invitation must prune expired records.
     const viewer = await invited('viewer');
     const editor = await invited('editor');
-    const grant = (role, resource, id, enabled) => api('put', 'auth/grants', admin)
-      .send({ email: role + '@example.org', resource, id, enabled }).expect(204);
+    const grant = async (role, resource, id, enabled) => {
+      const body = { email: role + '@example.org', resource, id, enabled };
+      if (resource === 'dashboard' && enabled) {
+        body.dashboard_snapshot = (await api('get', 'dashboards/' + id, admin).expect(200)).body.share_snapshot;
+      }
+      return api('put', 'auth/grants', admin).send(body).expect(204);
+    };
 
     await db.query(`CREATE ROLE reader LOGIN PASSWORD '${password}'`);
     const source = { name: 'sample', type: 'postgres', host: '127.0.0.1', port,

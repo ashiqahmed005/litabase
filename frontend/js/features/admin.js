@@ -71,9 +71,16 @@ function grants(user) {
   const items = resources.map(item => {
     const resource = item.resource;
     const enabled = snapshot.grants.some(g => g.user_id === user.id && g.id === item.id && g.resource === resource);
-    return row(item.name, enabled ? 'Granted' : 'No access', button(enabled ? 'Revoke' : 'Grant', () => {
+    return row(item.name, enabled ? 'Granted' : 'No access', button(enabled ? 'Revoke' : 'Grant', async () => {
       Modal.close();
-      change(() => Http.put('/auth/grants', { email:user.email, resource, id:item.id, enabled:!enabled }));
+      change(async () => {
+        const grant = { email:user.email, resource, id:item.id, enabled:!enabled };
+        if (resource === 'dashboard' && !enabled) {
+          const dashboard = await Http.get('/dashboards/' + encodeURIComponent(item.id));
+          grant.dashboard_snapshot = dashboard.share_snapshot;
+        }
+        return Http.put('/auth/grants', grant);
+      });
     }, enabled ? 'danger' : 'primary'));
   });
   Modal.open('Access for ' + user.email, h('div', {class:'form'},

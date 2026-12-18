@@ -49,6 +49,6 @@ it('does not pick an arbitrary published revision when the widget is ambiguous',
 });
 it('binds publication to the dashboard, widget and reviewed prior revision', async () => {
   client.query.mockResolvedValue({rows:[]});
-  expect(await publication.publish('d','w','next','prior',client)).toBeUndefined();
-  expect(client.query).toHaveBeenCalledWith(expect.stringContaining('w.revision_id=$4'),['d','w','next','prior']);
+  expect(await publication.publish('d','w','next','prior',client,'u')).toBeUndefined();
+  expect(client.query).toHaveBeenCalledWith(expect.stringContaining('w.revision_id=$4'),['d','w','next','prior','u']);
 });

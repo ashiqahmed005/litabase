@@ -19,6 +19,10 @@ beforeEach(() => {
   const authorize = scheduleRepo.canDeliver ?? scheduleRepo.hasAdminOwner;
   authorize.mockResolvedValue(true);
   scheduleRepo.findWidgetsForDashboard.mockResolvedValue([]);
+  scheduleRepo.findById.mockImplementation(async id => ({
+    id, is_active:true, created_by:'owner', dashboard_id:'dashboard', name:'Real cron integration',
+    cron_expression:'* * * * * *', recipients:['sink@example.test'], dashboard_name:'Dashboard',
+  }));
   sendReport.mockResolvedValue(undefined);
 });
 

@@ -87,12 +87,12 @@ async function markLastRun(id) {
   await db.query('UPDATE schedules SET last_run_at = NOW() WHERE id = $1', [id]);
 }
 
-async function canDeliver(schedule, widgets) {
+async function canDeliver(schedule, widgets, { allowPaused = false } = {}) {
   const inputs = widgets ? JSON.stringify(widgets.map(w => w.delivery_input)) : null;
   const { rows } = await db.query(
     `SELECT 1 FROM schedules s JOIN authorized_delivery a
        ON a.user_id=s.created_by AND a.dashboard_id=s.dashboard_id
-     WHERE s.id=$1 AND s.dashboard_id=$2 AND s.is_active AND s.created_by=$6
+     WHERE s.id=$1 AND s.dashboard_id=$2 AND ($8 OR s.is_active) AND s.created_by=$6
        AND s.recipients=$3 AND s.cron_expression=$4 AND s.name=$5 AND s.created_by=$6
        AND ($7::jsonb IS NULL OR $7::jsonb = (
          SELECT COALESCE(jsonb_agg(${deliveryInput} ORDER BY w.id), '[]'::jsonb)
@@ -100,7 +100,7 @@ async function canDeliver(schedule, widgets) {
          JOIN connections c ON c.id=q.connection_id
          WHERE w.dashboard_id=s.dashboard_id
        ))`,
-    [schedule.id, schedule.dashboard_id, schedule.recipients, schedule.cron_expression, schedule.name, schedule.created_by, inputs]);
+    [schedule.id, schedule.dashboard_id, schedule.recipients, schedule.cron_expression, schedule.name, schedule.created_by, inputs, allowPaused]);
   return rows.length > 0;
 }
 

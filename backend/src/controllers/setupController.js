@@ -40,7 +40,8 @@ async function connect(req, res) {
       const { rows } = await client.query('SELECT * FROM connections WHERE id=$1 FOR SHARE', [current.connection_id]);
       const existing = rows[0];
       const same = existing && ['name','type','host','port','database_name','username','ssl_enabled']
-        .every(key => (existing[key] ?? null) === (key === 'name' ? project : (candidate[key] ?? null)))
+        .every(key => (existing[key] ?? null) === (key === 'name' ? project :
+          key === 'ssl_enabled' ? !!candidate.ssl_enabled : (candidate[key] ?? null)))
         && (existing.password_encrypted ? decrypt(existing.password_encrypted) : '') === (source?.password || '');
       if (!same) throw new ConflictError('Another setup session saved a different source. Reopen setup.');
       return current;
