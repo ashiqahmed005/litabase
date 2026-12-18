@@ -375,6 +375,15 @@ async function testMysql() {
     const source = { type: 'mysql', host: '127.0.0.1', port, username: 'reader', database_name: 'shop',
       password_encrypted: require('../src/services/crypto').encrypt(password) };
     assert.deepEqual((await runQuery(source, 'SELECT 42')).rows, [[42]]);
+    docker('exec',id,...client,"CREATE TABLE shop.filter_fixture (region VARCHAR(128)); INSERT INTO shop.filter_fixture VALUES ('North'), ('South')");
+    const { applyDashboardFilters } = require('../src/services/dashboardFilters');
+    const hostile = "North\\' OR '1'='1";
+    const filtered = applyDashboardFilters('SELECT region FROM filter_fixture', [
+      { column: 'region', op: 'eq', values: [hostile] },
+    ], 'mysql');
+    assert.doesNotMatch(filtered.sql, /North/);
+    assert.deepEqual(filtered.values, [hostile]);
+    assert.deepEqual((await runQuery(source, filtered.sql, { values: filtered.values })).rows, []);
     const capped = await runQuery(source,
       'SELECT 1 AS n FROM information_schema.columns a CROSS JOIN information_schema.columns b LIMIT 5001');
     assert.equal(capped.rows.length, 5000);

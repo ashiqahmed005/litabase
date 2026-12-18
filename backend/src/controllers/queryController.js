@@ -8,6 +8,7 @@ const adminRepo = require('../repositories/adminRepository');
 const {
   validateDashboardFilters,
   applyDashboardFilters,
+  dashboardColumnsSql,
 } = require('../services/dashboardFilters');
 
 async function auditedRun(actor, action, target, operation) {
@@ -103,13 +104,27 @@ async function runSaved(req, res) {
     password_encrypted: row.password_encrypted, ssl_enabled: row.ssl_enabled,
   };
 
-  let effectiveSql = row.sql_text;
-  if (Array.isArray(filters) && filters.length) {
-    validateDashboardFilters(filters);
-    effectiveSql = applyDashboardFilters(row.sql_text, filters, row.type || 'postgres');
-  }
-
-  const result = await auditedRun(req.user, 'query.run.saved', req.params.id, () => runQuery(conn, effectiveSql));
+  const result = await auditedRun(req.user, 'query.run.saved', req.params.id, async () => {
+    let effectiveSql = row.sql_text;
+    let effectiveValues = [];
+    if (Array.isArray(filters) && filters.length) {
+      const validFilters = validateDashboardFilters(filters);
+      // Inspect the output columns from this pinned revision. A dashboard-level
+      // filter should affect compatible widgets and let unrelated widgets
+      // refresh normally, rather than failing on an unknown result column.
+      const metadata = await runQuery(conn, dashboardColumnsSql(row.sql_text));
+      const columns = new Set(metadata.columns || []);
+      const compatibleFilters = validFilters.filter(filter => columns.has(filter.column));
+      if (compatibleFilters.length) {
+        const filtered = applyDashboardFilters(row.sql_text, compatibleFilters, row.type || 'postgres');
+        effectiveSql = filtered.sql;
+        effectiveValues = filtered.values;
+      }
+    }
+    return effectiveValues?.length
+      ? runQuery(conn, effectiveSql, { values: effectiveValues })
+      : runQuery(conn, effectiveSql);
+  });
   res.json(result);
 }
 

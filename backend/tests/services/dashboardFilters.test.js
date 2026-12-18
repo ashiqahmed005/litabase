@@ -1,12 +1,12 @@
 const {
   validateDashboardFilters,
   applyDashboardFilters,
+  dashboardColumnsSql,
   quoteIdentifier,
-  sqlLiteral,
 } = require('../../src/services/dashboardFilters');
 const { ValidationError } = require('../../src/errors/AppError');
 
-describe('quoteIdentifier / sqlLiteral', () => {
+describe('quoteIdentifier', () => {
   it('quotes postgres identifiers with double quotes and escapes quotes', () => {
     expect(quoteIdentifier('postgres', 'a"b')).toBe('"a""b"');
   });
@@ -15,14 +15,6 @@ describe('quoteIdentifier / sqlLiteral', () => {
     expect(quoteIdentifier('mysql', 'a`b')).toBe('`a``b`');
   });
 
-  it('escapes single quotes in string literals', () => {
-    expect(sqlLiteral('postgres', "O'Brien")).toBe("'O''Brien'");
-  });
-
-  it('renders numbers and booleans unquoted', () => {
-    expect(sqlLiteral('postgres', 3)).toBe('3');
-    expect(sqlLiteral('postgres', true)).toBe('true');
-  });
 });
 
 describe('validateDashboardFilters', () => {
@@ -57,6 +49,17 @@ describe('validateDashboardFilters', () => {
       .toThrow(ValidationError);
   });
 
+  it('rejects empty values and requires one value for scalar comparison operators', () => {
+    expect(() => validateDashboardFilters([{ column: 'c', op: 'eq', values: [] }]))
+      .toThrow(/at least one value/);
+    for (const op of ['gt', 'ge', 'lt', 'le', 'like', 'nlike']) {
+      expect(() => validateDashboardFilters([{ column: 'c', op, values: ['a', 'b'] }]))
+        .toThrow(/exactly one non-null value/);
+      expect(() => validateDashboardFilters([{ column: 'c', op, values: [null] }]))
+        .toThrow(/exactly one non-null value/);
+    }
+  });
+
   it('normalizes a scalar value into an array', () => {
     expect(validateDashboardFilters([{ column: 'region', op: 'eq', values: 'North' }]))
       .toEqual([{ column: 'region', op: 'eq', values: ['North'] }]);
@@ -65,32 +68,34 @@ describe('validateDashboardFilters', () => {
 
 describe('applyDashboardFilters', () => {
   it('returns the base SQL untouched when no filters are given', () => {
-    expect(applyDashboardFilters('SELECT 1;', [])).toBe('SELECT 1;');
-    expect(applyDashboardFilters('SELECT 1;', undefined)).toBe('SELECT 1;');
+    expect(applyDashboardFilters('SELECT 1;', [])).toEqual({ sql: 'SELECT 1;', values: [] });
+    expect(applyDashboardFilters('SELECT 1;', undefined)).toEqual({ sql: 'SELECT 1;', values: [] });
   });
 
   it('wraps the pinned SQL in a subquery and filters it', () => {
-    const sql = applyDashboardFilters(
+    const { sql, values } = applyDashboardFilters(
       'SELECT region, sum(amount) AS total FROM orders GROUP BY region;',
       [{ column: 'region', op: 'eq', values: ['North'] }],
       'postgres',
     );
     expect(sql).toContain('SELECT *');
     expect(sql).toContain('dashboard_filter');
-    expect(sql).toContain('WHERE "region" = \'North\'');
+    expect(sql).toContain('WHERE "region" = $1');
+    expect(values).toEqual(['North']);
   });
 
   it('uses backticks for mysql', () => {
-    const sql = applyDashboardFilters(
+    const { sql, values } = applyDashboardFilters(
       'SELECT 1;',
       [{ column: 'region', op: 'in', values: ['North', 'South'] }],
       'mysql',
     );
-    expect(sql).toContain('WHERE `region` IN (\'North\', \'South\')');
+    expect(sql).toContain('WHERE `region` IN (?, ?)');
+    expect(values).toEqual(['North', 'South']);
   });
 
   it('combines multiple filters with AND', () => {
-    const sql = applyDashboardFilters(
+    const { sql, values } = applyDashboardFilters(
       'SELECT 1;',
       [
         { column: 'region', op: 'eq', values: ['North'] },
@@ -98,22 +103,56 @@ describe('applyDashboardFilters', () => {
       ],
     );
     expect(sql).toContain('AND');
-    expect(sql).toContain('"amount" > 100');
+    expect(sql).toContain('"amount" > $2');
+    expect(values).toEqual(['North', 100]);
   });
 
-  it('escapes quotes in filter values', () => {
-    const sql = applyDashboardFilters(
+  it('keeps hostile quotes and backslashes out of SQL and in bound values', () => {
+    const hostile = "North\\' OR '1'='1";
+    const { sql, values } = applyDashboardFilters(
       'SELECT 1;',
-      [{ column: 'name', op: 'eq', values: ["O'Brien"] }],
+      [{ column: 'name', op: 'eq', values: [hostile] }],
     );
-    expect(sql).toContain("'O''Brien'");
+    expect(sql).toContain('"name" = $1');
+    expect(sql).not.toContain(hostile);
+    expect(values).toEqual([hostile]);
   });
 
   it('renders IS NULL for null equality', () => {
-    const sql = applyDashboardFilters(
+    const { sql, values } = applyDashboardFilters(
       'SELECT 1;',
       [{ column: 'region', op: 'eq', values: [null] }],
     );
     expect(sql).toContain('IS NULL');
+    expect(values).toEqual([]);
+  });
+
+  it('renders multi-value equality and inequality as membership predicates', () => {
+    const eq = applyDashboardFilters('SELECT region FROM orders', [
+      { column: 'region', op: 'eq', values: ['North', 'South'] },
+    ]).sql;
+    const ne = applyDashboardFilters('SELECT region FROM orders', [
+      { column: 'region', op: 'ne', values: ['North', 'South'] },
+    ]).sql;
+    expect(eq).toContain('WHERE "region" IN ($1, $2)');
+    expect(ne).toContain('WHERE "region" NOT IN ($1, $2)');
+  });
+
+  it('handles null values in mixed equality and inequality arrays', () => {
+    const eq = applyDashboardFilters('SELECT region FROM orders', [
+      { column: 'region', op: 'eq', values: ['North', null, 'South'] },
+    ]).sql;
+    const ne = applyDashboardFilters('SELECT region FROM orders', [
+      { column: 'region', op: 'ne', values: ['North', null, 'South'] },
+    ]).sql;
+    expect(eq).toContain('WHERE ("region" IN ($1, $2) OR "region" IS NULL)');
+    expect(ne).toContain('WHERE ("region" NOT IN ($1, $2) AND "region" IS NOT NULL)');
+  });
+});
+
+describe('dashboardColumnsSql', () => {
+  it('wraps the pinned SQL in a zero-row query that exposes its result columns', () => {
+    expect(dashboardColumnsSql('SELECT region FROM orders;'))
+      .toBe('SELECT *\nFROM (\n  SELECT region FROM orders\n) AS dashboard_filter\nWHERE 1 = 0;');
   });
 });

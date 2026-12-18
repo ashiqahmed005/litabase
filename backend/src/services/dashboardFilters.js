@@ -3,12 +3,9 @@ const { ValidationError } = require('../errors/AppError');
 // Runtime dashboard filters for saved (/queries/:id/run) widget runs.
 // Filters transform the PINNED revision SQL after publication.resolve() runs,
 // so revision pinning, share_snapshot and scheduler delivery semantics stay
-// intact. No filter values are ever interpolated from raw client input: the
-// column name must come from the caller-supplied allowedColumns set and every
-// scalar is rendered through a dialect-aware literal escaper. The caller is
-// responsible for supplying allowedColumns derived from a trusted source
-// (result-column names already known to the server); unknown columns are
-// rejected rather than executed.
+// intact. Filter columns are checked against the exact pinned query's result
+// columns before applying them. Identifiers are quoted and scalar values are
+// passed separately through dialect-specific driver placeholders.
 
 const FILTER_OPS = ['eq', 'ne', 'gt', 'ge', 'lt', 'le', 'like', 'nlike', 'in', 'notin'];
 const MAX_FILTERS = 8;
@@ -20,15 +17,9 @@ function quoteIdentifier(type, name) {
   return `"${String(name).replace(/"/g, '""')}"`;
 }
 
-function sqlLiteral(type, value) {
-  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
-  if (typeof value === 'boolean') return value ? 'true' : 'false';
-  const s = String(value);
-  return `'${s.replace(/'/g, "''")}'`;
-}
-
 function normalizeFilterValues(values) {
   const list = Array.isArray(values) ? values : [values];
+  if (!list.length) throw new ValidationError('A filter requires at least one value');
   if (list.length > MAX_VALUES_PER_FILTER) {
     throw new ValidationError(`A filter may have at most ${MAX_VALUES_PER_FILTER} values`);
   }
@@ -47,20 +38,42 @@ function normalizeFilterValues(values) {
   });
 }
 
-function condition(type, column, op, values) {
+function condition(type, column, op, values, startIndex) {
   const col = quoteIdentifier(type, column);
-  const literals = values.map((v) => sqlLiteral(type, v)).join(', ');
+  const nonNullValues = values.filter(v => v !== null);
+  const hasNull = nonNullValues.length !== values.length;
+  const placeholders = nonNullValues.map((_, index) => type === 'postgres'
+    ? `$${startIndex + index}`
+    : '?');
+  const bindValues = [...nonNullValues];
+  const params = placeholders.join(', ');
+  const membership = (negative) => {
+    if (!nonNullValues.length) return hasNull ? `${col} IS ${negative ? 'NOT ' : ''}NULL` : null;
+    const comparison = `${col} ${negative ? 'NOT IN' : 'IN'} (${params})`;
+    if (!hasNull) return comparison;
+    return negative
+      ? `(${comparison} AND ${col} IS NOT NULL)`
+      : `(${comparison} OR ${col} IS NULL)`;
+  };
   switch (op) {
-    case 'eq': return values[0] === null ? `${col} IS NULL` : `${col} = ${literals}`;
-    case 'ne': return values[0] === null ? `${col} IS NOT NULL` : `${col} <> ${literals}`;
-    case 'gt': return `${col} > ${literals}`;
-    case 'ge': return `${col} >= ${literals}`;
-    case 'lt': return `${col} < ${literals}`;
-    case 'le': return `${col} <= ${literals}`;
-    case 'like': return `${col} LIKE '%${String(values[0] ?? '').replace(/'/g, "''")}%'`;
-    case 'nlike': return `${col} NOT LIKE '%${String(values[0] ?? '').replace(/'/g, "''")}%'`;
-    case 'in': return `${col} IN (${literals})`;
-    case 'notin': return `${col} NOT IN (${literals})`;
+    case 'eq':
+      if (values.length > 1) return { sql: membership(false), values: bindValues };
+      return hasNull
+        ? { sql: `${col} IS NULL`, values: [] }
+        : { sql: `${col} = ${placeholders[0]}`, values: bindValues };
+    case 'ne':
+      if (values.length > 1) return { sql: membership(true), values: bindValues };
+      return hasNull
+        ? { sql: `${col} IS NOT NULL`, values: [] }
+        : { sql: `${col} <> ${placeholders[0]}`, values: bindValues };
+    case 'gt': return { sql: `${col} > ${placeholders[0]}`, values: bindValues };
+    case 'ge': return { sql: `${col} >= ${placeholders[0]}`, values: bindValues };
+    case 'lt': return { sql: `${col} < ${placeholders[0]}`, values: bindValues };
+    case 'le': return { sql: `${col} <= ${placeholders[0]}`, values: bindValues };
+    case 'like': return { sql: `${col} LIKE ${type === 'postgres' ? `$${startIndex}` : '?'}`, values: [`%${String(values[0] ?? '')}%`] };
+    case 'nlike': return { sql: `${col} NOT LIKE ${type === 'postgres' ? `$${startIndex}` : '?'}`, values: [`%${String(values[0] ?? '')}%`] };
+    case 'in': return { sql: membership(false), values: bindValues };
+    case 'notin': return { sql: membership(true), values: bindValues };
     default: throw new ValidationError(`Unsupported filter operator: ${op}`);
   }
 }
@@ -84,24 +97,42 @@ function validateDashboardFilters(filters, allowedColumns) {
     if (!FILTER_OPS.includes(op)) {
       throw new ValidationError(`Unsupported filter operator: ${op}`);
     }
-    return { column, op, values: normalizeFilterValues(values) };
+    const normalizedValues = normalizeFilterValues(values);
+    if (['gt', 'ge', 'lt', 'le', 'like', 'nlike'].includes(op)
+      && (normalizedValues.length !== 1 || normalizedValues[0] === null)) {
+      throw new ValidationError(`${op} filters require exactly one non-null value`);
+    }
+    return { column, op, values: normalizedValues };
   });
 }
 
 function applyDashboardFilters(baseSql, filters, type = 'postgres') {
-  if (!filters || !filters.length) return baseSql;
+  if (!filters || !filters.length) return { sql: baseSql, values: [] };
+  const base = String(baseSql || '').replace(/;\s*$/, '').trim();
+  if (!base) return { sql: baseSql, values: [] };
+  const conditions = [];
+  const values = [];
+  for (const filter of filters) {
+    const predicate = condition(type, filter.column, filter.op, filter.values, values.length + 1);
+    conditions.push(predicate.sql);
+    values.push(...predicate.values);
+  }
+  return {
+    sql: `SELECT *\nFROM (\n${base.split('\n').map((l) => '  ' + l).join('\n')}\n) AS dashboard_filter\nWHERE ${conditions.join(' AND ')};`,
+    values,
+  };
+}
+
+function dashboardColumnsSql(baseSql) {
   const base = String(baseSql || '').replace(/;\s*$/, '').trim();
   if (!base) return baseSql;
-  const conditions = filters
-    .map((f) => condition(type, f.column, f.op, f.values))
-    .join(' AND ');
-  return `SELECT *\nFROM (\n${base.split('\n').map((l) => '  ' + l).join('\n')}\n) AS dashboard_filter\nWHERE ${conditions};`;
+  return `SELECT *\nFROM (\n${base.split('\n').map((l) => '  ' + l).join('\n')}\n) AS dashboard_filter\nWHERE 1 = 0;`;
 }
 
 module.exports = {
   FILTER_OPS,
   validateDashboardFilters,
   applyDashboardFilters,
+  dashboardColumnsSql,
   quoteIdentifier,
-  sqlLiteral,
 };
