@@ -18,6 +18,7 @@ beforeEach(() => {
   // E3 replaces the owner-only check with a live delivery-grant check.
   const authorize = scheduleRepo.canDeliver ?? scheduleRepo.hasAdminOwner;
   authorize.mockResolvedValue(true);
+  scheduleRepo.claimScheduledRun.mockResolvedValue(true);
   scheduleRepo.findWidgetsForDashboard.mockResolvedValue([]);
   scheduleRepo.findById.mockImplementation(async id => ({
     id, is_active:true, created_by:'owner', dashboard_id:'dashboard', name:'Real cron integration',
@@ -50,4 +51,10 @@ test('node-cron ticks in real time, stops, restarts, and replaces duplicate regi
 
   startSchedule(schedule);
   await waitForReports(2);
+
+  const claims = scheduleRepo.claimScheduledRun.mock.calls;
+  expect(claims.length).toBeGreaterThanOrEqual(2);
+  expect(claims.every(([id, scheduledFor]) =>
+    id === schedule.id && scheduledFor instanceof Date && Number.isFinite(scheduledFor.getTime())
+  )).toBe(true);
 });
