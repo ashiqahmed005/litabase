@@ -22,4 +22,6 @@ dist/
 /.agents/
 /.codex/
 /AGENTS.md
-/tools/reviewer/
+/tools/reviewer/REVIEW.md
+/tools/reviewer/baseline.json
+/tools/reviewer/guardrails.md
