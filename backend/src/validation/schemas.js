@@ -64,7 +64,7 @@ const queryRun = Joi.object({
   connection_id: uuid.required(),
   sql: Joi.string().min(1).max(100_000).required(),
   parameters: Joi.array().max(100).items(Joi.alternatives().try(
-    Joi.string().max(4096),
+    Joi.string().allow('').max(4096),
     Joi.number().strict(),
     Joi.boolean().strict(),
     Joi.valid(null),

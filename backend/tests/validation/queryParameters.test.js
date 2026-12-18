@@ -9,8 +9,10 @@ const query = {
 describe('query parameter request validation', () => {
   it('accepts JSON scalar types and optional omitted parameters', () => {
     expect(schemas.queryRun.validate({ ...query, parameters: ['North', 7, true, null] }).error).toBeUndefined();
+    expect(schemas.queryRun.validate({ ...query, parameters: ['', 'a'] }).error).toBeUndefined();
     expect(schemas.queryRun.validate(query).error).toBeUndefined();
     expect(schemas.queryRunSaved.validate({ parameters: [null] }).error).toBeUndefined();
+    expect(schemas.queryRunSaved.validate({ parameters: [''] }).error).toBeUndefined();
     expect(schemas.queryRunSaved.validate({ widget_id: '123e4567-e89b-42d3-a456-426614174000' }).error).toBeUndefined();
   });
 

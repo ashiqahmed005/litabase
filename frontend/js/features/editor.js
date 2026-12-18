@@ -32,6 +32,11 @@ function _queryParameters() {
   return parameters;
 }
 
+function _clearQueryParameters() {
+  const input = document.getElementById('query-parameters-input');
+  if (input) input.value = '';
+}
+
 // ── Form factory ──────────────────────────────────────────────────────────────
 function _saveQueryFormEl() {
   return h('div', { class: 'form' },
@@ -313,6 +318,8 @@ function _openDrilldown({ label, value, xCol, yCol }) {
       h('button', {
         type: 'button', class: 'btn btn-primary',
         onClick: async () => {
+          // Drilldown wraps the CURRENT query — keep the user's parameter
+          // values so the wrapped SQL still binds correctly.
           EditorFeature.setSql(filterSql);
           Modal.close();
           await _run();
@@ -406,6 +413,7 @@ export const EditorFeature = {
         // Wait for the next paint — CodeMirror requires its container to be
         // visible and laid out before accepting dispatch calls.
         requestAnimationFrame(() => {
+          _clearQueryParameters();
           EditorFeature.setSql(q.sql_text);
           const sel = document.getElementById('connection-select');
           if (q.connection_id) sel.value = q.connection_id;
@@ -419,6 +427,7 @@ export const EditorFeature = {
         await ConnectionsFeature.loadIntoSelect();
         _initEditor();
         if (connectionId) document.getElementById('connection-select').value = String(connectionId);
+        _clearQueryParameters();
         EditorFeature.setSql(sql);
         if (run) await _run();
       });
@@ -434,6 +443,10 @@ export const EditorFeature = {
         if (connection?.id) sel.value = connection.id;
         _renderTableSuggestions();
 
+        // A table preview is a fresh parameterless query — stale parameter
+        // values from the previous query must not leak into it (SQLite would
+        // reject the extra bound values).
+        _clearQueryParameters();
         const previewSql = `SELECT *\nFROM ${_tableRef(connection, table)}\nLIMIT 100;`;
         EditorFeature.setSql(previewSql);
         await _run();
