@@ -15,7 +15,7 @@ router.post('/source', validate(Joi.object({
   sample: Joi.boolean().required(),
   source: Joi.when('sample', {is:false, then:connectionCreate.required(), otherwise:Joi.forbidden()}),
 }).required()), handle(setup.connect));
-const identifier = Joi.string().pattern(/^[A-Za-z_][A-Za-z0-9_$]{0,127}$/).required();
+const identifier = Joi.string().max(255).pattern(/^[^\u0000]+$/).required();
 router.post('/finish', validate(Joi.object({
   connection: Joi.string().uuid().required(), schema:identifier, table:identifier,
 }).required()), handle(setup.finish));

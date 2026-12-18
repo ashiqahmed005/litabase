@@ -62,10 +62,6 @@ function quoteIdentifier(identifier, type) {
   return `"${identifier.replace(/"/g, '""')}"`;
 }
 
-function quoteLiteral(value) {
-  return `'${String(value).replace(/'/g, "''")}'`;
-}
-
 function normalizeColumnType(dataType, udtName = '') {
   const raw = `${dataType || ''} ${udtName || ''}`.toLowerCase();
   if (/int|serial|numeric|decimal|real|double|float|money/.test(raw)) return 'number';
