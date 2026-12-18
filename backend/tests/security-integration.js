@@ -87,6 +87,10 @@ async function verify(port, password, cert) {
       await db.query('REVOKE CREATE ON SCHEMA public FROM PUBLIC');
     }
     assert.deepEqual((await runQuery(secure, 'SELECT 1')).rows, [[1]]);
+    const capped = await runQuery(secure, 'SELECT generate_series(1, 5001) AS n');
+    assert.equal(capped.rows.length, 5000);
+    assert.equal(capped.rowCount, 5000);
+    assert.equal(capped.truncated, true);
     console.log('Verified TLS and restricted reader on PostgreSQL', version);
     // Check direct and inherited role membership using harmless read requests.
     for (const role of ['pg_execute_server_program', 'pg_write_server_files', 'pg_read_server_files']) {
@@ -335,6 +339,11 @@ async function testMysql() {
     const source = { type: 'mysql', host: '127.0.0.1', port, username: 'reader', database_name: 'shop',
       password_encrypted: require('../src/services/crypto').encrypt(password) };
     assert.deepEqual((await runQuery(source, 'SELECT 42')).rows, [[42]]);
+    const capped = await runQuery(source,
+      'SELECT 1 AS n FROM information_schema.columns a CROSS JOIN information_schema.columns b LIMIT 5001');
+    assert.equal(capped.rows.length, 5000);
+    assert.equal(capped.rowCount, 5000);
+    assert.equal(capped.truncated, true);
     await assert.rejects(runQuery(source, 'SELECT SLEEP(10)', { timeoutMs: 500 }), { statusCode: 504 });
     assert.equal(docker('exec',id,...client,"SELECT ID FROM information_schema.processlist WHERE USER='reader' AND INFO LIKE '%SLEEP%'"), '');
     docker('exec',id,...client,"GRANT UPDATE ON shop.* TO 'reader'@'%'");

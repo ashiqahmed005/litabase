@@ -97,4 +97,13 @@ describe('EditorFeature SQL editing and execution', () => {
     expect(shortcut.run()).toBe(true);
     await vi.waitFor(() => expect(mocks.run).toHaveBeenCalledWith('connection-1', 'SELECT 42;', expect.any(AbortSignal)));
   });
+
+  it('discloses when the backend capped the result rows', async () => {
+    await mocks.enter();
+    EditorFeature.setSql('SELECT * FROM large_table;');
+    mocks.run.mockResolvedValue({ columns:['id'], rows:[[1]], rowCount:5000, truncated:true });
+    document.getElementById('run-query-btn').click();
+    await vi.waitFor(() => expect(document.getElementById('results-count').textContent)
+      .toContain('Result capped at 5,000 rows'));
+  });
 });
