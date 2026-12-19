@@ -175,4 +175,11 @@ describe('dashboardColumnsSql', () => {
     expect(sql).toContain("SELECT ';' AS n\n)");
     expect(sql.endsWith('-- trailing')).toBe(true);
   });
+
+  it('uses the source dialect when scanning backslash escapes', () => {
+    const sql = "SELECT 'C:\\' AS path;";
+    expect(dashboardColumnsSql(sql, 'sqlite')).toContain("SELECT 'C:\\' AS path\n");
+    expect(dashboardColumnsSql(sql, 'sqlite')).not.toContain('path;\n) AS dashboard_filter');
+    expect(dashboardColumnsSql(sql, 'mysql')).toContain('path;\n) AS dashboard_filter');
+  });
 });

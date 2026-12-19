@@ -125,8 +125,9 @@ function isTrailingTrivia(text) {
   return true;
 }
 
-function splitTerminalSemicolon(sql) {
+function splitTerminalSemicolon(sql, type = 'postgres') {
   let quote = null;
+  let backslashEscapes = false;
   let lineComment = false;
   let blockComment = false;
   for (let i = 0; i < sql.length; i++) {
@@ -141,14 +142,22 @@ function splitTerminalSemicolon(sql) {
       continue;
     }
     if (quote) {
-      if (ch === '\\' && quote !== '"' && i + 1 < sql.length) { i++; continue; }
+      if (ch === '\\' && backslashEscapes && i + 1 < sql.length) { i++; continue; }
       if (ch === quote && next === quote) { i++; continue; }
-      if (ch === quote) quote = null;
+      if (ch === quote) { quote = null; backslashEscapes = false; }
       continue;
     }
     if (ch === '-' && next === '-') { lineComment = true; i++; continue; }
     if ((ch === '#' && (i === 0 || /\s/.test(sql[i - 1]))) || ch === '`' || ch === '"' || ch === "'") {
-      if (ch !== '#') quote = ch;
+      if (ch !== '#') {
+        quote = ch;
+        const prefix = sql[i - 1];
+        const beforePrefix = sql[i - 2];
+        const postgresEscapeString = type === 'postgres' && ch === "'"
+          && /^[eE]$/.test(prefix || '')
+          && (i < 2 || !/[\w$]/.test(beforePrefix));
+        backslashEscapes = ch === "'" && (type === 'mysql' || postgresEscapeString);
+      }
       else lineComment = true;
       continue;
     }
@@ -166,7 +175,7 @@ function appendTrailing(sql, trailing) {
 
 function applyDashboardFilters(baseSql, filters, type = 'postgres') {
   if (!filters || !filters.length) return { sql: baseSql, values: [] };
-  const { statement: base, trailing } = splitTerminalSemicolon(String(baseSql || ''));
+  const { statement: base, trailing } = splitTerminalSemicolon(String(baseSql || ''), type);
   if (!base) return { sql: baseSql, values: [] };
   const conditions = [];
   const values = [];
@@ -181,8 +190,8 @@ function applyDashboardFilters(baseSql, filters, type = 'postgres') {
   };
 }
 
-function dashboardColumnsSql(baseSql) {
-  const { statement: base, trailing } = splitTerminalSemicolon(String(baseSql || ''));
+function dashboardColumnsSql(baseSql, type = 'postgres') {
+  const { statement: base, trailing } = splitTerminalSemicolon(String(baseSql || ''), type);
   if (!base) return baseSql;
   return appendTrailing(`SELECT *\nFROM (\n${base.split('\n').map((l) => '  ' + l).join('\n')}\n) AS dashboard_filter\nWHERE 1 = 0;`, trailing);
 }

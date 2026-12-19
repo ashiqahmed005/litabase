@@ -118,7 +118,7 @@ async function runSaved(req, res) {
       // Inspect the output columns from this pinned revision. A dashboard-level
       // filter should affect compatible widgets and let unrelated widgets
       // refresh normally, rather than failing on an unknown result column.
-      const metadata = await runQuery(conn, dashboardColumnsSql(row.sql_text));
+      const metadata = await runQuery(conn, dashboardColumnsSql(row.sql_text, row.type || 'postgres'));
       const columns = new Set(metadata.columns || []);
       const compatibleFilters = validFilters.filter(filter => columns.has(filter.column));
       if (compatibleFilters.length) {

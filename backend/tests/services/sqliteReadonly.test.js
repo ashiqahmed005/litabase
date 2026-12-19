@@ -64,7 +64,7 @@ it('executes filter and column wrappers around SQL with trailing comments', asyn
   createFixture().close();
   const baseSql = 'SELECT n AS n FROM sample; -- trailing note';
 
-  await expect(runQuery(conn, dashboardColumnsSql(baseSql))).resolves.toMatchObject({
+  await expect(runQuery(conn, dashboardColumnsSql(baseSql, 'sqlite'))).resolves.toMatchObject({
     columns: ['n'], rows: [], rowCount: 0,
   });
   const filtered = applyDashboardFilters(baseSql, [{ column: 'n', op: 'eq', values: [42] }], 'sqlite');
@@ -78,6 +78,19 @@ it('executes filter and column wrappers around SQL with trailing comments', asyn
   });
   await expect(runQuery(conn, 'SELECT ? AS b', { values: [false] })).resolves.toEqual({
     columns: ['b'], rows: [[0]], rowCount: 1,
+  });
+});
+
+it('wraps SQLite strings with backslashes before the closing quote', async () => {
+  createFixture().close();
+  const baseSql = "SELECT 'C:\\' AS path;";
+
+  await expect(runQuery(conn, dashboardColumnsSql(baseSql, 'sqlite'))).resolves.toMatchObject({
+    columns: ['path'], rows: [], rowCount: 0,
+  });
+  const filtered = applyDashboardFilters(baseSql, [{ column: 'path', op: 'eq', values: ['C:\\'] }], 'sqlite');
+  await expect(runQuery(conn, filtered.sql, { values: filtered.values })).resolves.toEqual({
+    columns: ['path'], rows: [['C:\\']], rowCount: 1,
   });
 });
 
