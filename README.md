@@ -317,7 +317,7 @@ Dependabot opens weekly batched PRs for npm (backend + frontend) and GitHub Acti
 | `QUERY_RATE_LIMIT_MAX` | No | Query runs per user per minute (default `60`) |
 | `METADATA_RATE_LIMIT_MAX` | No | Tables/columns calls per user per minute (default `120`) |
 | `SMTP_HOST` | No* | SMTP server for scheduled report emails |
-| `SMTP_PORT` | No | SMTP port (default `587`) |
+| `SMTP_PORT` | No | SMTP submission port (default `587`); the relay must support STARTTLS and present a trusted certificate for `SMTP_HOST` |
 | `SMTP_USER` | No* | SMTP username |
 | `SMTP_PASS` | No* | SMTP password |
 | `EMAIL_FROM` | No* | From address on report emails |
