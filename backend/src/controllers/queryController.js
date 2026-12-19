@@ -5,6 +5,11 @@ const connRepo  = require('../repositories/connectionRepository');
 const { runQuery } = require('../services/queryRunner');
 const { AppError, ValidationError, NotFoundError } = require('../errors/AppError');
 const adminRepo = require('../repositories/adminRepository');
+const {
+  validateDashboardFilters,
+  applyDashboardFilters,
+  dashboardColumnsSql,
+} = require('../services/dashboardFilters');
 
 async function auditedRun(actor, action, target, operation) {
   const started = Date.now();
@@ -82,8 +87,12 @@ async function remove(req, res) {
 
 async function runSaved(req, res) {
   const widgetId = req.body?.widget_id;
+  const filters = req.body?.filters;
   if (widgetId !== undefined && require('joi').string().uuid().validate(widgetId).error) {
     throw new ValidationError('Invalid widget ID');
+  }
+  if (Array.isArray(filters) && filters.length && !widgetId) {
+    throw new ValidationError('Dashboard filters require a widget_id');
   }
   const row = widgetId || req.user?.role === 'viewer'
     ? await publication.resolve(req.params.id, widgetId, req.user)
@@ -98,9 +107,30 @@ async function runSaved(req, res) {
   };
 
   const parameters = req.body?.parameters;
-  const result = await auditedRun(req.user, 'query.run.saved', req.params.id, () => parameters === undefined
-    ? runQuery(conn, row.sql_text)
-    : runQuery(conn, row.sql_text, { values: parameters }));
+  const result = await auditedRun(req.user, 'query.run.saved', req.params.id, async () => {
+    if (parameters !== undefined) {
+      return runQuery(conn, row.sql_text, { values: parameters });
+    }
+    let effectiveSql = row.sql_text;
+    let effectiveValues = [];
+    if (Array.isArray(filters) && filters.length) {
+      const validFilters = validateDashboardFilters(filters);
+      // Inspect the output columns from this pinned revision. A dashboard-level
+      // filter should affect compatible widgets and let unrelated widgets
+      // refresh normally, rather than failing on an unknown result column.
+      const metadata = await runQuery(conn, dashboardColumnsSql(row.sql_text, row.type || 'postgres'));
+      const columns = new Set(metadata.columns || []);
+      const compatibleFilters = validFilters.filter(filter => columns.has(filter.column));
+      if (compatibleFilters.length) {
+        const filtered = applyDashboardFilters(row.sql_text, compatibleFilters, row.type || 'postgres');
+        effectiveSql = filtered.sql;
+        effectiveValues = filtered.values;
+      }
+    }
+    return effectiveValues?.length
+      ? runQuery(conn, effectiveSql, { values: effectiveValues })
+      : runQuery(conn, effectiveSql);
+  });
   res.json(result);
 }
 

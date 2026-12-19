@@ -31,4 +31,13 @@ describe('QueryService parameter payloads', () => {
     QueryService.runSaved('query-1', undefined, [7]);
     expect(post).toHaveBeenLastCalledWith('/queries/query-1/run', { parameters: [7] });
   });
+
+  it('keeps dashboard filters on widget runs', () => {
+    const filters = [{ column: 'region', op: 'eq', values: ['North'] }];
+    QueryService.runSaved('query-1', 'widget-1', filters);
+
+    expect(post).toHaveBeenLastCalledWith('/queries/query-1/run', {
+      widget_id: 'widget-1', filters,
+    });
+  });
 });

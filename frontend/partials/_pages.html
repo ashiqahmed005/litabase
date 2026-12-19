@@ -43,6 +43,11 @@
         <option value="3">3 columns</option>
         <option value="4">4 columns</option>
       </select>
+      <label for="dashboard-data-filter" class="sr-only">Dashboard data filter</label>
+      <input type="search" id="dashboard-data-filter" class="search-input dashboard-filter-input"
+             placeholder="Filter data: column=value, …" aria-label="Filter dashboard data" />
+      <button type="button" class="btn btn-secondary btn-sm" id="apply-dashboard-filter-btn">Apply filter</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="clear-dashboard-filter-btn">Clear</button>
       <div id="dashboard-active-filter" class="dashboard-active-filter hidden" aria-live="polite"></div>
     </div>
     <div id="dashboard-widgets"></div>

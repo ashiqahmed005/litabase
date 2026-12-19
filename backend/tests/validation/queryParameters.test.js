@@ -14,6 +14,10 @@ describe('query parameter request validation', () => {
     expect(schemas.queryRunSaved.validate({ parameters: [null] }).error).toBeUndefined();
     expect(schemas.queryRunSaved.validate({ parameters: [''] }).error).toBeUndefined();
     expect(schemas.queryRunSaved.validate({ widget_id: '123e4567-e89b-42d3-a456-426614174000' }).error).toBeUndefined();
+    expect(schemas.queryRunSaved.validate({
+      widget_id: '123e4567-e89b-42d3-a456-426614174000',
+      filters: [{ column: 'region', op: 'eq', values: ['North'] }],
+    }).error).toBeUndefined();
   });
 
   it.each([
@@ -42,5 +46,12 @@ describe('query parameter request validation', () => {
     validate(schemas.queryRunSaved)(req, {}, next);
 
     expect(next.mock.calls[0][0]).toMatchObject({ statusCode: 400 });
+  });
+
+  it('rejects mixing dashboard filters with direct query parameters', () => {
+    expect(schemas.queryRunSaved.validate({
+      filters: [{ column: 'region', op: 'eq', values: ['North'] }],
+      parameters: ['North'],
+    }).error).toBeDefined();
   });
 });

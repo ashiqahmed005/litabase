@@ -70,14 +70,32 @@ const queryRun = Joi.object({
     Joi.valid(null),
   )),
 });
+const dashboardFilter = Joi.object({
+  column: Joi.string().trim().min(1).max(200).required(),
+  op: Joi.string().valid(
+    'eq', 'ne', 'gt', 'ge', 'lt', 'le', 'like', 'nlike', 'in', 'notin'
+  ).required(),
+  values: Joi.alternatives()
+    .try(
+      Joi.array().items(Joi.alternatives().try(
+        Joi.string().max(256), Joi.number().precision(10), Joi.boolean(), Joi.valid(null),
+      )).min(1).max(20),
+      Joi.string().max(256),
+      Joi.number().precision(10),
+      Joi.boolean(),
+      Joi.valid(null),
+    ).required(),
+});
+const dashboardFilters = Joi.array().items(dashboardFilter).max(8);
 const queryRunSaved = Joi.object({
   widget_id: uuid,
+  filters: dashboardFilters,
   parameters: Joi.when('widget_id', {
     is: Joi.exist(),
     then: Joi.forbidden(),
     otherwise: queryRun.extract('parameters'),
   }),
-});
+}).oxor('filters', 'parameters');
 
 // ── Dashboards & widgets ──────────────────────────────────────────────────────
 const CHART_TYPES = ['table', 'bar', 'line', 'pie', 'scatter'];
@@ -135,7 +153,7 @@ const scheduleUpdate = Joi.object(scheduleFields).min(1);
 module.exports = {
   register, login, invite, grant,
   connectionCreate, connectionUpdate,
-  queryCreate, queryUpdate, queryRun, queryRunSaved,
+  queryCreate, queryUpdate, queryRun, queryRunSaved, dashboardFilter, dashboardFilters,
   dashboardCreate, dashboardUpdate, widgetAdd, widgetUpdate,
   scheduleCreate, scheduleUpdate,
 };
