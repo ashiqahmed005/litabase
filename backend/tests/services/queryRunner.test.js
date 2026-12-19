@@ -354,6 +354,16 @@ describe('listSchema', () => {
       fs.rmSync(filename, { force: true });
     }
   });
+
+  it('keeps bounded SQLite metadata rows when the JSON response limit is reached', async () => {
+    const connection = { type: 'sqlite', database_name: ':litabase-sample:' };
+    const sql = "SELECT printf('%.*c', 6000000, 'x') AS large_value";
+
+    await expect(runQuery(connection, sql)).rejects.toThrow('SQLite query result exceeds the size limit');
+    await expect(runQuery(connection, sql, { partialOnSizeLimit: true })).resolves.toMatchObject({
+      columns: ['large_value'], rows: [], rowCount: 0, truncated: true,
+    });
+  });
 });
 
 describe('normalizeColumnType', () => {

@@ -271,7 +271,7 @@ async function dispatch(connection, sqlText, signal, options = {}) {
   } else if (type === 'mysql') {
     return runMysql(connection, sqlText, signal, values, maxRows);
   } else if (type === 'sqlite') {
-    return runSqlite(connection, sqlText, signal, values, maxRows);
+    return runSqlite(connection, sqlText, signal, values, maxRows, options.partialOnSizeLimit);
   } else {
     throw new Error(`Unsupported connection type: ${type}`);
   }
@@ -407,7 +407,7 @@ function destroyMysqlTransport(connection) {
   else connection.destroy();
 }
 
-async function runSqlite(connection, sqlText, signal, values, maxRows) {
+async function runSqlite(connection, sqlText, signal, values, maxRows, partialOnSizeLimit = false) {
   if (activeSqliteQueries >= SQLITE_MAX_CONCURRENT) {
     throw new AppError('SQLite query capacity reached; try again later', 503);
   }
@@ -418,6 +418,7 @@ async function runSqlite(connection, sqlText, signal, values, maxRows) {
     timeout: SQLITE_TIMEOUT_MS,
     maxResultBytes: SQLITE_MAX_RESULT_BYTES,
     maxRows,
+    partialOnSizeLimit: Boolean(partialOnSizeLimit),
   });
   activeSqliteQueries++;
   try {
@@ -480,7 +481,11 @@ async function listTables(connection, options) {
 async function listSchema(connection) {
   const sql = SCHEMA_SQL[connection.type];
   if (!sql) throw new Error(`Unsupported connection type: ${connection.type}`);
-  const result = await runQuery(connection, sql, { maxRows: SCHEMA_MAX_ROWS, lane: 'metadata' });
+  const result = await runQuery(connection, sql, {
+    maxRows: SCHEMA_MAX_ROWS,
+    partialOnSizeLimit: true,
+    lane: 'metadata',
+  });
   const tables = new Map();
   for (const row of result.rows) {
     const [schema, name, type, columnName, dataType, udtName, nullable, columnDefault, ordinalPosition, isPrimaryKey] = row;
@@ -503,7 +508,11 @@ async function listSchema(connection) {
 
   const incomplete = Boolean(result.truncated);
   if (incomplete) {
-    const tableList = await listTables(connection, { maxRows: SCHEMA_MAX_ROWS, lane: 'metadata' });
+    const tableList = await listTables(connection, {
+      maxRows: SCHEMA_MAX_ROWS,
+      partialOnSizeLimit: true,
+      lane: 'metadata',
+    });
     for (const table of tableList) {
       const key = JSON.stringify([table.schema, table.name]);
       if (!tables.has(key)) tables.set(key, { ...table, columns: [] });
