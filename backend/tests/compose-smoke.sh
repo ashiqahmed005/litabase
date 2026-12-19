@@ -9,6 +9,8 @@ export BOOTSTRAP_TOKEN="$(openssl rand -hex 32)"
 unset DATABASE_URL METADATA_TLS
 export METADATA_CA_FILE='' SOURCE_CA_FILE=''
 export SMTP_HOST='' SMTP_USER='' SMTP_PASS='' FRONTEND_URL='http://localhost'
+# Compose interpolates the frontend's required TLS settings even for a backend-only run.
+export LITABASE_TLS_HOST=localhost LITABASE_TLS_DIR=/unused
 project="litabase-smoke-$(openssl rand -hex 8)"
 compose() {
   docker compose --env-file /dev/null -p "$project" -f docker-compose.yml -f docker-compose.prod.yml "$@"

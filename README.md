@@ -216,7 +216,15 @@ Services started:
 | `backend` | Node.js API on port 3000 (internal) |
 | `frontend` | Nginx serving `frontend/dist/`, proxying `/api` to backend |
 
-The nginx config is at `docker/nginx.conf`. Mount TLS certificates or put a reverse proxy (Caddy, Traefik) in front for HTTPS.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:27b6edfff5d50fd458f639d710e2e8c4d089099ced9da92f31a0a41310af5d5e -->
+
+Before starting Compose, set `LITABASE_TLS_HOST` to the public hostname (without a scheme or port) and `LITABASE_TLS_DIR` to the absolute path of a directory outside the checkout containing `fullchain.pem` and `privkey.pem`. Supply a trusted certificate for that hostname, keep the private key readable only by the deployment, and set `FRONTEND_URL` to the matching HTTPS origin. Reload Nginx after renewing the certificate.
+
+The bundled Nginx serves the app and proxies the API on port 443. Port 80 redirects browser navigation to the configured HTTPS hostname and rejects API requests. If an external proxy is already in use, configure it to connect to the bundled frontend over HTTPS and verify the upstream certificate.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 Keep the backend port private so public traffic reaches it through Nginx. Nginx replaces `X-Forwarded-For` with its view of the client address. If another proxy sits in front of Nginx, configure Nginx's [real IP module](https://nginx.org/en/docs/http/ngx_http_realip_module.html) to accept client addresses only from that proxy, and have that proxy sanitize the header. Otherwise, clients behind it share a rate limit bucket.
 
