@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   error: vi.fn(),
   listAlerts: vi.fn(),
   listQueries: vi.fn(),
+  user: { id: 'editor-1', role: 'editor' },
   create: vi.fn(),
   update: vi.fn(),
   remove: vi.fn(),
@@ -24,6 +25,7 @@ vi.mock('../../js/ui/modal.js', () => ({
 }));
 vi.mock('../../js/ui/toast.js', () => ({ Toast: { success: mocks.success, error: mocks.error } }));
 vi.mock('../../js/services/query.service.js', () => ({ QueryService: { list: mocks.listQueries } }));
+vi.mock('../../js/core/store.js', () => ({ Store: { getUser: () => mocks.user } }));
 vi.mock('../../js/services/alert.service.js', () => ({
   AlertService: { list: mocks.listAlerts, create: mocks.create, update: mocks.update, delete: mocks.remove },
 }));
@@ -50,7 +52,10 @@ describe('AlertsFeature', () => {
     mocks.success.mockClear();
     mocks.error.mockClear();
     mocks.listAlerts.mockReset().mockResolvedValue([alert]);
-    mocks.listQueries.mockReset().mockResolvedValue([{ id: 'query-1', name: 'Revenue query' }]);
+    mocks.user = { id: 'editor-1', role: 'editor' };
+    mocks.listQueries.mockReset().mockResolvedValue([
+      { id: 'query-1', name: 'Revenue query', created_by: 'editor-1' },
+    ]);
     mocks.create.mockReset().mockResolvedValue(alert);
     mocks.update.mockReset().mockResolvedValue(alert);
     mocks.remove.mockReset().mockResolvedValue(undefined);
@@ -92,5 +97,31 @@ describe('AlertsFeature', () => {
       name: 'Revenue low', query_id: 'query-1', column_name: 'revenue', threshold: 100,
     }));
     expect(mocks.close).toHaveBeenCalled();
+  });
+
+  it('only offers queries owned by the current editor', async () => {
+    mocks.listQueries.mockResolvedValue([
+      { id: 'query-1', name: 'Mine', created_by: 'editor-1' },
+      { id: 'query-2', name: 'Colleague query', created_by: 'editor-2' },
+    ]);
+    document.getElementById('new-alert-btn').click();
+    await flush();
+
+    const options = [...document.querySelectorAll('#alert-query option')].map(option => option.textContent);
+    expect(options).toContain('Mine');
+    expect(options).not.toContain('Colleague query');
+  });
+
+  it('keeps the admin query selection exception', async () => {
+    mocks.user = { id: 'admin-1', role: 'admin' };
+    mocks.listQueries.mockResolvedValue([
+      { id: 'query-1', name: 'Mine', created_by: 'admin-1' },
+      { id: 'query-2', name: 'Editor query', created_by: 'editor-1' },
+    ]);
+    document.getElementById('new-alert-btn').click();
+    await flush();
+
+    const options = [...document.querySelectorAll('#alert-query option')].map(option => option.textContent);
+    expect(options).toContain('Editor query');
   });
 });

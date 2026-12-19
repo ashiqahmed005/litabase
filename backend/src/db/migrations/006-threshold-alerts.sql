@@ -10,6 +10,8 @@ CREATE TABLE threshold_alerts (
   is_active BOOLEAN NOT NULL DEFAULT true,
   last_triggered BOOLEAN NOT NULL DEFAULT false,
   last_scheduled_for TIMESTAMPTZ,
+  run_claim_token UUID,
+  run_claimed_until TIMESTAMPTZ,
   last_evaluated_at TIMESTAMPTZ,
   created_by UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),

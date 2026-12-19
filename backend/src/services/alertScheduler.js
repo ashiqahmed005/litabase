@@ -1,3 +1,4 @@
+const { randomUUID } = require('node:crypto');
 const cron = require('node-cron');
 const alertRepo = require('../repositories/alertRepository');
 const { runQuery } = require('./queryRunner');
@@ -87,16 +88,29 @@ function escapeHtml(value) {
 
 async function runAlert(alertId, scheduledFor) {
   if (!(scheduledFor instanceof Date) || !Number.isFinite(scheduledFor.getTime())) return 'skipped';
+  let claimedToken = null;
+  let heartbeat;
+  let claimLost = false;
   try {
     const alert = await alertRepo.findByIdForExecution(alertId);
-    if (!alert || !await alertRepo.claimScheduledRun(alertId, scheduledFor)) return 'skipped';
+    if (!alert) return 'skipped';
+    const runToken = randomUUID();
+    if (!await alertRepo.claimScheduledRun(alertId, scheduledFor, runToken)) return 'skipped';
+    claimedToken = runToken;
+    heartbeat = setInterval(() => {
+      alertRepo.renewScheduledRun(alertId, runToken)
+        .then(renewed => { if (!renewed) claimLost = true; })
+        .catch(() => { claimLost = true; });
+    }, 60_000);
+    heartbeat.unref?.();
 
     const result = await runQuery(alert, alert.sql_text, {
       ownerId: alert.created_by,
-      lane: 'scheduled',
+      lane: 'alerts',
     });
     const triggered = conditionMatches(alert, result);
-    const ownerEmail = await alertRepo.canDeliver(alert);
+    if (claimLost) return 'skipped';
+    const ownerEmail = await alertRepo.canDeliver(alert, runToken);
     if (!ownerEmail) return 'skipped';
 
     const shouldNotify = triggered && !alert.last_triggered;
@@ -112,7 +126,8 @@ async function runAlert(alertId, scheduledFor) {
       });
     }
 
-    const recorded = await alertRepo.recordEvaluation(alert, triggered, scheduledFor);
+    const recorded = await alertRepo.recordEvaluation(alert, triggered, scheduledFor, runToken);
+    claimedToken = null;
     if (!recorded) return 'skipped';
     if (shouldNotify) {
       try {
@@ -128,6 +143,12 @@ async function runAlert(alertId, scheduledFor) {
     // into logs, email, alert state, or audit details.
     console.error('Threshold alert evaluation failed');
     return 'failed';
+  } finally {
+    if (heartbeat) clearInterval(heartbeat);
+    if (claimedToken) {
+      try { await alertRepo.releaseScheduledRun(alertId, claimedToken); }
+      catch { console.error('Threshold alert claim cleanup failed'); }
+    }
   }
 }
 

@@ -3,6 +3,7 @@ import { Modal } from '../ui/modal.js';
 import { Toast } from '../ui/toast.js';
 import { QueryService } from '../services/query.service.js';
 import { AlertService } from '../services/alert.service.js';
+import { Store } from '../core/store.js';
 import { h } from '../core/dom.js';
 import { loadingEl, emptyStateEl } from '../ui/states.js';
 
@@ -69,6 +70,8 @@ async function _openNewModal() {
   let queries;
   try { queries = await QueryService.list(); }
   catch (error) { Toast.error(error.message); return; }
+  const user = Store.getUser();
+  if (user?.role !== 'admin') queries = queries.filter(query => query.created_by === user?.id);
   if (!queries.length) { Toast.error('Save a query before creating an alert'); return; }
 
   const querySelect = h('select', { class: 'select', id: 'alert-query', required: 'required' },

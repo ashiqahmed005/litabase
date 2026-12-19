@@ -49,6 +49,17 @@ it('creates an alert, audits it, and starts its scheduler', async () => {
   expect(response.json).toHaveBeenCalledWith(alert);
 });
 
+it('preserves an explicitly paused state at creation', async () => {
+  await controller.create({
+    user,
+    body: {
+      name: 'Revenue low', query_id: 'query-1', column_name: 'revenue',
+      operator: 'lt', threshold: 100, cron_expression: '0 * * * *', is_active: false,
+    },
+  }, res());
+  expect(alertRepo.create).toHaveBeenCalledWith(expect.objectContaining({ isActive: false }));
+});
+
 it('rejects invalid schedules and queries without current source access', async () => {
   cron.validate.mockReturnValue(false);
   await expect(controller.create({ user, body: { cron_expression: 'bad' } }, res()))

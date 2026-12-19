@@ -9,7 +9,7 @@ async function list(req, res) {
 }
 
 async function create(req, res) {
-  const { name, query_id, column_name, operator, threshold, cron_expression } = req.body;
+  const { name, query_id, column_name, operator, threshold, cron_expression, is_active } = req.body;
   if (!cron.validate(cron_expression)) throw new ValidationError('Invalid cron expression');
 
   const created = await alertRepo.create({
@@ -21,6 +21,7 @@ async function create(req, res) {
     cronExpression: cron_expression,
     createdBy: req.user.id,
     admin: req.user.role === 'admin',
+    isActive: is_active ?? true,
   });
   if (!created) throw new ForbiddenError('Query or source is unavailable');
 

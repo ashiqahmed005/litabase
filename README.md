@@ -320,6 +320,7 @@ Dependabot opens weekly batched PRs for npm (backend + frontend) and GitHub Acti
 | `TRUST_PROXY` | No | Set to `1` only when the backend is reachable through a single trusted proxy that replaces `X-Forwarded-For` |
 | `AUTH_RATE_LIMIT_MAX` | No | Login/register attempts per 15 min (default `20`) |
 | `QUERY_RATE_LIMIT_MAX` | No | Query runs per user per minute (default `60`) |
+| `ALERT_MUTATION_RATE_LIMIT_MAX` | No | Alert create/update/delete requests per user per 15 min (default `20`) |
 | `METADATA_RATE_LIMIT_MAX` | No | Tables/columns calls per user per minute (default `120`) |
 | `SMTP_HOST` | No* | SMTP server for scheduled report emails |
 | `SMTP_PORT` | No | SMTP port (default `587`) |
