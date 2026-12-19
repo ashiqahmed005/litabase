@@ -319,7 +319,29 @@ async function verify(port, password, cert) {
     const sample = (await connect({project:'Orders',sample:true,authorize:true}).expect(200)).body;
     await db.migrate();
     assert.equal((await api('get','setup',admin).expect(200)).body.connection_id,sample.connection_id);
-    await verifyDashboard((await finish(sample,'main','orders')).body,6);
+    const sampleDashboard = (await finish(sample,'main','orders')).body;
+    await verifyDashboard(sampleDashboard,6);
+    const sampleWidget = (await api('get','dashboards/'+sampleDashboard.dashboard_id,admin).expect(200)).body.widgets[0];
+    const alertRepo = require('../src/repositories/alertRepository');
+    const alertOwner = (await db.query("SELECT id,email FROM users WHERE role='admin'")).rows[0];
+    const alert = await alertRepo.create({
+      name:'Integration threshold', queryId:sampleWidget.query_id, columnName:'n', operator:'gt',
+      threshold:0, cronExpression:'0 0 1 1 *', createdBy:alertOwner.id, admin:true, isActive:false,
+    });
+    assert.ok(alert);
+    assert.equal((await db.query('SELECT is_active FROM threshold_alerts WHERE id=$1',[alert.id])).rows[0].is_active,false);
+    await db.query('UPDATE threshold_alerts SET is_active=true WHERE id=$1',[alert.id]);
+    const executionAlert = await alertRepo.findByIdForExecution(alert.id);
+    assert.equal(typeof executionAlert.updated_at,'string','the claim timestamp must preserve PostgreSQL microseconds');
+    const alertTick = new Date(Date.now()+60_000);
+    const alertToken = crypto.randomUUID();
+    assert.equal(await alertRepo.claimScheduledRun(alert.id,alertTick,alertToken),true);
+    assert.equal(await alertRepo.claimScheduledRun(alert.id,new Date(alertTick.getTime()+60_000),crypto.randomUUID()),false,
+      'a later tick cannot overlap a running alert');
+    assert.equal(await alertRepo.canDeliver(executionAlert,alertToken),alertOwner.email,
+      'the exact PostgreSQL update timestamp must pass the delivery check');
+    assert.equal(await alertRepo.recordEvaluation(executionAlert,true,alertTick,alertToken),true);
+    await db.query('DELETE FROM threshold_alerts WHERE id=$1',[alert.id]);
     console.log('Production metadata, invitations, access, source policy, migration and rollback checks passed.');
   } finally {
     await db.pool.end();

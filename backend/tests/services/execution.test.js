@@ -28,6 +28,21 @@ it('reserves scheduled query slots independently of interactive per-user slots',
   await Promise.all(pending);
 });
 
+it('keeps bounded alert checks from consuming scheduled-report capacity', async () => {
+  let releaseAlerts;
+  const alertGate = new Promise(resolve => { releaseAlerts = resolve; });
+  const pendingAlerts = [execute(() => alertGate, {
+    ownerId: 'alert-owner', lane: 'alerts',
+  })];
+
+  await expect(execute(() => 1, { ownerId: 'report-owner', lane: 'scheduled' })).resolves.toBe(1);
+  await expect(execute(() => 2, { ownerId: 'alert-overflow', lane: 'alerts' }))
+    .rejects.toMatchObject({ statusCode: 429 });
+
+  releaseAlerts();
+  await Promise.all(pendingAlerts);
+});
+
 it('keeps metadata work in a bounded lane that cannot consume interactive user slots', async () => {
   let releaseMetadata;
   let releaseInteractive;

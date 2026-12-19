@@ -19,6 +19,7 @@ A lightweight self-hosted BI dashboard inspired from metabase. Connect to your d
 - **Saved queries** — name, describe, and reuse queries across dashboards
 - **Dashboards** — drag-and-drop widget grid with bar, line, pie, scatter, and table charts
 - **Scheduled reports** — cron-based email delivery with HTML + CSV attachments
+- **Threshold alerts** — monitor a saved query revision and email the owner when a numeric condition first becomes true
 - **Role-based access** — Admin / Editor / Viewer permissions
 - **Encrypted credentials** — connection passwords stored with AES-256-GCM
 - **Security hardening** — rate limiting, Helmet headers, strict CORS allowlist, and schema-validated request bodies
@@ -32,12 +33,12 @@ litabase/
 ├── backend/                Node.js / Express API
 │   └── src/
 │       ├── app.js          Express app (helmet · CORS allowlist · routes)
-│       ├── server.js       Entry point (env check → migrate → scheduler → listen)
+│       ├── server.js       Entry point (env check → migrate → report/alert schedulers → listen)
 │       ├── config/         Production environment validation
 │       ├── controllers/    Business logic — one file per domain
 │       ├── repositories/   All SQL — one file per domain entity
 │       ├── routes/         HTTP verb + auth + rate limit + validation wiring
-│       ├── services/       crypto · emailer · queryRunner · scheduler
+│       ├── services/       crypto · emailer · queryRunner · report/alert schedulers
 │       ├── middleware/     auth (JWT) · rateLimit · validate · asyncHandler
 │       ├── validation/     Joi schemas for request bodies
 │       ├── errors/         Typed AppError subclasses
@@ -49,7 +50,7 @@ litabase/
 │       ├── core/           Router, HTTP client, DOM builder (h()), store, sqlBuilder
 │       ├── ui/             Modal, Toast, state elements
 │       ├── components/     DashboardGrid, QueryList, …
-│       └── features/       auth · connections · editor · builder · dashboard · schedules · widgets
+│       └── features/       auth · connections · editor · builder · dashboard · schedules · alerts · widgets
 │
 ├── docker-compose.yml       Base Compose config
 ├── docker-compose.dev.yml   Dev overrides (native node + hot-reload)
@@ -113,7 +114,7 @@ DATABASE_URL=postgresql://litabase:devpassword@localhost:5432/litabase
 JWT_SECRET=your-super-secret-jwt-key-change-this
 JWT_EXPIRES_IN=7d
 
-# Email (optional — needed only for scheduled reports)
+# Email (optional — needed for scheduled reports and threshold alerts)
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=587
 SMTP_USER=your@email.com
@@ -277,11 +278,15 @@ Authorization: Bearer <token>
 | POST | `/api/dashboards/:id/widgets` | Admin/Editor | Add widget |
 | PUT | `/api/dashboards/:id/widgets/:wid` | Admin/Editor | Update widget |
 | DELETE | `/api/dashboards/:id/widgets/:wid` | Admin/Editor | Remove widget |
-| GET | `/api/schedules` | Admin | List schedules |
-| POST | `/api/schedules` | Admin | Create schedule |
-| PUT | `/api/schedules/:id` | Admin | Update schedule |
-| DELETE | `/api/schedules/:id` | Admin | Delete schedule |
-| POST | `/api/schedules/:id/run` | Admin | Trigger manually |
+| GET | `/api/schedules` | Admin/Editor | List authorized schedules |
+| POST | `/api/schedules` | Admin/Editor | Create schedule |
+| PUT | `/api/schedules/:id` | Admin/Editor | Update schedule |
+| DELETE | `/api/schedules/:id` | Admin/Editor | Delete schedule |
+| POST | `/api/schedules/:id/run` | Admin/Editor | Trigger manually |
+| GET | `/api/alerts` | Admin/Editor | List alerts (editors see their own) |
+| POST | `/api/alerts` | Admin/Editor | Create an alert on an authorized saved query |
+| PUT | `/api/alerts/:id` | Admin/Editor | Update or pause an alert you own (admins can manage all) |
+| DELETE | `/api/alerts/:id` | Admin/Editor | Delete an alert you own (admins can manage all) |
 | GET | `/api/health` | — | Compatibility health check |
 | GET | `/api/health/live` | — | Process liveness |
 | GET | `/api/health/ready` | — | Metadata database readiness |
@@ -315,6 +320,7 @@ Dependabot opens weekly batched PRs for npm (backend + frontend) and GitHub Acti
 | `TRUST_PROXY` | No | Set to `1` only when the backend is reachable through a single trusted proxy that replaces `X-Forwarded-For` |
 | `AUTH_RATE_LIMIT_MAX` | No | Login/register attempts per 15 min (default `20`) |
 | `QUERY_RATE_LIMIT_MAX` | No | Query runs per user per minute (default `60`) |
+| `ALERT_MUTATION_RATE_LIMIT_MAX` | No | Alert create/update/delete requests per user per 15 min (default `20`) |
 | `METADATA_RATE_LIMIT_MAX` | No | Tables/columns calls per user per minute (default `120`) |
 | `SMTP_HOST` | No* | SMTP server for scheduled report emails |
 | `SMTP_PORT` | No | SMTP port (default `587`) |
@@ -322,7 +328,7 @@ Dependabot opens weekly batched PRs for npm (backend + frontend) and GitHub Acti
 | `SMTP_PASS` | No* | SMTP password |
 | `EMAIL_FROM` | No* | From address on report emails |
 
-*Required only if you use scheduled reports.
+*Required only if you use scheduled reports or threshold alerts.
 
 ---
 

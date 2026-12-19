@@ -11,6 +11,7 @@ import { BuilderFeature } from './features/builder.js';
 import { ConnectionsFeature } from './features/connections.js';
 import { QueriesFeature } from './features/queries.js';
 import { SchedulesFeature } from './features/schedules.js';
+import { AlertsFeature } from './features/alerts.js';
 import { DashboardFeature } from './features/dashboard.js';
 import { WidgetsFeature } from './features/widgets.js';
 
@@ -29,6 +30,7 @@ document.addEventListener('DOMContentLoaded', () => {
   ConnectionsFeature.init();
   QueriesFeature.init();
   SchedulesFeature.init();
+  AlertsFeature.init();
   DashboardFeature.init();
   WidgetsFeature.init();
 

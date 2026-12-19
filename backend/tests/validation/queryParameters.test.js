@@ -54,4 +54,18 @@ describe('query parameter request validation', () => {
       parameters: ['North'],
     }).error).toBeDefined();
   });
+
+  it('validates bounded numeric threshold alert configuration', () => {
+    const alert = {
+      name: 'Revenue low', query_id: '123e4567-e89b-42d3-a456-426614174000',
+      column_name: 'revenue', operator: 'lt', threshold: 100,
+      cron_expression: '0 * * * *',
+    };
+    expect(schemas.alertCreate.validate(alert).error).toBeUndefined();
+    expect(schemas.alertCreate.validate({ ...alert, operator: 'DROP TABLE' }).error).toBeDefined();
+    expect(schemas.alertCreate.validate({ ...alert, threshold: '100' }).error).toBeDefined();
+    expect(schemas.alertCreate.validate({ ...alert, column_name: 'x'.repeat(201) }).error).toBeDefined();
+    expect(schemas.alertUpdate.validate({ is_active: false }).error).toBeUndefined();
+    expect(schemas.alertUpdate.validate({}).error).toBeDefined();
+  });
 });

@@ -37,6 +37,13 @@ const queryRunLimiter = makeLimiter({
   message: 'Query rate limit exceeded, please slow down.',
 });
 
+const alertMutationLimiter = makeLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: parseInt(process.env.ALERT_MUTATION_RATE_LIMIT_MAX, 10) || 20,
+  keyGenerator: (req) => req.user?.id || rateLimit.ipKeyGenerator(req.ip),
+  message: 'Alert management rate limit exceeded, please slow down.',
+});
+
 // Metadata browsing (tables/columns) — generous, keyed per user.
 const metadataLimiter = makeLimiter({
   windowMs: 60 * 1000,
@@ -45,4 +52,4 @@ const metadataLimiter = makeLimiter({
   message: 'Metadata request limit exceeded, please slow down.',
 });
 
-module.exports = { makeLimiter, authLimiter, queryRunLimiter, metadataLimiter };
+module.exports = { makeLimiter, authLimiter, queryRunLimiter, alertMutationLimiter, metadataLimiter };

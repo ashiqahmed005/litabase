@@ -14,7 +14,7 @@ it.each([
   ['get', '/connections'], ['post', '/connections/' + id + '/test'],
   ['get', '/connections/' + id + '/tables'], ['get', '/connections/' + id + '/columns'],
   ['get', '/connections/' + id + '/schema'],
-  ['get', '/schedules'], ['put', '/auth/grants'], ['post', '/auth/invitations'],
+  ['get', '/schedules'], ['get', '/alerts'], ['put', '/auth/grants'], ['post', '/auth/invitations'],
 ])('uses current viewer role for %s %s even with stale admin token', async (method, path) => {
   users.findById.mockResolvedValue({ id, role: 'viewer' });
   await request(app)[method]('/api' + path).set('Authorization', 'Bearer ' + token).expect(403);
