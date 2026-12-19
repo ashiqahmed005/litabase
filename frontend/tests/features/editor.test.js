@@ -210,6 +210,7 @@ describe('EditorFeature SQL editing and execution', () => {
     ]);
     let active = 0;
     let peak = 0;
+    let secondConnectionAttempts = 0;
     mocks.schema.mockImplementation((id, signal) => new Promise((resolve, reject) => {
       active++;
       peak = Math.max(peak, active);
@@ -224,9 +225,16 @@ describe('EditorFeature SQL editing and execution', () => {
         setTimeout(() => finish(reject, new Error('Query cancelled')), 20);
       }, { once: true });
       if (id === 'connection-2') {
-        setTimeout(() => finish(resolve, { tables: [{
-          schema: 'sales', name: 'orders', type: 'table', columns: [{ name: 'id' }],
-        }] }), 20);
+        secondConnectionAttempts++;
+        setTimeout(() => {
+          if (secondConnectionAttempts === 1) {
+            finish(reject, Object.assign(new Error('Query capacity reached'), { status: 429 }));
+          } else {
+            finish(resolve, { tables: [{
+              schema: 'sales', name: 'orders', type: 'table', columns: [{ name: 'id' }],
+            }] });
+          }
+        }, 20);
       }
     }));
 
@@ -236,10 +244,12 @@ describe('EditorFeature SQL editing and execution', () => {
     select.value = 'connection-2';
     select.dispatchEvent(new Event('change'));
 
-    await vi.waitFor(() => expect(mocks.schema).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(mocks.schema).toHaveBeenCalledTimes(3));
     await vi.waitFor(() => expect(mocks.reconfigured.at(-1)?.extension.config.schema?.sales?.orders?.children)
       .toEqual(['id']));
     expect(peak).toBe(1);
+    expect(secondConnectionAttempts).toBe(2);
+    expect(mocks.schema.mock.calls[0][1].aborted).toBe(true);
   });
 
   it('uses the SQLite dialect for SQLite schema suggestions', async () => {
@@ -276,6 +286,19 @@ describe('EditorFeature SQL editing and execution', () => {
     expect(document.getElementById('schema-autocomplete-status').textContent).toContain('Schema suggestions are incomplete');
     EditorFeature.setSql('SELECT 1;');
     expect(EditorFeature.getSql()).toBe('SELECT 1;');
+  });
+
+  it('uses retained table metadata and explains when column metadata is partial', async () => {
+    mocks.schema.mockResolvedValue({
+      incomplete: true,
+      tables: [{ schema: 'public', name: 'large_table', type: 'table', columns: [] }],
+    });
+    await mocks.enter();
+
+    await vi.waitFor(() => expect(mocks.reconfigured.at(-1)?.extension.config.schema?.public?.large_table?.self?.label)
+      .toBe('large_table'));
+    expect(document.getElementById('schema-autocomplete-status').textContent)
+      .toContain('Schema suggestions are incomplete');
   });
 
   it('sends JSON typed parameter values separately from the visible SQL', async () => {

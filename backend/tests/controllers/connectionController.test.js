@@ -159,19 +159,19 @@ describe('schema()', () => {
   });
 
   it('returns all table and column metadata from one service call', async () => {
-    const tables = [{
+    const schema = { tables: [{
       schema: 'public', name: 'orders', type: 'table',
       columns: [{ name: 'id', normalized_type: 'number', is_primary_key: true }],
-    }];
+    }], incomplete: false };
     connRepo.findById.mockResolvedValue(conn);
-    listSchema.mockResolvedValue(tables);
+    listSchema.mockResolvedValue(schema);
 
     const res = makeRes();
     await ctrl.schema({ params: { id: 'c1' } }, res);
 
     expect(listSchema).toHaveBeenCalledTimes(1);
     expect(listSchema).toHaveBeenCalledWith(conn);
-    expect(res.json).toHaveBeenCalledWith({ tables });
+    expect(res.json).toHaveBeenCalledWith(schema);
   });
 });
 

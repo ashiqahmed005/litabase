@@ -66,6 +66,20 @@ function _saveQueryFormEl() {
   );
 }
 
+function _waitForRetry(delayMs, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(new Error('Query cancelled'));
+    const cleanup = () => signal.removeEventListener('abort', abort);
+    const timer = setTimeout(() => { cleanup(); resolve(); }, delayMs);
+    const abort = () => {
+      clearTimeout(timer);
+      cleanup();
+      reject(new Error('Query cancelled'));
+    };
+    signal.addEventListener('abort', abort, { once: true });
+  });
+}
+
 function _tableLabel(table) {
   return table.schema && table.schema !== 'public' && table.schema !== 'main'
     ? `${table.schema}.${table.name}`
@@ -105,7 +119,18 @@ async function _loadColumns(connection, table) {
 }
 
 async function _fetchAutocompleteSchema(connection, signal) {
-  const { tables = [] } = await ConnectionService.schema(connection.id, signal);
+  const retryDelays = [100, 250, 500, 1000, 1500];
+  let response;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      response = await ConnectionService.schema(connection.id, signal);
+      break;
+    } catch (error) {
+      if (signal.aborted || error.status !== 429 || attempt >= retryDelays.length) throw error;
+      await _waitForRetry(retryDelays[attempt], signal);
+    }
+  }
+  const { tables = [], incomplete = false } = response;
   // Database identifiers are untrusted keys; null-prototype maps prevent
   // names such as `__proto__` from changing frontend object prototypes.
   const schema = Object.create(null);
@@ -123,7 +148,7 @@ async function _fetchAutocompleteSchema(connection, signal) {
   return {
     schema,
     defaultSchema: schemaNames.length === 1 ? schemaNames[0] : undefined,
-    incomplete: false,
+    incomplete,
   };
 }
 

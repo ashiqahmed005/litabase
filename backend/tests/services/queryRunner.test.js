@@ -281,7 +281,7 @@ describe('listSchema', () => {
       ],
     });
 
-    await expect(listSchema(pgConn)).resolves.toEqual([
+    await expect(listSchema(pgConn)).resolves.toEqual({ tables: [
       { schema: 'public', name: 'orders', type: 'table', columns: [
         { name: 'id', data_type: 'integer', normalized_type: 'number', nullable: false, default: null, ordinal_position: 1, is_primary_key: true },
         { name: 'total', data_type: 'numeric', normalized_type: 'number', nullable: true, default: null, ordinal_position: 2, is_primary_key: false },
@@ -289,9 +289,9 @@ describe('listSchema', () => {
       { schema: 'sales', name: 'orders', type: 'view', columns: [
         { name: 'id', data_type: 'integer', normalized_type: 'number', nullable: true, default: null, ordinal_position: 1, is_primary_key: false },
       ] },
-    ]);
+    ], incomplete: false });
     expect(mockPgClient.execute.mock.calls[0][0]).toContain('information_schema.columns');
-    expect(mockPgCursor.values).toEqual([5000, 0]);
+    expect(mockPgCursor.read.mock.calls[0][0]).toBe(25001);
   });
 
   it('groups MySQL metadata rows', async () => {
@@ -301,30 +301,33 @@ describe('listSchema', () => {
       { schema: 'shop', name: 'orders', type: 'table', column_name: 'id', data_type: 'int', udt_name: 'int', nullable: 0, column_default: null, ordinal_position: 1, is_primary_key: 1 },
     ], fields]);
 
-    await expect(listSchema(mysqlConn)).resolves.toEqual([{
+    await expect(listSchema(mysqlConn)).resolves.toEqual({ tables: [{
       schema: 'shop', name: 'orders', type: 'table', columns: [
         { name: 'id', data_type: 'int', normalized_type: 'number', nullable: false, default: null, ordinal_position: 1, is_primary_key: true },
       ],
-    }]);
+    }], incomplete: false });
   });
 
-  it('pages through schemas larger than the per-query result cap', async () => {
+  it('retains table suggestions when the schema reaches its metadata bound', async () => {
     const fields = ['schema', 'name', 'type', 'column_name', 'data_type', 'udt_name', 'nullable', 'column_default', 'ordinal_position', 'is_primary_key']
       .map(name => ({ name }));
-    const makeRows = (start, count) => Array.from({ length: count }, (_, index) => ({
-      schema: 'shop', name: 'orders', type: 'table', column_name: `column_${start + index}`,
+    const columnRows = Array.from({ length: 25001 }, (_, index) => ({
+      schema: 'shop', name: 'orders', type: 'table', column_name: `column_${index}`,
       data_type: 'int', udt_name: 'int', nullable: 0, column_default: null,
-      ordinal_position: start + index + 1, is_primary_key: 0,
+      ordinal_position: index + 1, is_primary_key: 0,
     }));
-    mockMysqlConn.execute.mockImplementation(async (_sql, values) => [
-      makeRows(values[1], values[1] === 0 ? 5000 : 1), fields,
-    ]);
+    mockMysqlConn.execute.mockImplementation(async sql => sql.includes('information_schema.columns')
+      ? [columnRows, fields]
+      : [[
+        { schema: 'shop', name: 'orders', type: 'table' },
+        { schema: 'shop', name: 'customers', type: 'table' },
+      ], [{ name: 'schema' }, { name: 'name' }, { name: 'type' }]]);
 
     const result = await listSchema(mysqlConn);
-    expect(result[0].columns).toHaveLength(5001);
-    expect(result[0].columns.at(-1).ordinal_position).toBe(5001);
-    const pageCalls = mockMysqlConn.connection.query.mock.calls.filter(([sql]) => sql.includes('LIMIT ? OFFSET ?'));
-    expect(pageCalls.map(([, values]) => values)).toEqual([[5000, 0], [5000, 5000]]);
+    expect(result.incomplete).toBe(true);
+    expect(result.tables).toHaveLength(2);
+    expect(result.tables.find(table => table.name === 'orders').columns).toHaveLength(25000);
+    expect(result.tables.find(table => table.name === 'customers').columns).toEqual([]);
   });
 
   it('reads SQLite table and view columns in one metadata query', async () => {
@@ -338,7 +341,7 @@ describe('listSchema', () => {
     db.close();
 
     try {
-      await expect(listSchema({ type: 'sqlite', database_name: filename })).resolves.toEqual([
+      await expect(listSchema({ type: 'sqlite', database_name: filename })).resolves.toEqual({ tables: [
         { schema: 'main', name: 'order_totals', type: 'view', columns: [
           { name: 'total', data_type: 'REAL', normalized_type: 'number', nullable: true, default: null, ordinal_position: 1, is_primary_key: false },
         ] },
@@ -346,7 +349,7 @@ describe('listSchema', () => {
           { name: 'id', data_type: 'INTEGER', normalized_type: 'number', nullable: true, default: null, ordinal_position: 1, is_primary_key: true },
           { name: 'total', data_type: 'REAL', normalized_type: 'number', nullable: true, default: null, ordinal_position: 2, is_primary_key: false },
         ] },
-      ]);
+      ], incomplete: false });
     } finally {
       fs.rmSync(filename, { force: true });
     }

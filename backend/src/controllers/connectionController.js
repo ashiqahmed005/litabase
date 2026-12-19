@@ -70,8 +70,7 @@ async function schema(req, res) {
   const conn = await connRepo.findById(req.params.id);
   if (!conn) throw new NotFoundError('Connection not found');
 
-  const tables = await listSchema(conn);
-  res.json({ tables });
+  res.json(await listSchema(conn));
 }
 
 async function update(req, res) {
