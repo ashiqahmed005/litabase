@@ -82,6 +82,26 @@ describe('saved query result cache', () => {
     expect(oversized).toHaveBeenCalledTimes(2);
   });
 
+  it('keeps byte accounting correct when identical cache misses finish concurrently', async () => {
+    const resolveLoads = [];
+    const loadLarge = () => new Promise(resolve => resolveLoads.push(resolve));
+    const first = cache.runCachedQuery(identity(), loadLarge);
+    const second = cache.runCachedQuery(identity(), loadLarge);
+    const largeResult = { columns: ['payload'], rows: [['x'.repeat(5_100_000)]], rowCount: 1 };
+    resolveLoads[0](largeResult);
+    resolveLoads[1](largeResult);
+    await Promise.all([first, second]);
+
+    await cache.runCachedQuery(identity({ queryId: 'small-query' }), async () => ({
+      columns: ['payload'], rows: [['x'.repeat(400_000)]], rowCount: 1,
+    }));
+    const shouldNotRun = jest.fn();
+    const hit = await cache.runCachedQuery(identity(), shouldNotRun);
+
+    expect(hit.cacheHit).toBe(true);
+    expect(shouldNotRun).not.toHaveBeenCalled();
+  });
+
   it('evicts the least recently used entry when the entry cap is reached', async () => {
     const load = jest.fn(async () => ({ columns: ['n'], rows: [[1]], rowCount: 1 }));
     for (let index = 0; index < cache.MAX_ENTRIES; index += 1) {
