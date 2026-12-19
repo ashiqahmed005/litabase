@@ -44,6 +44,24 @@ it('opens existing SQLite data read-only and refuses to create missing files', a
   ]);
 });
 
+it('binds SQLite values in the isolated reader process', async () => {
+  createFixture().close();
+
+  await expect(runQuery(conn, 'SELECT n FROM sample WHERE n = ?', { values: [42] })).resolves.toEqual({
+    columns: ['n'], rows: [[42]], rowCount: 1,
+  });
+  await expect(runQuery(conn, 'SELECT n FROM sample WHERE n = ?', { values: [7] })).resolves.toEqual({
+    columns: ['n'], rows: [], rowCount: 0,
+  });
+  // SQLite has no boolean type: true/false must coerce to 1/0, not throw.
+  await expect(runQuery(conn, 'SELECT ? AS b', { values: [true] })).resolves.toEqual({
+    columns: ['b'], rows: [[1]], rowCount: 1,
+  });
+  await expect(runQuery(conn, 'SELECT ? AS b', { values: [false] })).resolves.toEqual({
+    columns: ['b'], rows: [[0]], rowCount: 1,
+  });
+});
+
 it('kills overdue SQLite children, rejects excess work and can run again', async () => {
   const lock = createFixture();
   lock.exec('BEGIN EXCLUSIVE');

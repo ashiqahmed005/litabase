@@ -63,6 +63,20 @@ const queryUpdate = Joi.object({
 const queryRun = Joi.object({
   connection_id: uuid.required(),
   sql: Joi.string().min(1).max(100_000).required(),
+  parameters: Joi.array().max(100).items(Joi.alternatives().try(
+    Joi.string().allow('').max(4096),
+    Joi.number().strict(),
+    Joi.boolean().strict(),
+    Joi.valid(null),
+  )),
+});
+const queryRunSaved = Joi.object({
+  widget_id: uuid,
+  parameters: Joi.when('widget_id', {
+    is: Joi.exist(),
+    then: Joi.forbidden(),
+    otherwise: queryRun.extract('parameters'),
+  }),
 });
 
 // ── Dashboards & widgets ──────────────────────────────────────────────────────
@@ -121,7 +135,7 @@ const scheduleUpdate = Joi.object(scheduleFields).min(1);
 module.exports = {
   register, login, invite, grant,
   connectionCreate, connectionUpdate,
-  queryCreate, queryUpdate, queryRun,
+  queryCreate, queryUpdate, queryRun, queryRunSaved,
   dashboardCreate, dashboardUpdate, widgetAdd, widgetUpdate,
   scheduleCreate, scheduleUpdate,
 };

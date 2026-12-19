@@ -24,6 +24,19 @@ let _lastResult = null;
 let _tableContext = null;
 const _columnCache = new Map();
 
+function _queryParameters() {
+  const input = document.getElementById('query-parameters-input')?.value.trim();
+  if (!input) return undefined;
+  const parameters = JSON.parse(input);
+  if (!Array.isArray(parameters)) throw new Error('Parameter values must be a JSON array');
+  return parameters;
+}
+
+function _clearQueryParameters() {
+  const input = document.getElementById('query-parameters-input');
+  if (input) input.value = '';
+}
+
 // ── Form factory ──────────────────────────────────────────────────────────────
 function _saveQueryFormEl() {
   return h('div', { class: 'form' },
@@ -232,13 +245,19 @@ async function _run() {
   if (!sqlText)      return Toast.error('Write a SQL query first');
   if (!connectionId) return Toast.error('Select a connection');
 
+  let parameters;
+  try { parameters = _queryParameters(); }
+  catch { return Toast.error('Enter parameter values as a valid JSON array'); }
+
   const btn = document.getElementById('run-query-btn');
   activeQuery?.abort();
   const current = new AbortController();
   activeQuery = current;
   btn.textContent = 'Cancel query';
   try {
-    const result = await QueryService.run(connectionId, sqlText, current.signal);
+    const result = parameters === undefined
+      ? await QueryService.run(connectionId, sqlText, current.signal)
+      : await QueryService.run(connectionId, sqlText, current.signal, parameters);
     if (current.signal.aborted) return;
     _lastResult = result;
     _displayResults(_lastResult);
@@ -299,6 +318,8 @@ function _openDrilldown({ label, value, xCol, yCol }) {
       h('button', {
         type: 'button', class: 'btn btn-primary',
         onClick: async () => {
+          // Drilldown wraps the CURRENT query — keep the user's parameter
+          // values so the wrapped SQL still binds correctly.
           EditorFeature.setSql(filterSql);
           Modal.close();
           await _run();
@@ -392,6 +413,7 @@ export const EditorFeature = {
         // Wait for the next paint — CodeMirror requires its container to be
         // visible and laid out before accepting dispatch calls.
         requestAnimationFrame(() => {
+          _clearQueryParameters();
           EditorFeature.setSql(q.sql_text);
           const sel = document.getElementById('connection-select');
           if (q.connection_id) sel.value = q.connection_id;
@@ -405,6 +427,7 @@ export const EditorFeature = {
         await ConnectionsFeature.loadIntoSelect();
         _initEditor();
         if (connectionId) document.getElementById('connection-select').value = String(connectionId);
+        _clearQueryParameters();
         EditorFeature.setSql(sql);
         if (run) await _run();
       });
@@ -420,6 +443,10 @@ export const EditorFeature = {
         if (connection?.id) sel.value = connection.id;
         _renderTableSuggestions();
 
+        // A table preview is a fresh parameterless query — stale parameter
+        // values from the previous query must not leak into it (SQLite would
+        // reject the extra bound values).
+        _clearQueryParameters();
         const previewSql = `SELECT *\nFROM ${_tableRef(connection, table)}\nLIMIT 100;`;
         EditorFeature.setSql(previewSql);
         await _run();
