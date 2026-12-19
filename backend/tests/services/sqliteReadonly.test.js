@@ -71,6 +71,14 @@ it('executes filter and column wrappers around SQL with trailing comments', asyn
   await expect(runQuery(conn, filtered.sql, { values: filtered.values })).resolves.toEqual({
     columns: ['n'], rows: [[42]], rowCount: 1,
   });
+
+  // SQLite has no boolean type: true/false must coerce to 1/0, not throw.
+  await expect(runQuery(conn, 'SELECT ? AS b', { values: [true] })).resolves.toEqual({
+    columns: ['b'], rows: [[1]], rowCount: 1,
+  });
+  await expect(runQuery(conn, 'SELECT ? AS b', { values: [false] })).resolves.toEqual({
+    columns: ['b'], rows: [[0]], rowCount: 1,
+  });
 });
 
 it('kills overdue SQLite children, rejects excess work and can run again', async () => {

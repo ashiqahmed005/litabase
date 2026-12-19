@@ -3,6 +3,9 @@ const { serialize } = require('node:v8');
 const Database = require('better-sqlite3');
 
 function run({ filename, sqlText, values = [], timeout, maxResultBytes, maxRows }) {
+  // SQLite has no boolean type: coerce true/false to 1/0 before binding,
+  // otherwise better-sqlite3 throws and valid parameters fail with a 400.
+  const boundValues = values.map(v => typeof v === 'boolean' ? (v ? 1 : 0) : v);
   let db;
   try {
     if (filename === ':litabase-sample:') {
@@ -25,7 +28,7 @@ function run({ filename, sqlText, values = [], timeout, maxResultBytes, maxRows 
     let resultBytes = serialize(columns).length;
     let jsonBytes = Buffer.byteLength(JSON.stringify(columns));
     let truncated = false;
-    for (const row of stmt.raw().iterate(...values)) {
+    for (const row of stmt.raw().iterate(...boundValues)) {
       if (rows.length >= maxRows) {
         truncated = true;
         break;

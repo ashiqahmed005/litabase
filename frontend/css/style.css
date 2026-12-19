@@ -246,6 +246,9 @@ input, select, textarea { font-family: var(--font); }
 
 /* ===== Editor ===== */
 .editor-layout { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.query-parameters { display: grid; gap: 6px; margin-top: 12px; max-width: 760px; }
+.query-parameters label { color: var(--text-secondary); font-size: 12px; font-weight: 600; }
+.query-parameters .form-textarea { min-height: 56px; resize: vertical; font-family: var(--mono); font-size: 12px; }
 .sql-editor-wrap {
   flex-shrink: 0; border-radius: var(--radius); overflow: hidden;
   border: 1px solid var(--border); box-shadow: var(--shadow-soft);

@@ -53,6 +53,7 @@ function mountEditorPage() {
   document.body.innerHTML = `
     <div id="sql-editor"></div>
     <select id="connection-select"><option value="connection-1">Connection</option></select>
+    <textarea id="query-parameters-input"></textarea>
     <button id="run-query-btn">Run Query</button>
     <button id="save-query-btn">Save</button>
     <button id="export-csv-btn">Export</button>
@@ -96,6 +97,55 @@ describe('EditorFeature SQL editing and execution', () => {
     expect(shortcut).toBeDefined();
     expect(shortcut.run()).toBe(true);
     await vi.waitFor(() => expect(mocks.run).toHaveBeenCalledWith('connection-1', 'SELECT 42;', expect.any(AbortSignal)));
+  });
+
+  it('sends JSON typed parameter values separately from the visible SQL', async () => {
+    await mocks.enter();
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    EditorFeature.setSql('SELECT $1, $2, $3, $4;');
+    document.getElementById('query-parameters-input').value = '["North", 7, true, null]';
+
+    document.getElementById('run-query-btn').click();
+    await vi.waitFor(() => expect(mocks.run).toHaveBeenCalledWith(
+      'connection-1', 'SELECT $1, $2, $3, $4;', expect.any(AbortSignal), ['North', 7, true, null],
+    ));
+  });
+
+  it('clears stale parameter values when opening an unrelated query', async () => {
+    await mocks.enter();
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    EditorFeature.setSql('SELECT * FROM sample WHERE n = ?;');
+    document.getElementById('query-parameters-input').value = '[42]';
+    document.getElementById('run-query-btn').click();
+    await vi.waitFor(() => expect(mocks.run).toHaveBeenLastCalledWith(
+      'connection-1', 'SELECT * FROM sample WHERE n = ?;', expect.any(AbortSignal), [42],
+    ));
+
+    Events.emit('query:open-sql', { sql: 'SELECT * FROM sample LIMIT 100;', connectionId: 'connection-1', run: true });
+    await vi.waitFor(() => expect(mocks.run).toHaveBeenLastCalledWith(
+      'connection-1', 'SELECT * FROM sample LIMIT 100;', expect.any(AbortSignal),
+    ));
+    expect(document.getElementById('query-parameters-input').value).toBe('');
+  });
+
+  it('clears stale parameter values when opening a table preview', async () => {
+    await mocks.enter();
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    EditorFeature.setSql('SELECT * FROM sample WHERE n = ?;');
+    document.getElementById('query-parameters-input').value = '[42]';
+    document.getElementById('run-query-btn').click();
+    await vi.waitFor(() => expect(mocks.run).toHaveBeenLastCalledWith(
+      'connection-1', 'SELECT * FROM sample WHERE n = ?;', expect.any(AbortSignal), [42],
+    ));
+
+    Events.emit('connection:table-open', {
+      connection: { id: 'connection-1', type: 'sqlite' },
+      table: { schema: 'main', name: 'sample' },
+    });
+    await vi.waitFor(() => expect(document.getElementById('query-parameters-input').value).toBe(''));
+    await vi.waitFor(() => expect(mocks.run).toHaveBeenLastCalledWith(
+      'connection-1', expect.stringContaining('SELECT *'), expect.any(AbortSignal),
+    ));
   });
 
   it('discloses when the backend capped the result rows', async () => {

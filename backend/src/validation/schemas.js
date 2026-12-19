@@ -63,8 +63,13 @@ const queryUpdate = Joi.object({
 const queryRun = Joi.object({
   connection_id: uuid.required(),
   sql: Joi.string().min(1).max(100_000).required(),
+  parameters: Joi.array().max(100).items(Joi.alternatives().try(
+    Joi.string().allow('').max(4096),
+    Joi.number().strict(),
+    Joi.boolean().strict(),
+    Joi.valid(null),
+  )),
 });
-
 const dashboardFilter = Joi.object({
   column: Joi.string().trim().min(1).max(200).required(),
   op: Joi.string().valid(
@@ -81,11 +86,16 @@ const dashboardFilter = Joi.object({
       Joi.valid(null),
     ).required(),
 });
-const dashboardFilters = Joi.array().items(dashboardFilter).max(8).default([]);
+const dashboardFilters = Joi.array().items(dashboardFilter).max(8);
 const queryRunSaved = Joi.object({
   widget_id: uuid,
   filters: dashboardFilters,
-});
+  parameters: Joi.when('widget_id', {
+    is: Joi.exist(),
+    then: Joi.forbidden(),
+    otherwise: queryRun.extract('parameters'),
+  }),
+}).oxor('filters', 'parameters');
 
 // ── Dashboards & widgets ──────────────────────────────────────────────────────
 const CHART_TYPES = ['table', 'bar', 'line', 'pie', 'scatter'];
