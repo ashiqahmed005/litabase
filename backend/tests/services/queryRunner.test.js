@@ -59,7 +59,7 @@ jest.mock('mysql2/promise', () => ({
 // Set encryption key so crypto.js doesn't throw
 process.env.ENCRYPTION_KEY = 'test-key-exactly-32-chars-xxxxxx';
 
-const { runQuery, listColumns, normalizeColumnType } = require('../../src/services/queryRunner');
+const { runQuery, listColumns, listSchema, normalizeColumnType } = require('../../src/services/queryRunner');
 
 const pgConn = {
   type: 'postgres', host: 'localhost', port: 5432,
@@ -265,6 +265,104 @@ describe('listColumns', () => {
   it('rejects unsafe identifiers', async () => {
     await expect(listColumns(pgConn, { schema: 'public', table: 'users\0evil' }))
       .rejects.toThrow('Invalid table name');
+  });
+});
+
+describe('listSchema', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it('groups PostgreSQL metadata rows into schema-qualified tables', async () => {
+    mockPgClient.execute.mockResolvedValue({
+      fields: [],
+      rows: [
+        ['public', 'orders', 'table', 'id', 'integer', 'int4', false, null, 1, true],
+        ['public', 'orders', 'table', 'total', 'numeric', 'numeric', true, null, 2, false],
+        ['sales', 'orders', 'view', 'id', 'integer', 'int4', true, null, 1, false],
+      ],
+    });
+
+    await expect(listSchema(pgConn)).resolves.toEqual({ tables: [
+      { schema: 'public', name: 'orders', type: 'table', columns: [
+        { name: 'id', data_type: 'integer', normalized_type: 'number', nullable: false, default: null, ordinal_position: 1, is_primary_key: true },
+        { name: 'total', data_type: 'numeric', normalized_type: 'number', nullable: true, default: null, ordinal_position: 2, is_primary_key: false },
+      ] },
+      { schema: 'sales', name: 'orders', type: 'view', columns: [
+        { name: 'id', data_type: 'integer', normalized_type: 'number', nullable: true, default: null, ordinal_position: 1, is_primary_key: false },
+      ] },
+    ], incomplete: false });
+    expect(mockPgClient.execute.mock.calls[0][0]).toContain('information_schema.columns');
+    expect(mockPgCursor.read.mock.calls[0][0]).toBe(25001);
+  });
+
+  it('groups MySQL metadata rows', async () => {
+    const fields = ['schema', 'name', 'type', 'column_name', 'data_type', 'udt_name', 'nullable', 'column_default', 'ordinal_position', 'is_primary_key']
+      .map(name => ({ name }));
+    mockMysqlConn.execute.mockResolvedValue([[
+      { schema: 'shop', name: 'orders', type: 'table', column_name: 'id', data_type: 'int', udt_name: 'int', nullable: 0, column_default: null, ordinal_position: 1, is_primary_key: 1 },
+    ], fields]);
+
+    await expect(listSchema(mysqlConn)).resolves.toEqual({ tables: [{
+      schema: 'shop', name: 'orders', type: 'table', columns: [
+        { name: 'id', data_type: 'int', normalized_type: 'number', nullable: false, default: null, ordinal_position: 1, is_primary_key: true },
+      ],
+    }], incomplete: false });
+  });
+
+  it('retains table suggestions when the schema reaches its metadata bound', async () => {
+    const fields = ['schema', 'name', 'type', 'column_name', 'data_type', 'udt_name', 'nullable', 'column_default', 'ordinal_position', 'is_primary_key']
+      .map(name => ({ name }));
+    const columnRows = Array.from({ length: 25001 }, (_, index) => ({
+      schema: 'shop', name: 'orders', type: 'table', column_name: `column_${index}`,
+      data_type: 'int', udt_name: 'int', nullable: 0, column_default: null,
+      ordinal_position: index + 1, is_primary_key: 0,
+    }));
+    mockMysqlConn.execute.mockImplementation(async sql => sql.includes('information_schema.columns')
+      ? [columnRows, fields]
+      : [[
+        { schema: 'shop', name: 'orders', type: 'table' },
+        { schema: 'shop', name: 'customers', type: 'table' },
+      ], [{ name: 'schema' }, { name: 'name' }, { name: 'type' }]]);
+
+    const result = await listSchema(mysqlConn);
+    expect(result.incomplete).toBe(true);
+    expect(result.tables).toHaveLength(2);
+    expect(result.tables.find(table => table.name === 'orders').columns).toHaveLength(25000);
+    expect(result.tables.find(table => table.name === 'customers').columns).toEqual([]);
+  });
+
+  it('reads SQLite table and view columns in one metadata query', async () => {
+    const fs = require('node:fs');
+    const os = require('node:os');
+    const path = require('node:path');
+    const Database = require('better-sqlite3');
+    const filename = path.join(os.tmpdir(), `litabase-schema-${process.pid}-${Date.now()}.sqlite`);
+    const db = new Database(filename);
+    db.exec('CREATE TABLE orders (id INTEGER PRIMARY KEY, total REAL); CREATE VIEW order_totals AS SELECT total FROM orders;');
+    db.close();
+
+    try {
+      await expect(listSchema({ type: 'sqlite', database_name: filename })).resolves.toEqual({ tables: [
+        { schema: 'main', name: 'order_totals', type: 'view', columns: [
+          { name: 'total', data_type: 'REAL', normalized_type: 'number', nullable: true, default: null, ordinal_position: 1, is_primary_key: false },
+        ] },
+        { schema: 'main', name: 'orders', type: 'table', columns: [
+          { name: 'id', data_type: 'INTEGER', normalized_type: 'number', nullable: true, default: null, ordinal_position: 1, is_primary_key: true },
+          { name: 'total', data_type: 'REAL', normalized_type: 'number', nullable: true, default: null, ordinal_position: 2, is_primary_key: false },
+        ] },
+      ], incomplete: false });
+    } finally {
+      fs.rmSync(filename, { force: true });
+    }
+  });
+
+  it('keeps bounded SQLite metadata rows when the JSON response limit is reached', async () => {
+    const connection = { type: 'sqlite', database_name: ':litabase-sample:' };
+    const sql = "SELECT printf('%.*c', 6000000, 'x') AS large_value";
+
+    await expect(runQuery(connection, sql)).rejects.toThrow('SQLite query result exceeds the size limit');
+    await expect(runQuery(connection, sql, { partialOnSizeLimit: true })).resolves.toMatchObject({
+      columns: ['large_value'], rows: [], rowCount: 0, truncated: true,
+    });
   });
 });
 

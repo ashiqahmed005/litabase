@@ -9,6 +9,7 @@ const SQLITE_TIMEOUT_MS = 30_000;
 const SQLITE_MAX_RESULT_BYTES = 8 * 1024 * 1024;
 const SQLITE_MAX_CONCURRENT = 2;
 const MAX_RESULT_ROWS = 5_000;
+const SCHEMA_MAX_ROWS = 25_000;
 let activeSqliteQueries = 0;
 
 const TABLE_LIST_SQL = {
@@ -47,6 +48,85 @@ const TABLE_LIST_SQL = {
     WHERE type IN ('table', 'view')
       AND name NOT LIKE 'sqlite_%'
     ORDER BY name
+  `,
+};
+
+const SCHEMA_SQL = {
+  postgres: `
+    SELECT
+      c.table_schema AS schema,
+      c.table_name AS name,
+      CASE t.table_type
+        WHEN 'BASE TABLE' THEN 'table'
+        WHEN 'VIEW' THEN 'view'
+        ELSE LOWER(t.table_type)
+      END AS type,
+      c.column_name AS column_name,
+      c.data_type,
+      c.udt_name,
+      c.is_nullable = 'YES' AS nullable,
+      c.column_default,
+      c.ordinal_position,
+      pk.column_name IS NOT NULL AS is_primary_key
+    FROM information_schema.columns c
+    JOIN information_schema.tables t
+      ON t.table_schema = c.table_schema
+     AND t.table_name = c.table_name
+    LEFT JOIN (
+      SELECT kcu.table_schema, kcu.table_name, kcu.column_name
+      FROM information_schema.table_constraints tc
+      JOIN information_schema.key_column_usage kcu
+        ON tc.constraint_name = kcu.constraint_name
+       AND tc.table_schema = kcu.table_schema
+       AND tc.table_name = kcu.table_name
+      WHERE tc.constraint_type = 'PRIMARY KEY'
+    ) pk
+      ON pk.table_schema = c.table_schema
+     AND pk.table_name = c.table_name
+     AND pk.column_name = c.column_name
+    WHERE c.table_schema NOT IN ('pg_catalog', 'information_schema')
+    ORDER BY c.table_schema, c.table_name, c.ordinal_position
+  `,
+  mysql: `
+    SELECT
+      c.table_schema AS \`schema\`,
+      c.table_name AS name,
+      CASE t.table_type
+        WHEN 'BASE TABLE' THEN 'table'
+        WHEN 'VIEW' THEN 'view'
+        ELSE LOWER(t.table_type)
+      END AS type,
+      c.column_name AS column_name,
+      c.data_type,
+      c.column_type AS udt_name,
+      c.is_nullable = 'YES' AS nullable,
+      c.column_default,
+      c.ordinal_position,
+      c.column_key = 'PRI' AS is_primary_key
+    FROM information_schema.columns c
+    JOIN information_schema.tables t
+      ON t.table_schema = c.table_schema
+     AND t.table_name = c.table_name
+    WHERE c.table_schema = DATABASE()
+    ORDER BY c.table_name, c.ordinal_position
+  `,
+  sqlite: `
+    SELECT
+      'main' AS schema,
+      m.name,
+      m.type,
+      p.name AS column_name,
+      p.type AS data_type,
+      p.type AS udt_name,
+      p."notnull" = 0 AS nullable,
+      p.dflt_value AS column_default,
+      p.cid + 1 AS ordinal_position,
+      p.pk > 0 AS is_primary_key
+    FROM sqlite_master m
+    JOIN pragma_table_info(m.name) p
+    WHERE m.type IN ('table', 'view')
+      AND m.name NOT LIKE 'sqlite_%'
+    ORDER BY m.name, p.cid
   `,
 };
 
@@ -176,27 +256,28 @@ async function listColumns(connection, { schema, table }) {
 const { execute, interruptible } = require('./execution');
 
 async function runQuery(connection, sqlText, options) {
-  return execute(signal => dispatch(connection, sqlText, signal, options?.values), options);
+  return execute(signal => dispatch(connection, sqlText, signal, options), options);
 }
 
-async function dispatch(connection, sqlText, signal, values) {
+async function dispatch(connection, sqlText, signal, options = {}) {
   const { type } = connection;
+  const { values, maxRows = MAX_RESULT_ROWS } = options;
   if (['postgres', 'mysql'].includes(type) && (!connection.username || !connection.host)) {
     throw new ForbiddenError('Explicit source host and read-only login required');
   }
 
   if (type === 'postgres') {
-    return runPostgres(connection, sqlText, signal, values);
+    return runPostgres(connection, sqlText, signal, values, maxRows);
   } else if (type === 'mysql') {
-    return runMysql(connection, sqlText, signal, values);
+    return runMysql(connection, sqlText, signal, values, maxRows);
   } else if (type === 'sqlite') {
-    return runSqlite(connection, sqlText, signal, values);
+    return runSqlite(connection, sqlText, signal, values, maxRows, options.partialOnSizeLimit);
   } else {
     throw new Error(`Unsupported connection type: ${type}`);
   }
 }
 
-async function runPostgres(connection, sqlText, signal, values) {
+async function runPostgres(connection, sqlText, signal, values, maxRows) {
   const { Client } = require('pg');
   const Cursor = require('pg-cursor');
   const password = connection.password_encrypted ? decrypt(connection.password_encrypted) : '';
@@ -218,7 +299,7 @@ async function runPostgres(connection, sqlText, signal, values) {
       await startPostgresRead(client);
       signal.throwIfAborted();
       const cursor = client.query(new Cursor(sqlText, values, { rowMode: 'array' }));
-      return readPostgresRows(cursor);
+      return readPostgresRows(cursor, maxRows);
     }, async stop => {
       const control = new Client({ ...config, connectionTimeoutMillis: 2000, statement_timeout: 2000 });
       const close = () => control.end().catch(() => {});
@@ -238,16 +319,16 @@ async function runPostgres(connection, sqlText, signal, values) {
   }
 }
 
-async function readPostgresRows(cursor) {
+async function readPostgresRows(cursor, maxRows = MAX_RESULT_ROWS) {
   try {
     const { rows, result: metadata } = await new Promise((resolve, reject) => {
-      cursor.read(MAX_RESULT_ROWS + 1, (error, batch, result) => {
+      cursor.read(maxRows + 1, (error, batch, result) => {
         if (error) reject(error);
         else resolve({ rows: batch, result });
       });
     });
-    const truncated = rows.length > MAX_RESULT_ROWS;
-    const retained = truncated ? rows.slice(0, MAX_RESULT_ROWS) : rows;
+    const truncated = rows.length > maxRows;
+    const retained = truncated ? rows.slice(0, maxRows) : rows;
     const columns = (metadata?.fields || []).map(field => field.name);
     const result = { columns, rows: retained, rowCount: retained.length };
     if (truncated) result.truncated = true;
@@ -257,7 +338,7 @@ async function readPostgresRows(cursor) {
   }
 }
 
-async function runMysql(connection, sqlText, signal, values) {
+async function runMysql(connection, sqlText, signal, values, maxRows) {
   const mysql = require('mysql2/promise');
   const password = connection.password_encrypted ? decrypt(connection.password_encrypted) : '';
   const config = {
@@ -284,7 +365,7 @@ async function runMysql(connection, sqlText, signal, values) {
       let truncated = false;
       try {
         for await (const row of stream) {
-          if (rows.length >= MAX_RESULT_ROWS) {
+          if (rows.length >= maxRows) {
             truncated = true;
             connectionDestroyed = true;
             destroyMysqlTransport(conn);
@@ -326,7 +407,7 @@ function destroyMysqlTransport(connection) {
   else connection.destroy();
 }
 
-async function runSqlite(connection, sqlText, signal, values) {
+async function runSqlite(connection, sqlText, signal, values, maxRows, partialOnSizeLimit = false) {
   if (activeSqliteQueries >= SQLITE_MAX_CONCURRENT) {
     throw new AppError('SQLite query capacity reached; try again later', 503);
   }
@@ -336,7 +417,8 @@ async function runSqlite(connection, sqlText, signal, values) {
     values,
     timeout: SQLITE_TIMEOUT_MS,
     maxResultBytes: SQLITE_MAX_RESULT_BYTES,
-    maxRows: MAX_RESULT_ROWS,
+    maxRows,
+    partialOnSizeLimit: Boolean(partialOnSizeLimit),
   });
   activeSqliteQueries++;
   try {
@@ -385,15 +467,61 @@ async function runSqlite(connection, sqlText, signal, values) {
   }
 }
 
-async function listTables(connection) {
+async function listTables(connection, options) {
   const sql = TABLE_LIST_SQL[connection.type];
   if (!sql) throw new Error(`Unsupported connection type: ${connection.type}`);
-  const result = await runQuery(connection, sql);
+  const result = await runQuery(connection, sql, options);
   return result.rows.map((row) => ({
     schema: row[0],
     name: row[1],
     type: row[2],
   }));
+}
+
+async function listSchema(connection) {
+  const sql = SCHEMA_SQL[connection.type];
+  if (!sql) throw new Error(`Unsupported connection type: ${connection.type}`);
+  const result = await runQuery(connection, sql, {
+    maxRows: SCHEMA_MAX_ROWS,
+    partialOnSizeLimit: true,
+    lane: 'metadata',
+  });
+  const tables = new Map();
+  for (const row of result.rows) {
+    const [schema, name, type, columnName, dataType, udtName, nullable, columnDefault, ordinalPosition, isPrimaryKey] = row;
+    const key = JSON.stringify([schema, name]);
+    let table = tables.get(key);
+    if (!table) {
+      table = { schema, name, type, columns: [] };
+      tables.set(key, table);
+    }
+    table.columns.push({
+      name: columnName,
+      data_type: dataType,
+      normalized_type: normalizeColumnType(dataType, udtName),
+      nullable: Boolean(nullable),
+      default: columnDefault ?? null,
+      ordinal_position: Number(ordinalPosition),
+      is_primary_key: Boolean(isPrimaryKey),
+    });
+  }
+
+  const incomplete = Boolean(result.truncated);
+  if (incomplete) {
+    const tableList = await listTables(connection, {
+      maxRows: SCHEMA_MAX_ROWS,
+      partialOnSizeLimit: true,
+      lane: 'metadata',
+    });
+    for (const table of tableList) {
+      const key = JSON.stringify([table.schema, table.name]);
+      if (!tables.has(key)) tables.set(key, { ...table, columns: [] });
+    }
+  }
+
+  const orderedTables = [...tables.values()].sort((a, b) =>
+    String(a.schema).localeCompare(String(b.schema)) || String(a.name).localeCompare(String(b.name)));
+  return { tables: orderedTables, incomplete };
 }
 
 function formatResult(fields, rows) {
@@ -408,4 +536,4 @@ function formatResult(fields, rows) {
   };
 }
 
-module.exports = { runQuery, listTables, listColumns, normalizeIdentifier, quoteIdentifier, normalizeColumnType };
+module.exports = { runQuery, listTables, listColumns, listSchema, normalizeIdentifier, quoteIdentifier, normalizeColumnType };

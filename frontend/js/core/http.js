@@ -43,7 +43,7 @@ async function request(method, path, body, signal) {
 
 export const Http = {
   setToken: (token) => { _token = token; },
-  get:      (path)        => request('GET',    path),
+  get:      (path, signal) => request('GET',    path, undefined, signal),
   post:     (path, body, signal) => request('POST', path, body, signal),
   put:      (path, body)  => request('PUT',    path, body),
   delete:   (path)        => request('DELETE', path),

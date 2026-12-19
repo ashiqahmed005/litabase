@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const { serialize } = require('node:v8');
 const Database = require('better-sqlite3');
 
-function run({ filename, sqlText, values = [], timeout, maxResultBytes, maxRows }) {
+function run({ filename, sqlText, values = [], timeout, maxResultBytes, maxRows, partialOnSizeLimit = false }) {
   // SQLite has no boolean type: coerce true/false to 1/0 before binding,
   // otherwise better-sqlite3 throws and valid parameters fail with a 400.
   const boundValues = values.map(v => typeof v === 'boolean' ? (v ? 1 : 0) : v);
@@ -34,15 +34,28 @@ function run({ filename, sqlText, values = [], timeout, maxResultBytes, maxRows 
         break;
       }
       resultBytes += serialize(row).length;
-      if (resultBytes > maxResultBytes) return { resultTooLarge: true };
+      if (resultBytes > maxResultBytes) {
+        if (partialOnSizeLimit) { truncated = true; break; }
+        return { resultTooLarge: true };
+      }
       // Reject large BLOBs before JSON conversion allocates a large array.
+      let blobTooLarge = false;
       for (const value of row) {
         if (Buffer.isBuffer(value) && value.length * 2 > 5 * 1024 * 1024 - jsonBytes) {
-          return { resultTooLarge: true };
+          blobTooLarge = true;
+          break;
         }
       }
-      jsonBytes += Buffer.byteLength(JSON.stringify(row)) + 1;
-      if (jsonBytes > 5 * 1024 * 1024) return { resultTooLarge: true };
+      if (blobTooLarge) {
+        if (partialOnSizeLimit) { truncated = true; break; }
+        return { resultTooLarge: true };
+      }
+      const rowJsonBytes = Buffer.byteLength(JSON.stringify(row)) + 1;
+      if (jsonBytes + rowJsonBytes > 5 * 1024 * 1024) {
+        if (partialOnSizeLimit) { truncated = true; break; }
+        return { resultTooLarge: true };
+      }
+      jsonBytes += rowJsonBytes;
       rows.push(row);
     }
     const result = { columns, rows, rowCount: rows.length };

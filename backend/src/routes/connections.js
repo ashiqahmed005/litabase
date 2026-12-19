@@ -17,6 +17,7 @@ router.post('/',             requireRole('admin'), validate(schemas.connectionCr
 router.post('/:id/test',     metadataLimiter, check, asyncHandler(ctrl.test));
 router.get('/:id/tables',    metadataLimiter, check, asyncHandler(ctrl.tables));
 router.get('/:id/columns',   metadataLimiter, check, asyncHandler(ctrl.columns));
+router.get('/:id/schema',    metadataLimiter, check, asyncHandler(ctrl.schema));
 router.put('/:id',           requireRole('admin'), validate(schemas.connectionUpdate), asyncHandler(ctrl.update));
 router.delete('/:id',        requireRole('admin'),            asyncHandler(ctrl.remove));
 
