@@ -93,7 +93,7 @@ describe('saved query result cache', () => {
     await Promise.all([first, second]);
 
     await cache.runCachedQuery(identity({ queryId: 'small-query' }), async () => ({
-      columns: ['n'], rows: [[1]], rowCount: 1,
+      columns: ['payload'], rows: [['x'.repeat(400_000)]], rowCount: 1,
     }));
     const shouldNotRun = jest.fn();
     const hit = await cache.runCachedQuery(identity(), shouldNotRun);
