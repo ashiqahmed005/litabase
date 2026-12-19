@@ -62,6 +62,7 @@ app.use('/api/connections', require('./routes/connections'));
 app.use('/api/queries',     require('./routes/queries'));
 app.use('/api/dashboards',  require('./routes/dashboards'));
 app.use('/api/schedules',   require('./routes/schedules'));
+app.use('/api/alerts',      require('./routes/alerts'));
 
 app.get('/api/health', (_req, res) =>
   res.json({ status: 'ok', timestamp: new Date().toISOString() })

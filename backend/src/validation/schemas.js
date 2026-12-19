@@ -150,10 +150,30 @@ const scheduleCreate = Joi.object({
 });
 const scheduleUpdate = Joi.object(scheduleFields).min(1);
 
+// ── Threshold alerts ─────────────────────────────────────────────────────────
+const alertFields = {
+  name,
+  column_name: Joi.string().trim().min(1).max(200),
+  operator: Joi.string().valid('gt', 'gte', 'lt', 'lte', 'eq', 'ne'),
+  threshold: Joi.number().strict().precision(10).min(-1e20).max(1e20),
+  cron_expression: Joi.string().trim().min(9).max(100),
+  is_active: Joi.boolean(),
+};
+const alertCreate = Joi.object({
+  ...alertFields,
+  name: alertFields.name.required(),
+  query_id: uuid.required(),
+  column_name: alertFields.column_name.required(),
+  operator: alertFields.operator.required(),
+  threshold: alertFields.threshold.required(),
+  cron_expression: alertFields.cron_expression.required(),
+});
+const alertUpdate = Joi.object(alertFields).min(1);
+
 module.exports = {
   register, login, invite, grant,
   connectionCreate, connectionUpdate,
   queryCreate, queryUpdate, queryRun, queryRunSaved, dashboardFilter, dashboardFilters,
   dashboardCreate, dashboardUpdate, widgetAdd, widgetUpdate,
-  scheduleCreate, scheduleUpdate,
+  scheduleCreate, scheduleUpdate, alertCreate, alertUpdate,
 };
