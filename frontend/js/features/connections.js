@@ -9,6 +9,7 @@ import { Router } from '../core/router.js';
 import { Modal } from '../ui/modal.js';
 import { Toast } from '../ui/toast.js';
 import { ConnectionList } from '../components/ConnectionList.js';
+import { SchemaBrowser } from '../components/SchemaBrowser.js';
 import { ConnectionService } from '../services/connection.service.js';
 import { h } from '../core/dom.js';
 
@@ -17,6 +18,7 @@ const items$  = signal(null);
 let _allConns = [];
 let _fuse     = null;
 let _list     = null;
+const _schemaBrowsers = new Map();
 
 // ── Form factory ──────────────────────────────────────────────────────────────
 function _newConnectionFormEl() {
@@ -107,59 +109,40 @@ async function _handleSave() {
   } catch(err) { Toast.error(err.message); }
 }
 
-function _tableLabel(t) {
-  return t.schema && t.schema !== 'public' && t.schema !== 'main'
-    ? `${t.schema}.${t.name}`
-    : t.name;
-}
-
-function _tableRef(connection, table) {
-  if (connection.type === 'mysql') return `\`${table.name}\``;
-  if (connection.type === 'sqlite') return `"${table.name}"`;
-  const schema = table.schema || 'public';
-  return `"${schema}"."${table.name}"`;
-}
-
 function _renderTablesPanel(container, connection, tables) {
+  _clearSchemaBrowsers(connection.id);
   container.replaceChildren();
   if (!tables.length) {
     container.appendChild(h('div', { class: 'conn-tables-empty' }, 'No tables found.'));
     return;
   }
+  const browser = new SchemaBrowser({
+    connection,
+    tables,
+    onOpenTable: table => Events.emit('connection:table-open', { connection, table }),
+  }).mount(container);
+  _schemaBrowsers.set(connection.id, browser);
+}
 
-  container.appendChild(
-    h('div', { class: 'conn-tables-header' }, `Tables (${tables.length})`)
-  );
-  container.appendChild(
-    h('div', { class: 'conn-tables-hint' }, 'Click a table to preview data and query suggestions.')
-  );
-  const list = h('ul', { class: 'conn-tables-menu' });
-  tables.forEach(t => {
-    const label = _tableLabel(t);
-    list.appendChild(
-      h('li', { class: 'conn-tables-menu-item' },
-        h('button', {
-          type: 'button',
-          class: 'conn-table-btn',
-          onClick: () => Events.emit('connection:table-open', { connection, table: t }),
-        },
-          h('span', { class: 'conn-table-name' }, label),
-          h('span', { class: 'conn-table-type' }, t.type || 'table'),
-        ),
-      )
-    );
-  });
-  container.appendChild(list);
+function _clearSchemaBrowsers(connectionId = null) {
+  if (connectionId) {
+    _schemaBrowsers.get(connectionId)?.destroy();
+    _schemaBrowsers.delete(connectionId);
+    return;
+  }
+  _schemaBrowsers.forEach(browser => browser.destroy());
+  _schemaBrowsers.clear();
 }
 
 async function _test(id) {
+  const panel = document.getElementById(`conn-tables-${id}`);
+  const conn = _allConns.find(c => c.id === id);
   Toast.info('Testing connection...');
   try {
     const res = await ConnectionService.test(id);
+    if (panel && !panel.isConnected) return;
     Toast.success(res.message);
     if (Array.isArray(res.tables)) {
-      const panel = document.getElementById(`conn-tables-${id}`);
-      const conn = _allConns.find(c => c.id === id);
       if (panel && conn) {
         _renderTablesPanel(panel, conn, res.tables);
         panel.classList.remove('hidden');
@@ -183,6 +166,7 @@ async function _showTables(id) {
   panel.replaceChildren(h('div', { class: 'conn-tables-empty' }, 'Loading tables...'));
   try {
     const res = await ConnectionService.tables(id);
+    if (!panel.isConnected) return;
     _renderTablesPanel(panel, conn, res.tables || []);
     panel.dataset.loaded = 'true';
   } catch(err) {
@@ -207,6 +191,7 @@ function _delete(id) {
 }
 
 async function _loadPage() {
+  _clearSchemaBrowsers();
   document.getElementById('connections-search').value = '';
   items$.set(null);
   try {
@@ -247,6 +232,7 @@ export const ConnectionsFeature = {
 
   init() {
     Router.onEnter('connections', () => {
+      _clearSchemaBrowsers();
       _list?.destroy();
       _list = new ConnectionList({
         items$,
@@ -260,6 +246,7 @@ export const ConnectionsFeature = {
 
     document.getElementById('connections-search').addEventListener('input', Utils.debounce((e) => {
       const term = e.target.value.trim();
+      _clearSchemaBrowsers();
       items$.set(term && _fuse ? _fuse.search(term).map(r => r.item) : _allConns);
     }, 200));
 
