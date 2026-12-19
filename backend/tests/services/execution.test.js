@@ -28,6 +28,38 @@ it('reserves scheduled query slots independently of interactive per-user slots',
   await Promise.all(pending);
 });
 
+it('keeps metadata work in a bounded lane that cannot consume interactive user slots', async () => {
+  let releaseMetadata;
+  let releaseInteractive;
+  const metadataGate = new Promise(resolve => { releaseMetadata = resolve; });
+  const interactiveGate = new Promise(resolve => { releaseInteractive = resolve; });
+  const request = (work, options = {}) => bindRequest({user:{id:'shared'}}, new EventEmitter(),
+    () => execute(work, options));
+
+  const metadata = request(() => metadataGate, { lane: 'metadata' });
+  const queries = [request(() => interactiveGate), request(() => interactiveGate)];
+  await expect(request(() => 3)).rejects.toMatchObject({ statusCode: 429 });
+  await expect(request(() => 4, { lane: 'metadata' })).rejects.toMatchObject({ statusCode: 429 });
+
+  releaseMetadata();
+  releaseInteractive();
+  await Promise.all([metadata, ...queries]);
+  await expect(request(() => 5)).resolves.toBe(5);
+});
+
+it('caps total concurrent metadata work across users', async () => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const pending = Array.from({ length: 4 }, (_, index) => execute(() => gate, {
+    ownerId: `metadata-${index}`,
+    lane: 'metadata',
+  }));
+  await expect(execute(() => 1, { ownerId: 'metadata-overflow', lane: 'metadata' }))
+    .rejects.toMatchObject({ statusCode: 429 });
+  release();
+  await Promise.all(pending);
+});
+
 it('cancels work on premature socket close', async () => {
   const response = new EventEmitter();
   const result = bindRequest({user:{id:'viewer'}}, response, () => execute(signal =>

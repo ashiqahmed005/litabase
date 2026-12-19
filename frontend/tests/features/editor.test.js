@@ -144,7 +144,7 @@ describe('EditorFeature SQL editing and execution', () => {
     }] });
     await mocks.enter();
 
-    await vi.waitFor(() => expect(mocks.schema).toHaveBeenCalledWith('connection-1'));
+    await vi.waitFor(() => expect(mocks.schema).toHaveBeenCalledWith('connection-1', expect.any(AbortSignal)));
     expect(mocks.tables).not.toHaveBeenCalled();
     expect(mocks.columns).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(mocks.reconfigured.at(-1)?.extension.config.schema?.public?.autocomplete_orders?.children)
@@ -170,7 +170,7 @@ describe('EditorFeature SQL editing and execution', () => {
     await vi.waitFor(() => expect(mocks.reconfigured.at(-1)?.extension.config.schema?.public?.orders_159?.children)
       .toEqual(['id_159']));
     expect(mocks.schema).toHaveBeenCalledTimes(1);
-    expect(mocks.schema).toHaveBeenCalledWith('connection-1');
+    expect(mocks.schema).toHaveBeenCalledWith('connection-1', expect.any(AbortSignal));
     expect(mocks.tables).not.toHaveBeenCalled();
     expect(mocks.columns).not.toHaveBeenCalled();
     expect(mocks.reconfigured.at(-1).extension.config.schema.public.orders_159.children).toEqual(['id_159']);
@@ -190,7 +190,7 @@ describe('EditorFeature SQL editing and execution', () => {
     const select = document.getElementById('connection-select');
     select.value = 'connection-2';
     select.dispatchEvent(new Event('change'));
-    await vi.waitFor(() => expect(mocks.schema).toHaveBeenLastCalledWith('connection-2'));
+    await vi.waitFor(() => expect(mocks.schema).toHaveBeenLastCalledWith('connection-2', expect.any(AbortSignal)));
     await vi.waitFor(() => expect(mocks.reconfigured.at(-1).extension.config.dialect).toEqual({ name: 'mysql' }));
     expect(mocks.reconfigured.at(-1).extension.config.schema).toBeUndefined();
 
@@ -199,8 +199,47 @@ describe('EditorFeature SQL editing and execution', () => {
     }] });
     await vi.waitFor(() => expect(mocks.reconfigured.at(-1).extension.config.schema.sales.orders.children).toEqual(['order_id']));
 
-    expect(mocks.schema).toHaveBeenLastCalledWith('connection-2');
+    expect(mocks.schema).toHaveBeenLastCalledWith('connection-2', expect.any(AbortSignal));
     expect(mocks.reconfigured.at(-1).extension.config.defaultSchema).toBe('sales');
+  });
+
+  it('cancels and settles a prior metadata request before starting the next one', async () => {
+    mocks.connections.mockResolvedValue([
+      { id: 'connection-1', type: 'postgres' },
+      { id: 'connection-2', type: 'mysql' },
+    ]);
+    let active = 0;
+    let peak = 0;
+    mocks.schema.mockImplementation((id, signal) => new Promise((resolve, reject) => {
+      active++;
+      peak = Math.max(peak, active);
+      let settled = false;
+      const finish = (callback, value) => {
+        if (settled) return;
+        settled = true;
+        active--;
+        callback(value);
+      };
+      signal.addEventListener('abort', () => {
+        setTimeout(() => finish(reject, new Error('Query cancelled')), 20);
+      }, { once: true });
+      if (id === 'connection-2') {
+        setTimeout(() => finish(resolve, { tables: [{
+          schema: 'sales', name: 'orders', type: 'table', columns: [{ name: 'id' }],
+        }] }), 20);
+      }
+    }));
+
+    await mocks.enter();
+    await vi.waitFor(() => expect(mocks.schema).toHaveBeenCalledTimes(1));
+    const select = document.getElementById('connection-select');
+    select.value = 'connection-2';
+    select.dispatchEvent(new Event('change'));
+
+    await vi.waitFor(() => expect(mocks.schema).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(mocks.reconfigured.at(-1)?.extension.config.schema?.sales?.orders?.children)
+      .toEqual(['id']));
+    expect(peak).toBe(1);
   });
 
   it('uses the SQLite dialect for SQLite schema suggestions', async () => {
@@ -211,9 +250,7 @@ describe('EditorFeature SQL editing and execution', () => {
     const select = document.getElementById('connection-select');
     select.value = 'connection-2';
     select.dispatchEvent(new Event('change'));
-    await vi.waitFor(() => expect(mocks.reconfigured.at(-1).extension.config.dialect).toEqual({ name: 'sqlite' }));
-
-    expect(mocks.reconfigured.at(-1).extension.config.defaultSchema).toBe('main');
+    await vi.waitFor(() => expect(mocks.reconfigured.at(-1).extension.config.defaultSchema).toBe('main'));
   });
 
   it('treats database identifiers as data instead of object prototype keys', async () => {

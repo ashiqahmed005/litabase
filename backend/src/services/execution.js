@@ -5,8 +5,10 @@ const scope = new AsyncLocalStorage();
 const active = new Map();
 const INTERACTIVE_TOTAL_LIMIT = 14;
 const SCHEDULED_TOTAL_LIMIT = 2;
+const METADATA_TOTAL_LIMIT = 4;
 let interactiveTotal = 0;
 let scheduledTotal = 0;
+let metadataTotal = 0;
 
 function bindRequest(req, res, next) {
   const controller = new AbortController();
@@ -19,12 +21,15 @@ function bindRequest(req, res, next) {
 async function execute(work, options = {}) {
   const request = scope.getStore();
   const user = request?.user ?? options.ownerId ?? 'background';
-  const lane = options.lane === 'scheduled' ? 'scheduled' : 'interactive';
+  const lane = ['scheduled', 'metadata'].includes(options.lane) ? options.lane : 'interactive';
   const key = `${lane}:${user}`;
   const client = options.signal ?? request?.signal;
   const count = active.get(key) || 0;
-  if (count >= 2 || (lane === 'scheduled' ? scheduledTotal >= SCHEDULED_TOTAL_LIMIT
-    : interactiveTotal >= INTERACTIVE_TOTAL_LIMIT)) {
+  const perUserLimit = lane === 'metadata' ? 1 : 2;
+  const totalLimitReached = lane === 'scheduled' ? scheduledTotal >= SCHEDULED_TOTAL_LIMIT
+    : lane === 'metadata' ? metadataTotal >= METADATA_TOTAL_LIMIT
+      : interactiveTotal >= INTERACTIVE_TOTAL_LIMIT;
+  if (count >= perUserLimit || totalLimitReached) {
     throw new AppError('Query capacity reached. Try again shortly.', 429);
   }
   const controller = new AbortController();
@@ -33,6 +38,7 @@ async function execute(work, options = {}) {
   client?.addEventListener('abort', cancel, { once: true });
   active.set(key, count + 1);
   if (lane === 'scheduled') scheduledTotal++;
+  else if (lane === 'metadata') metadataTotal++;
   else interactiveTotal++;
   try {
     if (client?.aborted) cancel();
@@ -48,6 +54,7 @@ async function execute(work, options = {}) {
     clearTimeout(timeout);
     client?.removeEventListener('abort', cancel);
     if (lane === 'scheduled') scheduledTotal--;
+    else if (lane === 'metadata') metadataTotal--;
     else interactiveTotal--;
     const remaining = active.get(key) - 1;
     if (remaining) active.set(key, remaining);

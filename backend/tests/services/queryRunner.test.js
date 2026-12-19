@@ -291,6 +291,7 @@ describe('listSchema', () => {
       ] },
     ]);
     expect(mockPgClient.execute.mock.calls[0][0]).toContain('information_schema.columns');
+    expect(mockPgCursor.values).toEqual([5000, 0]);
   });
 
   it('groups MySQL metadata rows', async () => {
@@ -307,17 +308,23 @@ describe('listSchema', () => {
     }]);
   });
 
-  it('rejects a truncated bulk metadata result rather than returning an incomplete schema', async () => {
+  it('pages through schemas larger than the per-query result cap', async () => {
     const fields = ['schema', 'name', 'type', 'column_name', 'data_type', 'udt_name', 'nullable', 'column_default', 'ordinal_position', 'is_primary_key']
       .map(name => ({ name }));
-    const rows = Array.from({ length: 5001 }, (_, index) => ({
-      schema: 'shop', name: 'orders', type: 'table', column_name: `column_${index}`,
+    const makeRows = (start, count) => Array.from({ length: count }, (_, index) => ({
+      schema: 'shop', name: 'orders', type: 'table', column_name: `column_${start + index}`,
       data_type: 'int', udt_name: 'int', nullable: 0, column_default: null,
-      ordinal_position: index + 1, is_primary_key: 0,
+      ordinal_position: start + index + 1, is_primary_key: 0,
     }));
-    mockMysqlConn.execute.mockResolvedValue([rows, fields]);
+    mockMysqlConn.execute.mockImplementation(async (_sql, values) => [
+      makeRows(values[1], values[1] === 0 ? 5000 : 1), fields,
+    ]);
 
-    await expect(listSchema(mysqlConn)).rejects.toThrow('Schema metadata exceeds the result limit');
+    const result = await listSchema(mysqlConn);
+    expect(result[0].columns).toHaveLength(5001);
+    expect(result[0].columns.at(-1).ordinal_position).toBe(5001);
+    const pageCalls = mockMysqlConn.connection.query.mock.calls.filter(([sql]) => sql.includes('LIMIT ? OFFSET ?'));
+    expect(pageCalls.map(([, values]) => values)).toEqual([[5000, 0], [5000, 5000]]);
   });
 
   it('reads SQLite table and view columns in one metadata query', async () => {

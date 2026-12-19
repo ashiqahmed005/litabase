@@ -9,6 +9,7 @@ const SQLITE_TIMEOUT_MS = 30_000;
 const SQLITE_MAX_RESULT_BYTES = 8 * 1024 * 1024;
 const SQLITE_MAX_CONCURRENT = 2;
 const MAX_RESULT_ROWS = 5_000;
+const SCHEMA_PAGE_SIZE = MAX_RESULT_ROWS;
 let activeSqliteQueries = 0;
 
 const TABLE_LIST_SQL = {
@@ -127,6 +128,12 @@ const SCHEMA_SQL = {
       AND m.name NOT LIKE 'sqlite_%'
     ORDER BY m.name, p.cid
   `,
+};
+
+const SCHEMA_PAGE_SQL = {
+  postgres: `${SCHEMA_SQL.postgres}\nLIMIT $1 OFFSET $2`,
+  mysql: `${SCHEMA_SQL.mysql}\nLIMIT ? OFFSET ?`,
+  sqlite: `${SCHEMA_SQL.sqlite}\nLIMIT ? OFFSET ?`,
 };
 
 function normalizeIdentifier(value, label) {
@@ -476,31 +483,39 @@ async function listTables(connection) {
 }
 
 async function listSchema(connection) {
-  const sql = SCHEMA_SQL[connection.type];
+  const sql = SCHEMA_PAGE_SQL[connection.type];
   if (!sql) throw new Error(`Unsupported connection type: ${connection.type}`);
-  const result = await runQuery(connection, sql);
-  if (result.truncated) {
-    throw new AppError('Schema metadata exceeds the result limit', 422);
-  }
   const tables = new Map();
+  let offset = 0;
 
-  for (const row of result.rows) {
-    const [schema, name, type, columnName, dataType, udtName, nullable, columnDefault, ordinalPosition, isPrimaryKey] = row;
-    const key = JSON.stringify([schema, name]);
-    let table = tables.get(key);
-    if (!table) {
-      table = { schema, name, type, columns: [] };
-      tables.set(key, table);
-    }
-    table.columns.push({
-      name: columnName,
-      data_type: dataType,
-      normalized_type: normalizeColumnType(dataType, udtName),
-      nullable: Boolean(nullable),
-      default: columnDefault ?? null,
-      ordinal_position: Number(ordinalPosition),
-      is_primary_key: Boolean(isPrimaryKey),
+  while (true) {
+    const result = await runQuery(connection, sql, {
+      values: [SCHEMA_PAGE_SIZE, offset],
+      lane: 'metadata',
     });
+    if (result.truncated) throw new AppError('Schema metadata page exceeded the result limit', 422);
+
+    for (const row of result.rows) {
+      const [schema, name, type, columnName, dataType, udtName, nullable, columnDefault, ordinalPosition, isPrimaryKey] = row;
+      const key = JSON.stringify([schema, name]);
+      let table = tables.get(key);
+      if (!table) {
+        table = { schema, name, type, columns: [] };
+        tables.set(key, table);
+      }
+      table.columns.push({
+        name: columnName,
+        data_type: dataType,
+        normalized_type: normalizeColumnType(dataType, udtName),
+        nullable: Boolean(nullable),
+        default: columnDefault ?? null,
+        ordinal_position: Number(ordinalPosition),
+        is_primary_key: Boolean(isPrimaryKey),
+      });
+    }
+
+    if (result.rows.length < SCHEMA_PAGE_SIZE) break;
+    offset += SCHEMA_PAGE_SIZE;
   }
 
   return [...tables.values()];

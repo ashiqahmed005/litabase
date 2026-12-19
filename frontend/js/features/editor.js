@@ -24,9 +24,10 @@ let _editor     = null;
 let _lastResult = null;
 let _tableContext = null;
 const _columnCache = new Map();
-const _schemaLoads = new Map();
 const _sqlLanguage = new Compartment();
 let _schemaRequest = 0;
+let _schemaAbortController = null;
+let _schemaPending = null;
 
 const SQL_DIALECTS = {
   postgres: PostgreSQL,
@@ -103,8 +104,8 @@ async function _loadColumns(connection, table) {
   }
 }
 
-async function _fetchAutocompleteSchema(connection) {
-  const { tables = [] } = await ConnectionService.schema(connection.id);
+async function _fetchAutocompleteSchema(connection, signal) {
+  const { tables = [] } = await ConnectionService.schema(connection.id, signal);
   // Database identifiers are untrusted keys; null-prototype maps prevent
   // names such as `__proto__` from changing frontend object prototypes.
   const schema = Object.create(null);
@@ -126,18 +127,8 @@ async function _fetchAutocompleteSchema(connection) {
   };
 }
 
-async function _loadAutocompleteSchema(connection) {
-  const key = `${connection.id}:${connection.type}`;
-  let pending = _schemaLoads.get(key);
-  if (!pending) {
-    pending = _fetchAutocompleteSchema(connection);
-    _schemaLoads.set(key, pending);
-  }
-  try {
-    return await pending;
-  } finally {
-    if (_schemaLoads.get(key) === pending) _schemaLoads.delete(key);
-  }
+function _loadAutocompleteSchema(connection, signal) {
+  return _fetchAutocompleteSchema(connection, signal);
 }
 
 function _setAutocompleteStatus(message = '') {
@@ -149,6 +140,10 @@ function _setAutocompleteStatus(message = '') {
 
 async function _refreshAutocompleteSchema(connectionId) {
   const request = ++_schemaRequest;
+  const previousLoad = _schemaPending;
+  _schemaAbortController?.abort();
+  const abortController = new AbortController();
+  _schemaAbortController = abortController;
   let language = sql();
   let incomplete = false;
   _setAutocompleteStatus(connectionId ? 'Loading schema suggestions…' : '');
@@ -166,7 +161,17 @@ async function _refreshAutocompleteSchema(connectionId) {
         if (request === _schemaRequest && String(selected || '') === String(connectionId)) {
           _editor?.dispatch({ effects: _sqlLanguage.reconfigure(language) });
         }
-        const { schema, defaultSchema, incomplete: schemaIncomplete } = await _loadAutocompleteSchema(connection);
+        if (previousLoad) await previousLoad.catch(() => {});
+        if (request !== _schemaRequest || abortController.signal.aborted) return;
+        const pending = _loadAutocompleteSchema(connection, abortController.signal);
+        _schemaPending = pending;
+        let schemaResult;
+        try {
+          schemaResult = await pending;
+        } finally {
+          if (_schemaPending === pending) _schemaPending = null;
+        }
+        const { schema, defaultSchema, incomplete: schemaIncomplete } = schemaResult;
         language = sql({ dialect, schema, defaultSchema });
         incomplete = schemaIncomplete;
       } else if (dialect) {
