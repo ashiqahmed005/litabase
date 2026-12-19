@@ -68,6 +68,10 @@ async function runCachedQuery(identity, load) {
   if (size > MAX_BYTES) return { result, cacheHit: false };
 
   pruneExpired(Date.now());
+  // Another request for the same key may have populated the cache while this
+  // query was running. Remove it first so replacing the value cannot leave its
+  // byte count behind.
+  remove(key);
   while (entries.size >= MAX_ENTRIES || cachedBytes + size > MAX_BYTES) {
     const oldest = entries.keys().next().value;
     if (oldest === undefined) break;
