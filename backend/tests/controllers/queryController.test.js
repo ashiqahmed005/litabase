@@ -1,6 +1,7 @@
 jest.mock('../../src/repositories/queryRepository');
 jest.mock('../../src/repositories/connectionRepository');
 jest.mock('../../src/services/queryRunner');
+jest.mock('../../src/services/queryResultCache', () => jest.requireActual('../../src/services/queryResultCache'));
 jest.mock('../../src/repositories/publicationRepository', () => ({ resolve: jest.fn() }));
 jest.mock('../../src/repositories/adminRepository', () => ({ recordEvent: jest.fn() }));
 
@@ -8,17 +9,19 @@ const queryRepo    = require('../../src/repositories/queryRepository');
 const connRepo     = require('../../src/repositories/connectionRepository');
 const publication  = require('../../src/repositories/publicationRepository');
 const { runQuery } = require('../../src/services/queryRunner');
+const queryResultCache = require('../../src/services/queryResultCache');
 const adminRepo = require('../../src/repositories/adminRepository');
 const ctrl         = require('../../src/controllers/queryController');
 const { ValidationError, NotFoundError } = require('../../src/errors/AppError');
 
 beforeEach(() => {
   jest.clearAllMocks();
+  queryResultCache.clear();
   adminRepo.recordEvent.mockResolvedValue(undefined);
 });
 
 function makeRes() {
-  const res = { json: jest.fn(), status: jest.fn() };
+  const res = { json: jest.fn(), status: jest.fn(), set: jest.fn() };
   res.status.mockReturnValue(res);
   return res;
 }
@@ -75,6 +78,16 @@ describe('runAdHoc()', () => {
     expect(res.json.mock.calls[0][0]).toMatchObject({columns:['n'],rows:[[1]],rowCount:1});
     expect(adminRepo.recordEvent).toHaveBeenCalledWith('u1','query.run.adhoc','c1',expect.stringContaining('"outcome":"success"'));
     expect(JSON.stringify(adminRepo.recordEvent.mock.calls)).not.toMatch(/SELECT 1|rows|password|localhost/);
+  });
+
+  it('does not cache repeated ad hoc SQL executions', async () => {
+    connRepo.findById.mockResolvedValue(conn);
+    runQuery.mockResolvedValue({ columns: ['n'], rows: [[1]], rowCount: 1 });
+
+    await ctrl.runAdHoc({ body: { connection_id: 'c1', sql: 'SELECT 1' }, user }, makeRes());
+    await ctrl.runAdHoc({ body: { connection_id: 'c1', sql: 'SELECT 1' }, user }, makeRes());
+
+    expect(runQuery).toHaveBeenCalledTimes(2);
   });
 
   it('passes scalar parameters separately from SQL and never includes them in audit details', async () => {
@@ -178,13 +191,42 @@ describe('runSaved()', () => {
     runQuery.mockResolvedValue({ columns: ['n'], rows: [[1]], rowCount: 1 });
 
     const res = makeRes();
-    await ctrl.runSaved({ params: { id: 'q1' } }, res);
+    await ctrl.runSaved({ params: { id: 'q1' }, user }, res);
 
     expect(runQuery).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'postgres' }),
       'SELECT 1'
     );
     expect(res.json.mock.calls[0][0]).toHaveProperty('executionMs');
+    expect(res.set).toHaveBeenCalledWith('X-Query-Cache', 'MISS');
+  });
+
+  it('serves a repeated saved-query result from cache and marks the response header', async () => {
+    const row = { ...q, ...conn, sql_text: 'SELECT 1', password_encrypted: null };
+    queryRepo.findWithConnection.mockResolvedValue(row);
+    runQuery.mockResolvedValue({ columns: ['n'], rows: [[1]], rowCount: 1 });
+    const req = { params: { id: 'q1' }, user };
+
+    await ctrl.runSaved(req, makeRes());
+    const res = makeRes();
+    await ctrl.runSaved(req, res);
+
+    expect(runQuery).toHaveBeenCalledTimes(1);
+    expect(queryRepo.findWithConnection).toHaveBeenCalledTimes(2);
+    expect(res.set).toHaveBeenCalledWith('X-Query-Cache', 'HIT');
+    expect(res.json.mock.calls[0][0]).toMatchObject({ columns: ['n'], rows: [[1]], rowCount: 1 });
+    expect(res.json.mock.calls[0][0]).not.toHaveProperty('cacheHit');
+  });
+
+  it('keeps saved-query cache entries isolated by requesting user', async () => {
+    const row = { ...q, ...conn, sql_text: 'SELECT 1', password_encrypted: null };
+    queryRepo.findWithConnection.mockResolvedValue(row);
+    runQuery.mockResolvedValue({ columns: ['n'], rows: [[1]], rowCount: 1 });
+
+    await ctrl.runSaved({ params: { id: 'q1' }, user }, makeRes());
+    await ctrl.runSaved({ params: { id: 'q1' }, user: { id: 'u2', role: 'editor' } }, makeRes());
+
+    expect(runQuery).toHaveBeenCalledTimes(2);
   });
 
   // ── LITA-202: dashboard filters (runtime, pinned-revision only) ────────────

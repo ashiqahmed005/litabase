@@ -3,6 +3,7 @@ const { ConflictError } = require('../errors/AppError');
 const queryRepo = require('../repositories/queryRepository');
 const connRepo  = require('../repositories/connectionRepository');
 const { runQuery } = require('../services/queryRunner');
+const queryResultCache = require('../services/queryResultCache');
 const { AppError, ValidationError, NotFoundError } = require('../errors/AppError');
 const adminRepo = require('../repositories/adminRepository');
 const {
@@ -34,6 +35,21 @@ async function auditedRun(actor, action, target, operation) {
     }
   }
   return { ...result, executionMs: durationMs };
+}
+
+async function runSavedCached(req, row, conn, sql, values) {
+  const { result, cacheHit } = await queryResultCache.runCachedQuery({
+    userId: req.user.id,
+    sourceId: row.connection_id ?? row.id,
+    queryId: req.params.id,
+    revisionId: row.revision_id ?? row.updated_at ?? row.sql_text,
+    source: row,
+    sql,
+    values,
+  }, () => values?.length
+    ? runQuery(conn, sql, { values })
+    : runQuery(conn, sql));
+  return { ...result, cacheHit };
 }
 
 async function list(req, res) {
@@ -109,7 +125,7 @@ async function runSaved(req, res) {
   const parameters = req.body?.parameters;
   const result = await auditedRun(req.user, 'query.run.saved', req.params.id, async () => {
     if (parameters !== undefined) {
-      return runQuery(conn, row.sql_text, { values: parameters });
+      return runSavedCached(req, row, conn, row.sql_text, parameters);
     }
     let effectiveSql = row.sql_text;
     let effectiveValues = [];
@@ -127,11 +143,11 @@ async function runSaved(req, res) {
         effectiveValues = filtered.values;
       }
     }
-    return effectiveValues?.length
-      ? runQuery(conn, effectiveSql, { values: effectiveValues })
-      : runQuery(conn, effectiveSql);
+    return runSavedCached(req, row, conn, effectiveSql, effectiveValues);
   });
-  res.json(result);
+  res.set('X-Query-Cache', result.cacheHit ? 'HIT' : 'MISS');
+  const { cacheHit, ...response } = result;
+  res.json(response);
 }
 
 module.exports = { list, findOne, runAdHoc, create, update, remove, runSaved };
