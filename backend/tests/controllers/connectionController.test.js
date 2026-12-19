@@ -4,7 +4,7 @@ jest.mock('../../src/services/queryRunner');
 
 const connRepo     = require('../../src/repositories/connectionRepository');
 const { encrypt }  = require('../../src/services/crypto');
-const { runQuery, listTables, listColumns } = require('../../src/services/queryRunner');
+const { runQuery, listTables, listColumns, listSchema } = require('../../src/services/queryRunner');
 const ctrl         = require('../../src/controllers/connectionController');
 const { ValidationError, NotFoundError } = require('../../src/errors/AppError');
 
@@ -148,6 +148,30 @@ describe('columns()', () => {
     listColumns.mockResolvedValue(null);
     await expect(ctrl.columns({ params: { id: 'c1' }, query: { table: 'missing' } }, makeRes()))
       .rejects.toBeInstanceOf(NotFoundError);
+  });
+});
+
+describe('schema()', () => {
+  it('throws NotFoundError when connection does not exist', async () => {
+    connRepo.findById.mockResolvedValue(null);
+    await expect(ctrl.schema({ params: { id: 'nope' } }, makeRes()))
+      .rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('returns all table and column metadata from one service call', async () => {
+    const tables = [{
+      schema: 'public', name: 'orders', type: 'table',
+      columns: [{ name: 'id', normalized_type: 'number', is_primary_key: true }],
+    }];
+    connRepo.findById.mockResolvedValue(conn);
+    listSchema.mockResolvedValue(tables);
+
+    const res = makeRes();
+    await ctrl.schema({ params: { id: 'c1' } }, res);
+
+    expect(listSchema).toHaveBeenCalledTimes(1);
+    expect(listSchema).toHaveBeenCalledWith(conn);
+    expect(res.json).toHaveBeenCalledWith({ tables });
   });
 });
 

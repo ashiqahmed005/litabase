@@ -104,37 +104,25 @@ async function _loadColumns(connection, table) {
 }
 
 async function _fetchAutocompleteSchema(connection) {
-  const { tables = [] } = await ConnectionService.tables(connection.id);
+  const { tables = [] } = await ConnectionService.schema(connection.id);
   // Database identifiers are untrusted keys; null-prototype maps prevent
   // names such as `__proto__` from changing frontend object prototypes.
   const schema = Object.create(null);
-  let incomplete = false;
 
-  // Limit parallel metadata requests while using the existing authenticated,
-  // grant-checked endpoint.
-  for (let offset = 0; offset < tables.length; offset += 4) {
-    const batch = tables.slice(offset, offset + 4);
-    await Promise.all(batch.map(async table => {
-      const schemaName = table.schema || (connection.type === 'postgres' ? 'public' : 'main');
-      const namespace = schema[schemaName] ||= Object.create(null);
-      const tableNode = { self: { label: table.name, type: table.type || 'table' }, children: [] };
-      namespace[table.name] = tableNode;
-
-      try {
-        const columns = await _loadColumns(connection, table);
-        tableNode.children = columns.map(column => column.name);
-      } catch {
-        // Keep table-name completion available if one table's metadata fails.
-        incomplete = true;
-      }
-    }));
+  for (const table of tables) {
+    const schemaName = table.schema || (connection.type === 'postgres' ? 'public' : 'main');
+    const namespace = schema[schemaName] ||= Object.create(null);
+    namespace[table.name] = {
+      self: { label: table.name, type: table.type || 'table' },
+      children: (table.columns || []).map(column => column.name),
+    };
   }
 
   const schemaNames = Object.keys(schema);
   return {
     schema,
     defaultSchema: schemaNames.length === 1 ? schemaNames[0] : undefined,
-    incomplete,
+    incomplete: false,
   };
 }
 
@@ -164,6 +152,8 @@ async function _refreshAutocompleteSchema(connectionId) {
   let language = sql();
   let incomplete = false;
   _setAutocompleteStatus(connectionId ? 'Loading schema suggestions…' : '');
+  // Remove completions from the old connection before any new metadata request waits.
+  _editor?.dispatch({ effects: _sqlLanguage.reconfigure(language) });
 
   if (connectionId) {
     try {
@@ -172,6 +162,10 @@ async function _refreshAutocompleteSchema(connectionId) {
       const dialect = SQL_DIALECTS[connection?.type];
       if (connection && dialect) {
         language = sql({ dialect });
+        const selected = document.getElementById('connection-select')?.value;
+        if (request === _schemaRequest && String(selected || '') === String(connectionId)) {
+          _editor?.dispatch({ effects: _sqlLanguage.reconfigure(language) });
+        }
         const { schema, defaultSchema, incomplete: schemaIncomplete } = await _loadAutocompleteSchema(connection);
         language = sql({ dialect, schema, defaultSchema });
         incomplete = schemaIncomplete;

@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   loadConnections: vi.fn(),
   connections: vi.fn(),
   tables: vi.fn(),
+  schema: vi.fn(),
   columns: vi.fn(),
   sql: vi.fn(config => ({ type: 'sql', config })),
 }));
@@ -70,6 +71,7 @@ vi.mock('../../js/services/query.service.js', () => ({ QueryService: { run: mock
 vi.mock('../../js/services/connection.service.js', () => ({ ConnectionService: {
   list: mocks.connections,
   tables: mocks.tables,
+  schema: mocks.schema,
   columns: mocks.columns,
 } }));
 vi.mock('../../js/features/connections.js', () => ({ ConnectionsFeature: { loadIntoSelect: mocks.loadConnections } }));
@@ -102,6 +104,9 @@ describe('EditorFeature SQL editing and execution', () => {
     mocks.loadConnections.mockReset().mockResolvedValue();
     mocks.connections.mockReset().mockResolvedValue([{ id: 'connection-1', type: 'postgres' }]);
     mocks.tables.mockReset().mockResolvedValue({ tables: [{ schema: 'public', name: 'orders', type: 'table' }] });
+    mocks.schema.mockReset().mockResolvedValue({ tables: [{
+      schema: 'public', name: 'orders', type: 'table', columns: [{ name: 'id' }, { name: 'total' }],
+    }] });
     mocks.columns.mockReset().mockResolvedValue({ columns: [{ name: 'id' }, { name: 'total' }] });
     mocks.reconfigured.length = 0;
     mocks.sql.mockClear();
@@ -134,12 +139,16 @@ describe('EditorFeature SQL editing and execution', () => {
   });
 
   it('loads authorized table and column metadata for SQL completion', async () => {
-    mocks.tables.mockResolvedValue({ tables: [{ schema: 'public', name: 'autocomplete_orders', type: 'table' }] });
+    mocks.schema.mockResolvedValue({ tables: [{
+      schema: 'public', name: 'autocomplete_orders', type: 'table', columns: [{ name: 'id' }, { name: 'total' }],
+    }] });
     await mocks.enter();
 
-    await vi.waitFor(() => expect(mocks.tables).toHaveBeenCalledWith('connection-1'));
-    await vi.waitFor(() => expect(mocks.columns).toHaveBeenCalledWith('connection-1', { schema: 'public', table: 'autocomplete_orders' }));
-    await vi.waitFor(() => expect(mocks.reconfigured.length).toBeGreaterThan(0));
+    await vi.waitFor(() => expect(mocks.schema).toHaveBeenCalledWith('connection-1'));
+    expect(mocks.tables).not.toHaveBeenCalled();
+    expect(mocks.columns).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(mocks.reconfigured.at(-1)?.extension.config.schema?.public?.autocomplete_orders?.children)
+      .toEqual(['id', 'total']));
     const language = mocks.reconfigured.at(-1).extension;
     expect(language.config).toEqual(expect.objectContaining({
       dialect: { name: 'postgres' },
@@ -152,28 +161,51 @@ describe('EditorFeature SQL editing and execution', () => {
     }));
   });
 
+  it('uses one bulk metadata request for a large autocomplete schema', async () => {
+    mocks.schema.mockResolvedValue({ tables: Array.from({ length: 160 }, (_, index) => ({
+      schema: 'public', name: `orders_${index}`, type: 'table', columns: [{ name: `id_${index}` }],
+    })) });
+    await mocks.enter();
+
+    await vi.waitFor(() => expect(mocks.reconfigured.at(-1)?.extension.config.schema?.public?.orders_159?.children)
+      .toEqual(['id_159']));
+    expect(mocks.schema).toHaveBeenCalledTimes(1);
+    expect(mocks.schema).toHaveBeenCalledWith('connection-1');
+    expect(mocks.tables).not.toHaveBeenCalled();
+    expect(mocks.columns).not.toHaveBeenCalled();
+    expect(mocks.reconfigured.at(-1).extension.config.schema.public.orders_159.children).toEqual(['id_159']);
+  });
+
   it('refreshes completion metadata when the selected connection changes', async () => {
+    let resolveSecondSchema;
     mocks.connections.mockResolvedValue([
       { id: 'connection-1', type: 'postgres' },
       { id: 'connection-2', type: 'mysql' },
     ]);
-    mocks.tables.mockImplementation(async id => ({
-      tables: [{ schema: id === 'connection-2' ? 'sales' : 'public', name: 'orders', type: 'table' }],
-    }));
+    mocks.schema.mockImplementation(id => id === 'connection-2'
+      ? new Promise(resolve => { resolveSecondSchema = resolve; })
+      : Promise.resolve({ tables: [{ schema: 'public', name: 'orders', type: 'table', columns: [] }] }));
     await mocks.enter();
 
     const select = document.getElementById('connection-select');
     select.value = 'connection-2';
     select.dispatchEvent(new Event('change'));
+    await vi.waitFor(() => expect(mocks.schema).toHaveBeenLastCalledWith('connection-2'));
     await vi.waitFor(() => expect(mocks.reconfigured.at(-1).extension.config.dialect).toEqual({ name: 'mysql' }));
+    expect(mocks.reconfigured.at(-1).extension.config.schema).toBeUndefined();
 
-    expect(mocks.tables).toHaveBeenLastCalledWith('connection-2');
+    resolveSecondSchema({ tables: [{
+      schema: 'sales', name: 'orders', type: 'table', columns: [{ name: 'order_id' }],
+    }] });
+    await vi.waitFor(() => expect(mocks.reconfigured.at(-1).extension.config.schema.sales.orders.children).toEqual(['order_id']));
+
+    expect(mocks.schema).toHaveBeenLastCalledWith('connection-2');
     expect(mocks.reconfigured.at(-1).extension.config.defaultSchema).toBe('sales');
   });
 
   it('uses the SQLite dialect for SQLite schema suggestions', async () => {
     mocks.connections.mockResolvedValue([{ id: 'connection-2', type: 'sqlite' }]);
-    mocks.tables.mockResolvedValue({ tables: [{ schema: 'main', name: 'orders', type: 'table' }] });
+    mocks.schema.mockResolvedValue({ tables: [{ schema: 'main', name: 'orders', type: 'table', columns: [] }] });
     await mocks.enter();
 
     const select = document.getElementById('connection-select');
@@ -185,9 +217,10 @@ describe('EditorFeature SQL editing and execution', () => {
   });
 
   it('treats database identifiers as data instead of object prototype keys', async () => {
-    mocks.tables.mockResolvedValue({ tables: [{ schema: '__proto__', name: 'constructor', type: 'table' }] });
+    mocks.schema.mockResolvedValue({ tables: [{ schema: '__proto__', name: 'constructor', type: 'table', columns: [] }] });
     await mocks.enter();
-    await vi.waitFor(() => expect(mocks.reconfigured.length).toBeGreaterThan(0));
+    await vi.waitFor(() => expect(mocks.reconfigured.at(-1)?.extension.config.schema?.['__proto__']?.constructor?.self?.label)
+      .toBe('constructor'));
 
     const schema = mocks.reconfigured.at(-1).extension.config.schema;
     expect(Object.getPrototypeOf(schema)).toBeNull();
@@ -197,9 +230,10 @@ describe('EditorFeature SQL editing and execution', () => {
   });
 
   it('keeps the editor usable when schema metadata cannot be loaded', async () => {
-    mocks.tables.mockRejectedValue(new Error('metadata unavailable'));
+    mocks.schema.mockRejectedValue(new Error('metadata unavailable'));
     await mocks.enter();
-    await vi.waitFor(() => expect(mocks.reconfigured.length).toBeGreaterThan(0));
+    await vi.waitFor(() => expect(document.getElementById('schema-autocomplete-status').textContent)
+      .toContain('Schema suggestions are incomplete'));
 
     expect(mocks.reconfigured.at(-1).extension.config.dialect).toEqual({ name: 'postgres' });
     expect(document.getElementById('schema-autocomplete-status').textContent).toContain('Schema suggestions are incomplete');

@@ -50,6 +50,85 @@ const TABLE_LIST_SQL = {
   `,
 };
 
+const SCHEMA_SQL = {
+  postgres: `
+    SELECT
+      c.table_schema AS schema,
+      c.table_name AS name,
+      CASE t.table_type
+        WHEN 'BASE TABLE' THEN 'table'
+        WHEN 'VIEW' THEN 'view'
+        ELSE LOWER(t.table_type)
+      END AS type,
+      c.column_name AS column_name,
+      c.data_type,
+      c.udt_name,
+      c.is_nullable = 'YES' AS nullable,
+      c.column_default,
+      c.ordinal_position,
+      pk.column_name IS NOT NULL AS is_primary_key
+    FROM information_schema.columns c
+    JOIN information_schema.tables t
+      ON t.table_schema = c.table_schema
+     AND t.table_name = c.table_name
+    LEFT JOIN (
+      SELECT kcu.table_schema, kcu.table_name, kcu.column_name
+      FROM information_schema.table_constraints tc
+      JOIN information_schema.key_column_usage kcu
+        ON tc.constraint_name = kcu.constraint_name
+       AND tc.table_schema = kcu.table_schema
+       AND tc.table_name = kcu.table_name
+      WHERE tc.constraint_type = 'PRIMARY KEY'
+    ) pk
+      ON pk.table_schema = c.table_schema
+     AND pk.table_name = c.table_name
+     AND pk.column_name = c.column_name
+    WHERE c.table_schema NOT IN ('pg_catalog', 'information_schema')
+    ORDER BY c.table_schema, c.table_name, c.ordinal_position
+  `,
+  mysql: `
+    SELECT
+      c.table_schema AS \`schema\`,
+      c.table_name AS name,
+      CASE t.table_type
+        WHEN 'BASE TABLE' THEN 'table'
+        WHEN 'VIEW' THEN 'view'
+        ELSE LOWER(t.table_type)
+      END AS type,
+      c.column_name AS column_name,
+      c.data_type,
+      c.column_type AS udt_name,
+      c.is_nullable = 'YES' AS nullable,
+      c.column_default,
+      c.ordinal_position,
+      c.column_key = 'PRI' AS is_primary_key
+    FROM information_schema.columns c
+    JOIN information_schema.tables t
+      ON t.table_schema = c.table_schema
+     AND t.table_name = c.table_name
+    WHERE c.table_schema = DATABASE()
+    ORDER BY c.table_name, c.ordinal_position
+  `,
+  sqlite: `
+    SELECT
+      'main' AS schema,
+      m.name,
+      m.type,
+      p.name AS column_name,
+      p.type AS data_type,
+      p.type AS udt_name,
+      p."notnull" = 0 AS nullable,
+      p.dflt_value AS column_default,
+      p.cid + 1 AS ordinal_position,
+      p.pk > 0 AS is_primary_key
+    FROM sqlite_master m
+    JOIN pragma_table_info(m.name) p
+    WHERE m.type IN ('table', 'view')
+      AND m.name NOT LIKE 'sqlite_%'
+    ORDER BY m.name, p.cid
+  `,
+};
+
 function normalizeIdentifier(value, label) {
   if (typeof value !== 'string') throw new Error(`${label} is required`);
   if (!value.length) throw new Error(`${label} is required`);
@@ -396,6 +475,37 @@ async function listTables(connection) {
   }));
 }
 
+async function listSchema(connection) {
+  const sql = SCHEMA_SQL[connection.type];
+  if (!sql) throw new Error(`Unsupported connection type: ${connection.type}`);
+  const result = await runQuery(connection, sql);
+  if (result.truncated) {
+    throw new AppError('Schema metadata exceeds the result limit', 422);
+  }
+  const tables = new Map();
+
+  for (const row of result.rows) {
+    const [schema, name, type, columnName, dataType, udtName, nullable, columnDefault, ordinalPosition, isPrimaryKey] = row;
+    const key = JSON.stringify([schema, name]);
+    let table = tables.get(key);
+    if (!table) {
+      table = { schema, name, type, columns: [] };
+      tables.set(key, table);
+    }
+    table.columns.push({
+      name: columnName,
+      data_type: dataType,
+      normalized_type: normalizeColumnType(dataType, udtName),
+      nullable: Boolean(nullable),
+      default: columnDefault ?? null,
+      ordinal_position: Number(ordinalPosition),
+      is_primary_key: Boolean(isPrimaryKey),
+    });
+  }
+
+  return [...tables.values()];
+}
+
 function formatResult(fields, rows) {
   const columns = fields.map(f => f.name || f);
   return {
@@ -408,4 +518,4 @@ function formatResult(fields, rows) {
   };
 }
 
-module.exports = { runQuery, listTables, listColumns, normalizeIdentifier, quoteIdentifier, normalizeColumnType };
+module.exports = { runQuery, listTables, listColumns, listSchema, normalizeIdentifier, quoteIdentifier, normalizeColumnType };

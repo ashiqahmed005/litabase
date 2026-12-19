@@ -1,6 +1,6 @@
 const connRepo = require('../repositories/connectionRepository');
 const { encrypt } = require('../services/crypto');
-const { runQuery, listTables, listColumns } = require('../services/queryRunner');
+const { runQuery, listTables, listColumns, listSchema } = require('../services/queryRunner');
 const { ValidationError, NotFoundError, ConflictError } = require('../errors/AppError');
 
 async function list(req, res) {
@@ -66,6 +66,14 @@ async function columns(req, res) {
   });
 }
 
+async function schema(req, res) {
+  const conn = await connRepo.findById(req.params.id);
+  if (!conn) throw new NotFoundError('Connection not found');
+
+  const tables = await listSchema(conn);
+  res.json({ tables });
+}
+
 async function update(req, res) {
   const existing = await connRepo.findById(req.params.id);
   if (!existing) throw new NotFoundError('Connection not found');
@@ -93,4 +101,4 @@ async function remove(req, res) {
   res.json({ success: true });
 }
 
-module.exports = { list, create, test, tables, columns, update, remove };
+module.exports = { list, create, test, tables, columns, schema, update, remove };

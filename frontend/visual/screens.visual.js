@@ -11,6 +11,14 @@ const responses = {
   [`GET /api/connections/${connectionId}/tables`]: {
     tables: [{ schema: 'sales', name: 'orders', type: 'table' }],
   },
+  [`GET /api/connections/${connectionId}/schema`]: {
+    tables: [{
+      schema: 'sales', name: 'orders', type: 'table', columns: [
+        { name: 'order_id', data_type: 'integer', normalized_type: 'number', nullable: false, is_primary_key: true },
+        { name: 'amount', data_type: 'numeric', normalized_type: 'number', nullable: true, is_primary_key: false },
+      ],
+    }],
+  },
   [`GET /api/connections/${connectionId}/columns`]: {
     schema: 'sales', table: 'orders', columns: [
       { name: 'order_id', data_type: 'integer', nullable: false, is_primary_key: true },
@@ -108,8 +116,32 @@ test('SQL editor autocompletes authorized tables and columns', async ({ page }) 
   await expect(page.locator('.cm-tooltip-autocomplete')).toContainText('order_id');
 });
 
+test('SQL autocomplete handles a large schema with one metadata request', async ({ page }) => {
+  let schemaRequests = 0;
+  const tables = Array.from({ length: 160 }, (_, index) => ({
+    schema: 'sales', name: `orders_${index}`, type: 'table', columns: [{ name: `order_id_${index}` }],
+  }));
+  await page.route(`**/api/connections/${connectionId}/schema`, async route => {
+    schemaRequests++;
+    await route.fulfill({ json: { tables } });
+  });
+  await page.locator('#login-email').fill(user.email);
+  await page.locator('#login-password').fill('visual-test');
+  await page.locator('#login-form button[type=submit]').click();
+  await expect(page.getByText('Returning customers')).toBeVisible();
+
+  if (page.viewportSize().width < 700) await page.locator('#sidebar-toggle').click();
+  await page.getByRole('button', { name: 'SQL Editor' }).click();
+  const editor = page.locator('#sql-editor .cm-content');
+  await expect(editor).toBeVisible();
+  await editor.fill('SELECT * FROM ');
+  await editor.press('Control+Space');
+  await expect(page.locator('.cm-tooltip-autocomplete')).toContainText('orders_159');
+  expect(schemaRequests).toBe(1);
+});
+
 test('reports incomplete schema suggestions without disabling the SQL editor', async ({ page }) => {
-  await page.route('**/api/connections/*/columns?*', route =>
+  await page.route('**/api/connections/*/schema', route =>
     route.fulfill({ status: 429, json: { error: 'Metadata request limit exceeded' } }));
   await page.locator('#login-email').fill(user.email);
   await page.locator('#login-password').fill('visual-test');
