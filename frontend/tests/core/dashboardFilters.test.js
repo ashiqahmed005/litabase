@@ -44,10 +44,24 @@ describe('parseDashboardFilterInput', () => {
       ]);
   });
 
-  it('returns [] for empty or malformed text', () => {
+  it('returns [] for empty text', () => {
     expect(parseDashboardFilterInput('')).toEqual([]);
-    expect(parseDashboardFilterInput('no-equals-here')).toEqual([]);
-    expect(parseDashboardFilterInput('=onlyvalue')).toEqual([]);
+  });
+
+  it.each([
+    ['no-equals-here', /Filter 1 needs an equals sign/],
+    ['=onlyvalue', /needs both a column and a value/],
+    ['column=', /needs both a column and a value/],
+    ['region=North, status', /Filter 2 needs an equals sign/],
+    ['region=North,,status=active', /Filter 2 is empty/],
+    ['region=North|', /contains an empty value/],
+  ])('rejects malformed input %s instead of applying a partial filter', (input, message) => {
+    expect(() => parseDashboardFilterInput(input)).toThrow(message);
+  });
+
+  it('rejects more than eight pairs instead of silently truncating them', () => {
+    const input = Array.from({ length: 9 }, (_, i) => `column${i}=value`).join(',');
+    expect(() => parseDashboardFilterInput(input)).toThrow(/no more than 8/);
   });
 });
 

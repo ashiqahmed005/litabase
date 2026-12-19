@@ -6,6 +6,7 @@ const path = require('node:path');
 const childProcess = require('node:child_process');
 const Database = require('better-sqlite3');
 const { runQuery, listColumns, listTables } = require('../../src/services/queryRunner');
+const { applyDashboardFilters, dashboardColumnsSql } = require('../../src/services/dashboardFilters');
 
 let dir;
 let conn;
@@ -42,6 +43,34 @@ it('opens existing SQLite data read-only and refuses to create missing files', a
     { name: 'n', normalized_type: 'number', nullable: false, is_primary_key: true },
     { name: 'data', normalized_type: 'other', nullable: true, is_primary_key: false },
   ]);
+});
+
+it('binds query values through the isolated SQLite reader process', async () => {
+  createFixture().close();
+  await expect(runQuery(conn, 'SELECT n FROM sample WHERE n = ?', { values: [42] })).resolves.toEqual({
+    columns: ['n'], rows: [[42]], rowCount: 1,
+  });
+  await expect(runQuery(conn, 'SELECT n FROM sample WHERE n = ?', { values: [7] })).resolves.toEqual({
+    columns: ['n'], rows: [], rowCount: 0,
+  });
+
+  const sample = { type: 'sqlite', database_name: ':litabase-sample:' };
+  await expect(runQuery(sample, 'SELECT region FROM orders WHERE region = ?', { values: ['North'] })).resolves.toEqual({
+    columns: ['region'], rows: [['North'], ['North']], rowCount: 2,
+  });
+});
+
+it('executes filter and column wrappers around SQL with trailing comments', async () => {
+  createFixture().close();
+  const baseSql = 'SELECT n AS n FROM sample; -- trailing note';
+
+  await expect(runQuery(conn, dashboardColumnsSql(baseSql))).resolves.toMatchObject({
+    columns: ['n'], rows: [], rowCount: 0,
+  });
+  const filtered = applyDashboardFilters(baseSql, [{ column: 'n', op: 'eq', values: [42] }], 'sqlite');
+  await expect(runQuery(conn, filtered.sql, { values: filtered.values })).resolves.toEqual({
+    columns: ['n'], rows: [[42]], rowCount: 1,
+  });
 });
 
 it('kills overdue SQLite children, rejects excess work and can run again', async () => {

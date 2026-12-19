@@ -40,13 +40,30 @@ export function describeDashboardFilters(filters) {
 export function parseDashboardFilterInput(text) {
   const raw = String(text || '').trim();
   if (!raw) return [];
-  return normalizeDashboardFilters(raw.split(',').map((part) => {
+  const parts = raw.split(',');
+  if (parts.length > MAX_FILTERS) {
+    throw new Error(`Use no more than ${MAX_FILTERS} dashboard filters`);
+  }
+
+  return parts.map((part, index) => {
+    const pair = part.trim();
+    const label = `Filter ${index + 1}`;
+    if (!pair) {
+      throw new Error(`${label} is empty. Use column=value, e.g. region=North`);
+    }
     const eq = part.indexOf('=');
-    if (eq < 0) return null;
+    if (eq < 0) {
+      throw new Error(`${label} needs an equals sign. Use column=value, e.g. region=North`);
+    }
     const column = part.slice(0, eq).trim();
     const valuePart = part.slice(eq + 1).trim();
-    if (!column || !valuePart) return null;
-    const values = valuePart.includes('|') ? valuePart.split('|') : [valuePart];
+    if (!column || !valuePart) {
+      throw new Error(`${label} needs both a column and a value, e.g. region=North`);
+    }
+    const values = valuePart.includes('|') ? valuePart.split('|').map(value => value.trim()) : [valuePart];
+    if (values.some(value => !value)) {
+      throw new Error(`${label} contains an empty value. Use column=value, e.g. region=North`);
+    }
     return { column, op: 'eq', values };
-  }).filter(Boolean));
+  });
 }

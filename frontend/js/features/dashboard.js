@@ -119,9 +119,11 @@ export const DashboardFeature = {
 
     document.getElementById('apply-dashboard-filter-btn').addEventListener('click', () => {
       const input = document.getElementById('dashboard-data-filter');
-      const filters = parseDashboardFilterInput(input.value);
-      if (!filters.length && String(input.value || '').trim()) {
-        return Toast.error('Use column=value pairs, e.g. region=North');
+      let filters;
+      try {
+        filters = parseDashboardFilterInput(input.value);
+      } catch (error) {
+        return Toast.error(error.message);
       }
       WidgetsFeature.setDashboardFilters(filters);
       _syncActiveFilterPill();

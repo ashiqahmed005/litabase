@@ -155,4 +155,24 @@ describe('dashboardColumnsSql', () => {
     expect(dashboardColumnsSql('SELECT region FROM orders;'))
       .toBe('SELECT *\nFROM (\n  SELECT region FROM orders\n) AS dashboard_filter\nWHERE 1 = 0;');
   });
+
+  it('moves a terminal semicolon and trailing line comment outside the wrapper', () => {
+    const sql = 'SELECT 1 AS n; -- note';
+    expect(dashboardColumnsSql(sql)).toContain('  SELECT 1 AS n\n) AS dashboard_filter');
+    expect(dashboardColumnsSql(sql).endsWith('-- note')).toBe(true);
+    const filtered = applyDashboardFilters(sql, [
+      { column: 'n', op: 'eq', values: [1] },
+    ]);
+    expect(filtered.sql).toContain('  SELECT 1 AS n\n) AS dashboard_filter');
+    expect(filtered.sql.endsWith('-- note')).toBe(true);
+    expect(filtered.values).toEqual([1]);
+  });
+
+  it('does not remove semicolons inside SQL strings or before later statements', () => {
+    const sql = applyDashboardFilters("SELECT ';' AS n; -- trailing", [
+      { column: 'n', op: 'eq', values: [';'] },
+    ]).sql;
+    expect(sql).toContain("SELECT ';' AS n\n)");
+    expect(sql.endsWith('-- trailing')).toBe(true);
+  });
 });

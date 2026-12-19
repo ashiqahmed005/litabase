@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const { serialize } = require('node:v8');
 const Database = require('better-sqlite3');
 
-function run({ filename, sqlText, timeout, maxResultBytes, maxRows }) {
+function run({ filename, sqlText, values = [], timeout, maxResultBytes, maxRows }) {
   let db;
   try {
     if (filename === ':litabase-sample:') {
@@ -25,22 +25,22 @@ function run({ filename, sqlText, timeout, maxResultBytes, maxRows }) {
     let resultBytes = serialize(columns).length;
     let jsonBytes = Buffer.byteLength(JSON.stringify(columns));
     let truncated = false;
-    for (const values of stmt.raw().iterate()) {
+    for (const row of stmt.raw().iterate(...values)) {
       if (rows.length >= maxRows) {
         truncated = true;
         break;
       }
-      resultBytes += serialize(values).length;
+      resultBytes += serialize(row).length;
       if (resultBytes > maxResultBytes) return { resultTooLarge: true };
       // Reject large BLOBs before JSON conversion allocates a large array.
-      for (const value of values) {
+      for (const value of row) {
         if (Buffer.isBuffer(value) && value.length * 2 > 5 * 1024 * 1024 - jsonBytes) {
           return { resultTooLarge: true };
         }
       }
-      jsonBytes += Buffer.byteLength(JSON.stringify(values)) + 1;
+      jsonBytes += Buffer.byteLength(JSON.stringify(row)) + 1;
       if (jsonBytes > 5 * 1024 * 1024) return { resultTooLarge: true };
-      rows.push(values);
+      rows.push(row);
     }
     const result = { columns, rows, rowCount: rows.length };
     if (truncated) result.truncated = true;

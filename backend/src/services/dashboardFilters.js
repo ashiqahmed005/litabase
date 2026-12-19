@@ -106,9 +106,67 @@ function validateDashboardFilters(filters, allowedColumns) {
   });
 }
 
+function isTrailingTrivia(text) {
+  for (let i = 0; i < text.length;) {
+    if (/\s/.test(text[i])) { i++; continue; }
+    if (text.startsWith('--', i) || text[i] === '#') {
+      const end = text.indexOf('\n', i + 2);
+      i = end < 0 ? text.length : end + 1;
+      continue;
+    }
+    if (text.startsWith('/*', i)) {
+      const end = text.indexOf('*/', i + 2);
+      if (end < 0) return false;
+      i = end + 2;
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+function splitTerminalSemicolon(sql) {
+  let quote = null;
+  let lineComment = false;
+  let blockComment = false;
+  for (let i = 0; i < sql.length; i++) {
+    const ch = sql[i];
+    const next = sql[i + 1];
+    if (lineComment) {
+      if (ch === '\n') lineComment = false;
+      continue;
+    }
+    if (blockComment) {
+      if (ch === '*' && next === '/') { blockComment = false; i++; }
+      continue;
+    }
+    if (quote) {
+      if (ch === '\\' && quote !== '"' && i + 1 < sql.length) { i++; continue; }
+      if (ch === quote && next === quote) { i++; continue; }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '-' && next === '-') { lineComment = true; i++; continue; }
+    if ((ch === '#' && (i === 0 || /\s/.test(sql[i - 1]))) || ch === '`' || ch === '"' || ch === "'") {
+      if (ch !== '#') quote = ch;
+      else lineComment = true;
+      continue;
+    }
+    if (ch === '/' && next === '*') { blockComment = true; i++; continue; }
+    if (ch === ';' && isTrailingTrivia(sql.slice(i + 1))) {
+      return { statement: sql.slice(0, i).trim(), trailing: sql.slice(i + 1).trim() };
+    }
+  }
+  return { statement: sql.trim(), trailing: '' };
+}
+
+function appendTrailing(sql, trailing) {
+  return trailing ? `${sql}\n${trailing}` : sql;
+}
+
 function applyDashboardFilters(baseSql, filters, type = 'postgres') {
   if (!filters || !filters.length) return { sql: baseSql, values: [] };
-  const base = String(baseSql || '').replace(/;\s*$/, '').trim();
+  const { statement: base, trailing } = splitTerminalSemicolon(String(baseSql || ''));
   if (!base) return { sql: baseSql, values: [] };
   const conditions = [];
   const values = [];
@@ -118,15 +176,15 @@ function applyDashboardFilters(baseSql, filters, type = 'postgres') {
     values.push(...predicate.values);
   }
   return {
-    sql: `SELECT *\nFROM (\n${base.split('\n').map((l) => '  ' + l).join('\n')}\n) AS dashboard_filter\nWHERE ${conditions.join(' AND ')};`,
+    sql: appendTrailing(`SELECT *\nFROM (\n${base.split('\n').map((l) => '  ' + l).join('\n')}\n) AS dashboard_filter\nWHERE ${conditions.join(' AND ')};`, trailing),
     values,
   };
 }
 
 function dashboardColumnsSql(baseSql) {
-  const base = String(baseSql || '').replace(/;\s*$/, '').trim();
+  const { statement: base, trailing } = splitTerminalSemicolon(String(baseSql || ''));
   if (!base) return baseSql;
-  return `SELECT *\nFROM (\n${base.split('\n').map((l) => '  ' + l).join('\n')}\n) AS dashboard_filter\nWHERE 1 = 0;`;
+  return appendTrailing(`SELECT *\nFROM (\n${base.split('\n').map((l) => '  ' + l).join('\n')}\n) AS dashboard_filter\nWHERE 1 = 0;`, trailing);
 }
 
 module.exports = {
