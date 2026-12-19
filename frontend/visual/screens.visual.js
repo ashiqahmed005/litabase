@@ -18,6 +18,7 @@ const responses = {
     ],
   },
   'GET /api/queries': [],
+  'POST /api/queries/run': { columns: ['one'], rows: [[1]], rowCount: 1 },
   'GET /api/dashboards': [
     { id: 1, name: 'Revenue', description: 'Monthly sales by region', widget_count: 4, updated_at: '2026-01-10T12:00:00Z' },
     { id: 2, name: 'Retention', description: 'Returning customers', widget_count: 1, updated_at: '2026-01-11T12:00:00Z' },
@@ -82,4 +83,45 @@ test('authorized schema browser shows table columns', async ({ page }) => {
   await expect(page.getByText('order_id')).toBeVisible();
   await expect(page.getByText('Primary key')).toBeVisible();
   await capture(page, 'schema-browser');
+});
+
+test('SQL editor autocompletes authorized tables and columns', async ({ page }) => {
+  await page.locator('#login-email').fill(user.email);
+  await page.locator('#login-password').fill('visual-test');
+  await page.locator('#login-form button[type=submit]').click();
+  await expect(page.getByText('Returning customers')).toBeVisible();
+
+  if (page.viewportSize().width < 700) await page.locator('#sidebar-toggle').click();
+  await page.getByRole('button', { name: 'SQL Editor' }).click();
+  const editor = page.locator('#sql-editor .cm-content');
+  await expect(editor).toBeVisible();
+  await expect(page.locator('#connection-select')).toHaveValue(connectionId);
+
+  await editor.fill('SELECT * FROM ');
+  await editor.press('Control+Space');
+  await expect(page.locator('.cm-tooltip-autocomplete')).toContainText('orders');
+
+  await editor.fill('SELECT o. FROM sales.orders o');
+  await editor.press('Control+Home');
+  for (let index = 0; index < 'SELECT o.'.length; index++) await editor.press('ArrowRight');
+  await editor.press('Control+Space');
+  await expect(page.locator('.cm-tooltip-autocomplete')).toContainText('order_id');
+});
+
+test('reports incomplete schema suggestions without disabling the SQL editor', async ({ page }) => {
+  await page.route('**/api/connections/*/columns?*', route =>
+    route.fulfill({ status: 429, json: { error: 'Metadata request limit exceeded' } }));
+  await page.locator('#login-email').fill(user.email);
+  await page.locator('#login-password').fill('visual-test');
+  await page.locator('#login-form button[type=submit]').click();
+  await expect(page.getByText('Returning customers')).toBeVisible();
+
+  if (page.viewportSize().width < 700) await page.locator('#sidebar-toggle').click();
+  await page.getByRole('button', { name: 'SQL Editor' }).click();
+  await expect(page.getByRole('status')).toContainText('Schema suggestions are incomplete');
+  const editor = page.locator('#sql-editor .cm-content');
+  await editor.fill('SELECT 1;');
+  await expect(editor).toContainText('SELECT 1;');
+  await page.getByRole('button', { name: 'Run Query' }).click();
+  await expect(page.locator('#results-count')).toContainText('1 row');
 });

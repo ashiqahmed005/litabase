@@ -17,6 +17,7 @@
     "test:visual:update": "npm run build && sh visual/run.sh --update-snapshots=all"
   },
   "dependencies": {
+    "@codemirror/autocomplete": "^6.20.1",
     "@codemirror/commands": "^6.11.2",
     "@codemirror/lang-sql": "^6.10.0",
     "@codemirror/state": "^6.7.6",

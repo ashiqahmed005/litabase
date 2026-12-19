@@ -1,9 +1,10 @@
 // ===== Editor Feature =====
 import { EditorView, keymap, lineNumbers, highlightActiveLine, placeholder } from '@codemirror/view';
-import { EditorState } from '@codemirror/state';
+import { Compartment, EditorState } from '@codemirror/state';
+import { autocompletion } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { bracketMatching, indentOnInput } from '@codemirror/language';
-import { sql } from '@codemirror/lang-sql';
+import { sql, PostgreSQL, MySQL, SQLite } from '@codemirror/lang-sql';
 import { oneDark } from '@codemirror/theme-one-dark';
 
 import { Events } from '../framework/events.js';
@@ -23,6 +24,15 @@ let _editor     = null;
 let _lastResult = null;
 let _tableContext = null;
 const _columnCache = new Map();
+const _schemaLoads = new Map();
+const _sqlLanguage = new Compartment();
+let _schemaRequest = 0;
+
+const SQL_DIALECTS = {
+  postgres: PostgreSQL,
+  mysql: MySQL,
+  sqlite: SQLite,
+};
 
 function _queryParameters() {
   const input = document.getElementById('query-parameters-input')?.value.trim();
@@ -79,11 +89,110 @@ function _columnRef(connection, colName) {
 
 async function _loadColumns(connection, table) {
   const key = `${connection.id}:${table.schema || ''}:${table.name}`;
-  if (_columnCache.has(key)) return _columnCache.get(key);
-  const res = await ConnectionService.columns(connection.id, { schema: table.schema, table: table.name });
-  const columns = res.columns || [];
-  _columnCache.set(key, columns);
-  return columns;
+  let pending = _columnCache.get(key);
+  if (!pending) {
+    pending = ConnectionService.columns(connection.id, { schema: table.schema, table: table.name })
+      .then(res => res.columns || []);
+    _columnCache.set(key, pending);
+  }
+  try {
+    return await pending;
+  } catch (error) {
+    if (_columnCache.get(key) === pending) _columnCache.delete(key);
+    throw error;
+  }
+}
+
+async function _fetchAutocompleteSchema(connection) {
+  const { tables = [] } = await ConnectionService.tables(connection.id);
+  // Database identifiers are untrusted keys; null-prototype maps prevent
+  // names such as `__proto__` from changing frontend object prototypes.
+  const schema = Object.create(null);
+  let incomplete = false;
+
+  // Limit parallel metadata requests while using the existing authenticated,
+  // grant-checked endpoint.
+  for (let offset = 0; offset < tables.length; offset += 4) {
+    const batch = tables.slice(offset, offset + 4);
+    await Promise.all(batch.map(async table => {
+      const schemaName = table.schema || (connection.type === 'postgres' ? 'public' : 'main');
+      const namespace = schema[schemaName] ||= Object.create(null);
+      const tableNode = { self: { label: table.name, type: table.type || 'table' }, children: [] };
+      namespace[table.name] = tableNode;
+
+      try {
+        const columns = await _loadColumns(connection, table);
+        tableNode.children = columns.map(column => column.name);
+      } catch {
+        // Keep table-name completion available if one table's metadata fails.
+        incomplete = true;
+      }
+    }));
+  }
+
+  const schemaNames = Object.keys(schema);
+  return {
+    schema,
+    defaultSchema: schemaNames.length === 1 ? schemaNames[0] : undefined,
+    incomplete,
+  };
+}
+
+async function _loadAutocompleteSchema(connection) {
+  const key = `${connection.id}:${connection.type}`;
+  let pending = _schemaLoads.get(key);
+  if (!pending) {
+    pending = _fetchAutocompleteSchema(connection);
+    _schemaLoads.set(key, pending);
+  }
+  try {
+    return await pending;
+  } finally {
+    if (_schemaLoads.get(key) === pending) _schemaLoads.delete(key);
+  }
+}
+
+function _setAutocompleteStatus(message = '') {
+  const status = document.getElementById('schema-autocomplete-status');
+  if (!status) return;
+  status.textContent = message;
+  status.classList.toggle('hidden', !message);
+}
+
+async function _refreshAutocompleteSchema(connectionId) {
+  const request = ++_schemaRequest;
+  let language = sql();
+  let incomplete = false;
+  _setAutocompleteStatus(connectionId ? 'Loading schema suggestions…' : '');
+
+  if (connectionId) {
+    try {
+      const connections = await ConnectionService.list();
+      const connection = connections.find(item => String(item.id) === String(connectionId));
+      const dialect = SQL_DIALECTS[connection?.type];
+      if (connection && dialect) {
+        language = sql({ dialect });
+        const { schema, defaultSchema, incomplete: schemaIncomplete } = await _loadAutocompleteSchema(connection);
+        language = sql({ dialect, schema, defaultSchema });
+        incomplete = schemaIncomplete;
+      } else if (dialect) {
+        language = sql({ dialect });
+      } else {
+        incomplete = true;
+      }
+    } catch {
+      // Keep keyword completion and the editor usable when metadata is offline.
+      incomplete = true;
+    }
+  }
+
+  if (request !== _schemaRequest || !_editor) return;
+  const selected = document.getElementById('connection-select')?.value;
+  if (String(selected || '') !== String(connectionId || '')) return;
+  _editor.dispatch({ effects: _sqlLanguage.reconfigure(language) });
+  _setAutocompleteStatus(incomplete
+    ? 'Schema suggestions are incomplete. SQL editing and execution are still available; reopen the editor to retry metadata.'
+    : '');
 }
 
 function _pickColumn(columns, types, fallback = null) {
@@ -222,8 +331,9 @@ function _initEditor() {
         history(),
         bracketMatching(),
         indentOnInput(),
+        autocompletion(),
         EditorView.lineWrapping,
-        sql(),
+        _sqlLanguage.of(sql()),
         oneDark,
         placeholder('-- Write SQL here\n-- Ctrl+Enter / Cmd+Enter to run'),
         keymap.of([
@@ -402,7 +512,12 @@ export const EditorFeature = {
     Router.onEnter('editor', async () => {
       await ConnectionsFeature.loadIntoSelect();
       _initEditor();
+      _refreshAutocompleteSchema(document.getElementById('connection-select').value);
       _renderTableSuggestions();
+    });
+
+    document.getElementById('connection-select').addEventListener('change', event => {
+      _refreshAutocompleteSchema(event.target.value);
     });
 
     // Open a saved query — emitted by QueriesFeature (no circular import needed).
@@ -416,7 +531,10 @@ export const EditorFeature = {
           _clearQueryParameters();
           EditorFeature.setSql(q.sql_text);
           const sel = document.getElementById('connection-select');
-          if (q.connection_id) sel.value = q.connection_id;
+          if (q.connection_id) {
+            sel.value = q.connection_id;
+            _refreshAutocompleteSchema(sel.value);
+          }
         });
       } catch(err) { Toast.error(err.message); }
     });
@@ -426,7 +544,10 @@ export const EditorFeature = {
       requestAnimationFrame(async () => {
         await ConnectionsFeature.loadIntoSelect();
         _initEditor();
-        if (connectionId) document.getElementById('connection-select').value = String(connectionId);
+        if (connectionId) {
+          document.getElementById('connection-select').value = String(connectionId);
+          _refreshAutocompleteSchema(String(connectionId));
+        }
         _clearQueryParameters();
         EditorFeature.setSql(sql);
         if (run) await _run();
@@ -440,7 +561,10 @@ export const EditorFeature = {
 
       requestAnimationFrame(async () => {
         const sel = document.getElementById('connection-select');
-        if (connection?.id) sel.value = connection.id;
+        if (connection?.id) {
+          sel.value = connection.id;
+          _refreshAutocompleteSchema(connection.id);
+        }
         _renderTableSuggestions();
 
         // A table preview is a fresh parameterless query — stale parameter
@@ -454,8 +578,16 @@ export const EditorFeature = {
     });
 
     // Refresh connection select when a connection is added or removed.
-    Events.on('connection:saved',   () => ConnectionsFeature.loadIntoSelect());
-    Events.on('connection:deleted', () => ConnectionsFeature.loadIntoSelect());
+    Events.on('connection:saved', async () => {
+      _columnCache.clear();
+      await ConnectionsFeature.loadIntoSelect();
+      _refreshAutocompleteSchema(document.getElementById('connection-select').value);
+    });
+    Events.on('connection:deleted', async () => {
+      _columnCache.clear();
+      await ConnectionsFeature.loadIntoSelect();
+      _refreshAutocompleteSchema(document.getElementById('connection-select').value);
+    });
 
     document.getElementById('run-query-btn').addEventListener('click', () => {
       if (activeQuery) activeQuery.abort();
