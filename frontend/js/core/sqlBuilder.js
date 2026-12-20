@@ -51,7 +51,7 @@ function _betweenBounds(raw) {
 }
 
 function _condition(type, f) {
-  const col = quoteIdentifier(type, f.col);
+  const col = _columnRef(type, f.col);
   const hasValue = String(f.value ?? '').trim() !== '';
   switch (f.op) {
     case 'eq':        return hasValue ? `${col} = ${sqlLiteral(f.value)}` : null;
@@ -75,8 +75,30 @@ function _condition(type, f) {
   }
 }
 
+function _columnRef(type, column) {
+  if (column && typeof column === 'object' && column.name) {
+    return column.table
+      ? `${quoteIdentifier(type, column.table)}.${quoteIdentifier(type, column.name)}`
+      : quoteIdentifier(type, column.name);
+  }
+  const value = String(column ?? '');
+  const qualified = value.match(/^(base|joined):(.*)$/);
+  if (qualified) return `${quoteIdentifier(type, qualified[1])}.${quoteIdentifier(type, qualified[2])}`;
+  return quoteIdentifier(type, value);
+}
+
+function _columnName(column) {
+  if (column && typeof column === 'object') return column.name;
+  return String(column ?? '').replace(/^(base|joined):/, '');
+}
+
+function _columnSource(column) {
+  if (column && typeof column === 'object') return column.table || 'base';
+  return String(column ?? '').startsWith('joined:') ? 'joined' : 'base';
+}
+
 /**
- * Generates a single-table SELECT.
+ * Generates a SELECT with an optional single-table join.
  * @param {object} p
  * @param {string} p.connectionType  'postgres' | 'mysql' | 'sqlite'
  * @param {string} [p.schema]
@@ -88,6 +110,8 @@ function _condition(type, f) {
  * @param {'AND'|'OR'} [p.state.conjunction]
  * @param {Array<{col:string,op:string,value?:string}>} [p.state.filters]
  * @param {Array<{fn:string,col:string}>} [p.state.aggregates]  col may be '*'
+ * @param {{type:'INNER'|'LEFT',schema?:string,tableName:string,leftColumn:string,rightColumn:string}} [p.state.join]
+ * @param {Array<{fn:string,col:string,op:string,value?:string}>} [p.state.having]
  * @param {string[]} [p.state.groupBy]
  * @param {Array<{col:string,dir:'asc'|'desc'}>} [p.state.orderBy]
  * @param {string|number} [p.state.limit]
@@ -97,13 +121,20 @@ export function generateSelect({ connectionType, schema, tableName, columns = []
   const type = connectionType || 'postgres';
   const notes = [];
   const known = new Set(columns.map(c => c.name));
+  const requestedJoin = state.join?.tableName ? state.join : null;
+  const join = requestedJoin?.leftColumn && requestedJoin?.rightColumn ? requestedJoin : null;
+  if (requestedJoin && !join) notes.push('-- choose both columns for the join');
+  const joinedKnown = new Set((join?.columns || []).map(c => c.name));
+  const columnRef = column => join && typeof column === 'string' && !/^(base|joined):/.test(column)
+    ? _columnRef(type, `base:${column}`)
+    : _columnRef(type, column);
 
   const table = { schema, name: tableName };
   if (!tableName) return { sql: '', notes: ['Pick a connection and table to start building.'] };
 
   const selectedColumns = state.selectedColumns || [];
   const selectCols = selectedColumns.length
-    ? selectedColumns.map(c => quoteIdentifier(type, c))
+    ? selectedColumns.map(columnRef)
     : ['*'];
 
   const usedAliases = new Set();
@@ -113,12 +144,14 @@ export function generateSelect({ connectionType, schema, tableName, columns = []
         if (a.fn !== 'COUNT') { notes.push(`-- skipped ${a.fn}(*) — only COUNT supports all rows`); return false; }
         return true;
       }
-      if (columns.length && !known.has(a.col)) { notes.push(`-- skipped ${a.fn} on unknown column ${a.col}`); return false; }
+      const col = _columnName(a.col);
+      const sourceKnown = _columnSource(a.col) === 'joined' ? joinedKnown : known;
+      if ((sourceKnown.size || columns.length) && !sourceKnown.has(col)) { notes.push(`-- skipped ${a.fn} on unknown column ${col}`); return false; }
       return true;
     })
     .map(a => {
-      const inner = a.col === '*' ? '*' : quoteIdentifier(type, a.col);
-      let alias = aggAlias(a.fn, a.col);
+      const inner = a.col === '*' ? '*' : columnRef(a.col);
+      let alias = aggAlias(a.fn, _columnName(a.col));
       while (usedAliases.has(alias)) alias += '_x';
       usedAliases.add(alias);
       return `${a.fn}(${inner}) AS ${quoteIdentifier(type, alias)}`;
@@ -131,7 +164,7 @@ export function generateSelect({ connectionType, schema, tableName, columns = []
   const isGrouped = aggSelects.length > 0 || groupCols.length > 0;
 
   const selectItems = [
-    ...(isGrouped ? groupCols.map(c => quoteIdentifier(type, c)) : selectCols),
+    ...(isGrouped ? groupCols.map(columnRef) : selectCols),
     ...aggSelects,
   ];
   if (!selectItems.length) {
@@ -142,15 +175,23 @@ export function generateSelect({ connectionType, schema, tableName, columns = []
   const lines = [];
   lines.push(`SELECT${state.distinct && !isGrouped ? ' DISTINCT' : ''}`);
   lines.push(selectItems.map((s, i) => `  ${s}${i < selectItems.length - 1 ? ',' : ''}`).join('\n'));
-  lines.push(`FROM ${tableRef({ type }, table)}`);
+  lines.push(`FROM ${tableRef({ type }, table)}${join ? ` AS ${quoteIdentifier(type, 'base')}` : ''}`);
+  if (join) {
+    const joinType = String(join.type || 'INNER').toUpperCase();
+    const safeJoinType = ['INNER', 'LEFT'].includes(joinType) ? joinType : 'INNER';
+    if (safeJoinType !== joinType) notes.push(`-- unsupported join type ${join.type}; using INNER`);
+    lines.push(`${safeJoinType} JOIN ${tableRef({ type }, { schema: join.schema, name: join.tableName })} AS ${quoteIdentifier(type, 'joined')} ON ${_columnRef(type, join.leftColumn)} = ${_columnRef(type, join.rightColumn)}`);
+  }
 
   const conditions = (state.filters || [])
     .map(f => {
-      if (columns.length && !known.has(f.col)) {
-        notes.push(`-- skipped filter on unknown column ${f.col}`);
+      const col = _columnName(f.col);
+      const sourceKnown = _columnSource(f.col) === 'joined' ? joinedKnown : known;
+      if ((sourceKnown.size || columns.length) && !sourceKnown.has(col)) {
+        notes.push(`-- skipped filter on unknown column ${col}`);
         return null;
       }
-      const cond = _condition(type, f);
+      const cond = _condition(type, { ...f, col: join && _columnSource(f.col) === 'base' ? `base:${col}` : f.col });
       if (!cond) notes.push(`-- skipped incomplete filter (${f.col} ${f.op})`);
       return cond;
     })
@@ -162,12 +203,33 @@ export function generateSelect({ connectionType, schema, tableName, columns = []
   }
 
   if (isGrouped && groupCols.length) {
-    lines.push(`GROUP BY ${groupCols.map(c => quoteIdentifier(type, c)).join(', ')}`);
+    lines.push(`GROUP BY ${groupCols.map(columnRef).join(', ')}`);
   }
 
+  const havingConditions = (state.having || []).map(f => {
+    if (!aggSelects.length) {
+      notes.push('-- skipped HAVING filter — add an aggregate first');
+      return null;
+    }
+    const fn = String(f.fn || '').toUpperCase();
+    const col = f.col === '*' ? '*' : columnRef(f.col);
+    const operators = { eq: '=', ne: '<>', gt: '>', ge: '>=', lt: '<', le: '<=' };
+    if (!['COUNT', 'SUM', 'AVG', 'MIN', 'MAX'].includes(fn) || !operators[f.op] || String(f.value ?? '').trim() === '') {
+      notes.push(`-- skipped incomplete HAVING filter (${fn} ${f.op})`);
+      return null;
+    }
+    const exists = (state.aggregates || []).some(a => String(a.fn).toUpperCase() === fn && String(a.col) === String(f.col));
+    if (!exists) {
+      notes.push(`-- skipped HAVING filter on unselected ${fn}(${f.col})`);
+      return null;
+    }
+    return `${fn}(${col}) ${operators[f.op]} ${sqlLiteral(f.value)}`;
+  }).filter(Boolean);
+  if (havingConditions.length) lines.push(`HAVING ${havingConditions.join(`\n  ${state.havingConjunction === 'OR' ? 'OR' : 'AND'} `)}`);
+
   const orderItems = (state.orderBy || [])
-    .filter(o => (columns.length ? known.has(o.col) || usedAliases.has(o.col) : true))
-    .map(o => `${quoteIdentifier(type, o.col)} ${o.dir === 'desc' ? 'DESC' : 'ASC'}`);
+    .filter(o => (columns.length ? known.has(o.col) || usedAliases.has(o.col) || join : true))
+    .map(o => `${usedAliases.has(o.col) ? quoteIdentifier(type, o.col) : _columnRef(type, o.col)} ${o.dir === 'desc' ? 'DESC' : 'ASC'}`);
   if (orderItems.length) lines.push(`ORDER BY ${orderItems.join(', ')}`);
 
   const limit = parseInt(state.limit, 10);

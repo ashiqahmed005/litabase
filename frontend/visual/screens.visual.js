@@ -9,7 +9,10 @@ const responses = {
     { id: connectionId, name: 'Warehouse', type: 'postgres', host: 'db.example.test' },
   ],
   [`GET /api/connections/${connectionId}/tables`]: {
-    tables: [{ schema: 'sales', name: 'orders', type: 'table' }],
+    tables: [
+      { schema: 'sales', name: 'orders', type: 'table' },
+      { schema: 'sales', name: 'line_items', type: 'table' },
+    ],
   },
   [`GET /api/connections/${connectionId}/schema`]: {
     tables: [{
@@ -73,7 +76,14 @@ test.beforeEach(async ({ page }) => {
     if (origin !== 'http://litabase.test') return route.abort();
     if (pathname === '/') return route.fulfill({ path: 'dist/index.html' });
     if (pathname.startsWith('/assets/')) return route.fulfill({ path: 'dist' + pathname });
-    const json = responses[request.method() + ' ' + pathname];
+    let json = responses[request.method() + ' ' + pathname];
+    if (request.method() === 'GET' && pathname === `/api/connections/${connectionId}/columns`
+      && new URL(request.url()).searchParams.get('table') === 'line_items') {
+      json = { schema: 'sales', table: 'line_items', columns: [
+        { name: 'order_id', data_type: 'integer', nullable: false, is_primary_key: false },
+        { name: 'sku', data_type: 'text', nullable: false, is_primary_key: false },
+      ] };
+    }
     if (!json) throw new Error('Unexpected request ' + request.url());
     return route.fulfill({ json });
   });
@@ -131,7 +141,7 @@ test('authorized schema browser shows table columns', async ({ page }) => {
   await expect(page.getByText('Warehouse')).toBeVisible();
   await page.getByRole('button', { name: 'Tables', exact: true }).click();
   await expect(page.getByText('sales.orders')).toBeVisible();
-  await page.getByRole('button', { name: 'Show columns' }).click();
+  await page.getByRole('button', { name: 'Show columns' }).first().click();
   await expect(page.getByText('order_id')).toBeVisible();
   await expect(page.getByText('Primary key')).toBeVisible();
   await capture(page, 'schema-browser');
@@ -214,7 +224,19 @@ test('query builder renders source metadata and generated SQL', async ({ page })
   await expect(page.locator('.builder-card').filter({ hasText: '3 · Columns' })
     .getByText('order_id', { exact: true })).toBeVisible();
   await expect(page.locator('.builder-sql')).toContainText('FROM "sales"."orders"');
+  await page.getByRole('combobox', { name: 'Join table' }).selectOption({ label: 'sales.line_items' });
+  await expect(page.locator('.builder-sql')).toContainText('INNER JOIN "sales"."line_items" AS "joined"');
+  await expect(page.locator('.builder-sql')).toContainText('ON "base"."order_id" = "joined"."order_id"');
+  await expect(page.locator('.builder-card').filter({ hasText: '2 · Filters' }).locator('.builder-row')).toHaveCount(1);
+  await expect(page.locator('.builder-card').filter({ hasText: '2 · Filters' }).locator('.builder-row select').first()).toHaveValue('base:order_id');
+  await expect(page.locator('.builder-card').filter({ hasText: '4 · Sort & Limit' }).locator('.builder-row')).toHaveCount(1);
+  await page.getByRole('button', { name: '+ Add HAVING filter' }).click();
+  await page.getByRole('textbox', { name: 'HAVING value' }).fill('2');
+  await expect(page.locator('.builder-sql')).toContainText('HAVING COUNT(*) > 2');
   await capture(page, 'query-builder');
+  await page.getByRole('combobox', { name: 'Join table' }).selectOption({ label: 'Choose a table' });
+  await expect(page.locator('.builder-sql')).not.toContainText('JOIN');
+  await expect(page.locator('.builder-sql')).not.toContainText('"base".');
 });
 
 test('schedules page renders delivery details', async ({ page }) => {

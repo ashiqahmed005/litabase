@@ -22,6 +22,8 @@ const _state = {
   conjunction: 'AND',
   filters: [],             // { col, op, value }
   aggregates: [],          // { fn, col }  — col may be '*'
+  having: [],              // { fn, col, op, value }
+  join: null,              // one optional join
   groupBy: new Set(),      // column names
   orderBy: [],             // { col, dir }
   limit: '100',
@@ -57,7 +59,8 @@ function _tableLabel(t) {
 function _columnOptions(selectEl, { includeAll = false } = {}) {
   selectEl.replaceChildren();
   if (includeAll) selectEl.appendChild(h('option', { value: '*' }, '(all rows) *'));
-  _columns.forEach(c => selectEl.appendChild(h('option', { value: c.name }, c.name)));
+  _columns.forEach(c => selectEl.appendChild(h('option', { value: _state.join ? `base:${c.name}` : c.name }, c.name)));
+  (_state.join?.columns || []).forEach(c => selectEl.appendChild(h('option', { value: `joined:${c.name}` }, `${_state.join.tableName}.${c.name}`)));
 }
 
 function _chip(label, checked, onChange) {
@@ -84,6 +87,8 @@ function _generate() {
       conjunction: _state.conjunction,
       filters: _state.filters,
       aggregates: _state.aggregates,
+      having: _state.having,
+      join: _state.join,
       groupBy: [..._state.groupBy],
       orderBy: _state.orderBy,
       limit: _state.limit,
@@ -97,6 +102,7 @@ async function _loadTables(connectionId) {
   _columns = [];
   _tableContext = null;
   _resetTableDependentState();
+  _els.joinBox?.replaceChildren();
 
   const tableSelect = _els.tableSelect;
   tableSelect.replaceChildren(h('option', { value: '' }, 'Loading tables…'));
@@ -144,10 +150,98 @@ async function _loadColumns() {
     Toast.error(err.message);
   }
   _renderColumnsCard();
+  _renderJoinCard();
   _renderGroupCard();
   _els.resetFilterRows();
   _els.resetSortRows();
   _updatePreview();
+}
+
+function _renderJoinCard() {
+  const box = _els.joinBox;
+  if (!box || !_tableContext) return;
+  box.replaceChildren();
+  const candidates = _tables.filter(t => t !== _tableContext.table);
+  const tableSelect = h('select', { class: 'select select-sm', 'aria-label': 'Join table' },
+    h('option', { value: '' }, 'Choose a table'));
+  candidates.forEach((table, index) => tableSelect.appendChild(h('option', { value: String(index) }, _tableLabel(table))));
+  const typeSelect = h('select', { class: 'select select-sm', 'aria-label': 'Join type' },
+    h('option', { value: 'INNER' }, 'INNER JOIN'), h('option', { value: 'LEFT' }, 'LEFT JOIN'));
+  const leftSelect = h('select', { class: 'select select-sm', 'aria-label': 'Source join column' });
+  const rightSelect = h('select', { class: 'select select-sm', 'aria-label': 'Joined table column' });
+  const fields = h('div', { class: 'builder-fields' },
+    h('div', { class: 'builder-field' }, h('label', {}, 'Join table'), tableSelect),
+    h('div', { class: 'builder-field' }, h('label', {}, 'Join type'), typeSelect),
+    h('div', { class: 'builder-field' }, h('label', {}, 'Source column'), leftSelect),
+    h('div', { class: 'builder-field' }, h('label', {}, 'Joined column'), rightSelect));
+  fields.hidden = true;
+  let joinRequestId = 0;
+
+  const updateJoin = () => {
+    if (!_state.join) return;
+    Object.assign(_state.join, { type: typeSelect.value, leftColumn: leftSelect.value, rightColumn: rightSelect.value });
+    _updatePreview();
+  };
+  typeSelect.addEventListener('change', updateJoin);
+  leftSelect.addEventListener('change', updateJoin);
+  rightSelect.addEventListener('change', updateJoin);
+  tableSelect.addEventListener('change', async () => {
+    const requestId = ++joinRequestId;
+    if (!tableSelect.value) {
+      _state.join = null;
+      _state.columns = new Set([..._state.columns].filter(value => !value.startsWith('joined:')).map(value => value.replace(/^base:/, '')));
+      _state.groupBy = new Set([..._state.groupBy].filter(value => !value.startsWith('joined:')).map(value => value.replace(/^base:/, '')));
+      _state.filters = _state.filters.filter(filter => !String(filter.col).startsWith('joined:'))
+        .map(filter => ({ ...filter, col: String(filter.col).replace(/^base:/, '') }));
+      _state.aggregates = _state.aggregates.filter(aggregate => !String(aggregate.col).startsWith('joined:'))
+        .map(aggregate => ({ ...aggregate, col: String(aggregate.col).replace(/^base:/, '') }));
+      _state.having = _state.having.filter(filter => !String(filter.col).startsWith('joined:'))
+        .map(filter => ({ ...filter, col: String(filter.col).replace(/^base:/, '') }));
+      _state.orderBy = _state.orderBy.filter(order => !String(order.col).startsWith('joined:'))
+        .map(order => ({ ...order, col: String(order.col).replace(/^base:/, '') }));
+      _renderColumnsCard(); _renderGroupCard(); _els.resetFilterRows(); _els.resetSortRows();
+      fields.hidden = true; _updatePreview(); return;
+    }
+    const joinedTable = candidates[Number(tableSelect.value)];
+    if (!joinedTable) return;
+    const { connection, table } = _tableContext;
+    const cacheKey = `${connection.id}:${joinedTable.schema || ''}:${joinedTable.name}`;
+    let joinedColumns = _columnCache.get(cacheKey);
+    if (!joinedColumns) {
+      const result = await ConnectionService.columns(connection.id, { schema: joinedTable.schema, table: joinedTable.name });
+      joinedColumns = result.columns || [];
+      _columnCache.set(cacheKey, joinedColumns);
+    }
+    if (requestId !== joinRequestId || candidates[Number(tableSelect.value)] !== joinedTable) return;
+    leftSelect.replaceChildren();
+    rightSelect.replaceChildren();
+    _columns.forEach(column => leftSelect.appendChild(h('option', { value: `base:${column.name}` }, `${_tableLabel(table)}.${column.name}`)));
+    joinedColumns.forEach(column => rightSelect.appendChild(h('option', { value: `joined:${column.name}` }, `${_tableLabel(joinedTable)}.${column.name}`)));
+    _state.join = { type: typeSelect.value, schema: joinedTable.schema, tableName: joinedTable.name, leftColumn: leftSelect.value, rightColumn: rightSelect.value };
+    _state.join.columns = joinedColumns;
+    _state.filters = _state.filters.map(filter => ({
+      ...filter,
+      col: _columns.some(column => column.name === filter.col) ? `base:${filter.col}` : filter.col,
+    }));
+    _state.aggregates = _state.aggregates.map(aggregate => ({
+      ...aggregate,
+      col: aggregate.col !== '*' && _columns.some(column => column.name === aggregate.col) ? `base:${aggregate.col}` : aggregate.col,
+    }));
+    _state.having = _state.having.map(filter => ({
+      ...filter,
+      col: filter.col !== '*' && _columns.some(column => column.name === filter.col) ? `base:${filter.col}` : filter.col,
+    }));
+    _state.groupBy = new Set([..._state.groupBy].map(column => _columns.some(item => item.name === column) ? `base:${column}` : column));
+    _renderColumnsCard();
+    _renderGroupCard();
+    _els.resetFilterRows();
+    _els.resetSortRows();
+    fields.hidden = false;
+    updateJoin();
+  });
+  box.appendChild(tableSelect);
+  box.appendChild(fields);
+  box.appendChild(h('div', { class: 'builder-hint' }, 'One INNER or LEFT join is supported; chained joins are not available.'));
 }
 
 // ── Section renderers ─────────────────────────────────────────────────────────
@@ -194,8 +288,16 @@ function _renderColumnsCard() {
 
   const chips = h('div', { class: 'builder-chips' });
   _columns.forEach(c => {
-    chips.appendChild(_chip(c.name, _state.columns.has(c.name), (on) => {
-      if (on) _state.columns.add(c.name); else _state.columns.delete(c.name);
+    const value = _state.join ? `base:${c.name}` : c.name;
+    chips.appendChild(_chip(c.name, _state.columns.has(value) || _state.columns.has(c.name), (on) => {
+      if (on) _state.columns.add(value); else { _state.columns.delete(value); _state.columns.delete(c.name); }
+      _updatePreview();
+    }));
+  });
+  (_state.join?.columns || []).forEach(c => {
+    const value = `joined:${c.name}`;
+    chips.appendChild(_chip(`${_state.join.tableName}.${c.name}`, _state.columns.has(value), (on) => {
+      if (on) _state.columns.add(value); else _state.columns.delete(value);
       _updatePreview();
     }));
   });
@@ -235,7 +337,7 @@ function _renderFiltersCard() {
   const addRow = (f) => {
     if (!_tableContext) return;
     const filter = f || { col: _columns[0]?.name || '', op: 'eq', value: '' };
-    _state.filters.push(filter);
+    if (!f) _state.filters.push(filter);
     const row = _filterRow(filter, () => {
       _state.filters = _state.filters.filter(x => x !== filter);
       row.remove();
@@ -247,6 +349,7 @@ function _renderFiltersCard() {
   const resetRows = () => {
     rowsBox.replaceChildren();
     if (!_state.filters.length && _tableContext) addRow();
+    else _state.filters.forEach(filter => addRow(filter));
   };
 
   const conjunction = h('select', { class: 'select select-sm', 'aria-label': 'Filter conjunction' },
@@ -276,7 +379,7 @@ function _renderGroupCard() {
   if (!_tableContext) return;
 
   const rowsBox = h('div', { class: 'builder-rows' });
-  const addAggRow = (a = { fn: 'COUNT', col: _columns[0]?.name || '*' }) => {
+  const addAggRow = (a = { fn: 'COUNT', col: (_state.join && _columns[0]?.name ? `base:${_columns[0].name}` : _columns[0]?.name) || '*' }) => {
     _state.aggregates.push(a);
     const colSel = h('select', { class: 'select select-sm' });
     const rebuildCols = () => {
@@ -302,9 +405,13 @@ function _renderGroupCard() {
   };
 
   const groupChips = h('div', { class: 'builder-chips' });
-  _columns.forEach(c => {
-    groupChips.appendChild(_chip(c.name, _state.groupBy.has(c.name), (on) => {
-      if (on) _state.groupBy.add(c.name); else _state.groupBy.delete(c.name);
+  const groupOptions = [
+    ..._columns.map(c => ({ ...c, value: _state.join ? `base:${c.name}` : c.name })),
+    ...(_state.join?.columns || []).map(c => ({ ...c, value: `joined:${c.name}`, label: `${_state.join.tableName}.${c.name}` })),
+  ];
+  groupOptions.forEach(c => {
+    groupChips.appendChild(_chip(c.label || c.name, _state.groupBy.has(c.value) || _state.groupBy.has(c.name), (on) => {
+      if (on) _state.groupBy.add(c.value); else { _state.groupBy.delete(c.value); _state.groupBy.delete(c.name); }
       _updatePreview();
     }));
   });
@@ -315,6 +422,49 @@ function _renderGroupCard() {
     type: 'button', class: 'btn btn-sm btn-secondary',
     onClick: () => addAggRow(),
   }, '+ Add aggregate'));
+  const havingRows = h('div', { class: 'builder-rows' });
+  const addHaving = (existingFilter = null) => {
+    const aggregate = _state.aggregates[0];
+    const filter = existingFilter || { fn: aggregate?.fn || 'COUNT', col: aggregate?.col || '*', op: 'gt', value: '' };
+    if (!existingFilter) _state.having.push(filter);
+    const aggregateSelect = h('select', { class: 'select select-sm', 'aria-label': 'HAVING aggregate' });
+    const rebuildAggregates = () => {
+      aggregateSelect.replaceChildren(..._state.aggregates.map(a => {
+        const col = typeof a.col === 'string' ? a.col.replace(/^(base|joined):/, '') : a.col;
+        const value = `${a.fn}::${a.col}`;
+        return h('option', { value }, `${a.fn}(${col})`);
+      }));
+      if (!_state.aggregates.some(a => a.fn === filter.fn && String(a.col) === String(filter.col))) {
+        filter.fn = _state.aggregates[0]?.fn || filter.fn;
+        filter.col = _state.aggregates[0]?.col || filter.col;
+      }
+      aggregateSelect.value = `${filter.fn}::${filter.col}`;
+    };
+    rebuildAggregates();
+    aggregateSelect.addEventListener('change', () => {
+      const selected = _state.aggregates.find(a => `${a.fn}::${a.col}` === aggregateSelect.value);
+      if (selected) Object.assign(filter, { fn: selected.fn, col: selected.col });
+      _updatePreview();
+    });
+    const opSelect = h('select', { class: 'select select-sm', 'aria-label': 'HAVING comparison' },
+      ...[['eq', '='], ['ne', '≠'], ['gt', '>'], ['ge', '≥'], ['lt', '<'], ['le', '≤']]
+        .map(([value, label]) => h('option', { value }, label)));
+    opSelect.value = filter.op;
+    opSelect.addEventListener('change', () => { filter.op = opSelect.value; _updatePreview(); });
+    const valueInput = h('input', { class: 'form-input builder-value-input', 'aria-label': 'HAVING value', placeholder: 'value' });
+    valueInput.addEventListener('input', () => { filter.value = valueInput.value; _updatePreview(); });
+    const row = h('div', { class: 'builder-row builder-having-row' }, aggregateSelect, opSelect, valueInput,
+      h('button', { type: 'button', class: 'builder-row-remove', 'aria-label': 'Remove HAVING filter', onClick: () => {
+        _state.having = _state.having.filter(item => item !== filter);
+        row.remove(); _updatePreview();
+      } }, '✕'));
+    havingRows.appendChild(row);
+    _updatePreview();
+  };
+  box.appendChild(h('div', { class: 'builder-subtitle' }, 'HAVING (aggregate results)'));
+  box.appendChild(havingRows);
+  box.appendChild(h('button', { type: 'button', class: 'btn btn-sm btn-secondary', onClick: () => addHaving() }, '+ Add HAVING filter'));
+  _state.having.forEach(addHaving);
   box.appendChild(h('div', { class: 'builder-subtitle' }, 'Group by (blank = group by selected columns when aggregating)'));
   box.appendChild(groupChips);
 
@@ -329,7 +479,7 @@ function _renderSortCard() {
   const addRow = (o) => {
     if (!_tableContext) return;
     const order = o || { col: _columns[0]?.name || '', dir: 'asc' };
-    _state.orderBy.push(order);
+    if (!o) _state.orderBy.push(order);
     const colSel = h('select', { class: 'select select-sm' });
     const rebuild = () => {
       colSel.replaceChildren();
@@ -358,6 +508,7 @@ function _renderSortCard() {
   const resetRows = () => {
     rowsBox.replaceChildren();
     if (!_state.orderBy.length && _tableContext) addRow();
+    else _state.orderBy.forEach(order => addRow(order));
   };
 
   const limitInput = h('input', { class: 'form-input builder-limit-input', type: 'number', min: '1', placeholder: 'LIMIT' });
@@ -382,6 +533,8 @@ function _resetTableDependentState() {
   _state.groupBy.clear();
   _state.filters = [];
   _state.aggregates = [];
+  _state.having = [];
+  _state.join = null;
   _state.orderBy = [];
 }
 
@@ -423,9 +576,14 @@ function _renderPage() {
   _els = {};
   _els.columnsBox = h('div', {});
   _els.groupBox = h('div', {});
+  _els.joinBox = h('div', {});
 
   const left = h('div', { class: 'builder-col' },
     _renderSourceCard(),
+    h('div', { class: 'builder-card' },
+      h('div', { class: 'builder-card-title' }, 'Join one table'),
+      _els.joinBox,
+    ),
     h('div', { class: 'builder-card' },
       h('div', { class: 'builder-card-title' }, '3 · Columns'),
       _els.columnsBox,
@@ -445,7 +603,7 @@ function _renderPage() {
       h('div', { class: 'builder-card-title' }, 'Generated SQL'),
       _els.preview,
       h('p', { class: 'builder-hint' },
-        'SQL is generated from the options on the left and opens fully editable in the SQL editor. Single-table queries (no joins) in this version.'),
+        'SQL is generated from the options on the left and opens fully editable in the SQL editor.'),
     ),
   );
 
