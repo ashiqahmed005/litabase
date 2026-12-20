@@ -20,13 +20,17 @@ export const Utils = {
   },
 
   exportCsv(columns, rows, filename = 'export.csv') {
-    const escape = (cell) => {
+    const serializeCell = (cell) => {
       if (cell == null) return '';
-      const s = String(cell);
-      return s.includes(',') || s.includes('"') || s.includes('\n')
-        ? `"${s.replace(/"/g, '""')}"` : s;
+      const text = String(cell);
+      // CSV quoting alone does not stop spreadsheets from interpreting formulas.
+      const needsTextPrefix = typeof cell !== 'number'
+        && /^(?:[\t\r\n]|\s*[=+@＝＋－＠-])/.test(text);
+      const value = needsTextPrefix ? `'${text}` : text;
+      return needsTextPrefix || /[,"\r\n]/.test(value)
+        ? `"${value.replace(/"/g, '""')}"` : value;
     };
-    const csv  = [columns.join(','), ...rows.map(r => r.map(escape).join(','))].join('\n');
+    const csv  = [columns, ...rows].map(row => row.map(serializeCell).join(',')).join('\n');
     const url  = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
     const a    = Object.assign(document.createElement('a'), { href: url, download: filename });
     a.click();
