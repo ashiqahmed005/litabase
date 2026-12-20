@@ -34,6 +34,7 @@ services:
       ALERT_MUTATION_RATE_LIMIT_MAX: ${ALERT_MUTATION_RATE_LIMIT_MAX:-20}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_CA_FILE: ${SMTP_CA_FILE:-}
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
       EMAIL_FROM: ${EMAIL_FROM:-Litabase <noreply@example.com>}
