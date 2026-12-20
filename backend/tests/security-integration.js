@@ -152,6 +152,10 @@ async function verify(port, password, cert) {
     await api('get', 'dashboards/' + dash, viewer).expect(404);
     await refresh().expect(404);
     const reviewedSnapshot = (await api('get', 'dashboards/' + dash, admin).expect(200)).body.share_snapshot;
+    await api('put', 'auth/grants', admin).send({ email: 'viewer@example.org', resource: 'dashboard',
+      id: dash, enabled: true, dashboard_snapshot: reviewedSnapshot }).expect(204);
+    await api('put', 'auth/grants', admin).send({ email: 'viewer@example.org', resource: 'dashboard',
+      id: dash, enabled: false }).expect(204);
     await api('put', 'dashboards/' + dash + '/widgets/' + addedWidget.id, editor)
       .send({ chart_config: { x_column: 'answer' } }).expect(200);
     await api('put', 'auth/grants', admin).send({ email: 'viewer@example.org', resource: 'dashboard',

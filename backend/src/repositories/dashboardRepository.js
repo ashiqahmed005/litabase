@@ -1,5 +1,6 @@
 const db = require('../db');
 const { ForbiddenError } = require('../errors/AppError');
+const shareSnapshotExpression = require('./dashboardSnapshot');
 
 async function editDashboard(id, user, write) {
   const client = await db.pool.connect();
@@ -65,20 +66,7 @@ async function findWithWidgets(id, user) {
   const canDrillDown = user?.role === 'admin' || user?.role === 'editor';
   const [dashResult, widgetResult] = await Promise.all([
     db.query(`SELECT d.*,
-       md5(jsonb_build_object(
-         'name', d.name,
-         'description', d.description,
-         'layout', d.layout,
-         'widgets', COALESCE((SELECT jsonb_agg(jsonb_build_object(
-           'id', w.id,
-           'query_id', w.query_id,
-           'revision_id', w.revision_id,
-           'title', w.title,
-           'chart_type', w.chart_type,
-           'chart_config', w.chart_config,
-           'position', w.position
-         ) ORDER BY w.id) FROM widgets w WHERE w.dashboard_id=d.id), '[]'::jsonb)
-       )::text) AS share_snapshot
+       ${shareSnapshotExpression()} AS share_snapshot
        FROM dashboards d WHERE d.id = $1 ${access ? 'AND ' + access : ''}`, args),
     db.query(
       `SELECT w.*, q.name AS query_name${canDrillDown ? ', q.sql_text, q.connection_id, c.type AS connection_type' : ''}
