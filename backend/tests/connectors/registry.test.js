@@ -48,10 +48,39 @@ describe('connector registry', () => {
       .toThrow('Explicit source host and read-only login required');
   });
 
-  it('keeps registered connector definitions immutable', () => {
-    const registry = createConnectorRegistry({ test: connector });
+  it('keeps the registry immutable and preserves object-method context', () => {
+    const selfAwareConnector = {
+      ...connector,
+      run() { return this.type; },
+    };
+    const registry = createConnectorRegistry({ test: selfAwareConnector });
     expect(Object.isFrozen(registry)).toBe(true);
     expect(Object.isFrozen(registry.get('test'))).toBe(true);
     expect(registry.types()).toEqual(['test']);
+    expect(registry.get('test').run()).toBe('test');
+  });
+
+  it('preserves and binds required methods inherited from connector classes', () => {
+    class ClassConnector {
+      #marker = 'instance context';
+
+      constructor() {
+        this.readOnly = true;
+        this.requiresHostLogin = false;
+        this.tablesSql = 'SELECT name FROM tables';
+        this.schemaSql = 'SELECT name, column_name FROM columns';
+      }
+
+      run() { return this.#marker; }
+      listColumns() { return this.#marker; }
+      quoteIdentifier() { return this.#marker; }
+    }
+
+    const definition = new ClassConnector();
+    const registered = createConnectorRegistry({ classed: definition }).get('classed');
+
+    expect(registered.run()).toBe('instance context');
+    expect(registered.listColumns()).toBe('instance context');
+    expect(registered.quoteIdentifier()).toBe('instance context');
   });
 });
