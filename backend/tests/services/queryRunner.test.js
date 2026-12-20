@@ -245,6 +245,30 @@ describe('runQuery — mysql', () => {
   });
 });
 
+describe('runQuery — concurrent result byte limits', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it('applies each driver byte budget independently under concurrent queries', async () => {
+    mockPgClient.execute.mockResolvedValue({
+      fields: [{ name: 'payload' }],
+      rows: [{ payload: 'p'.repeat(8 * 1024 * 1024) }],
+    });
+    mockMysqlConn.execute.mockResolvedValue([
+      [{ payload: 'm'.repeat(8 * 1024 * 1024) }], [{ name: 'payload' }],
+    ]);
+
+    const [postgres, mysql] = await Promise.all([
+      runQuery(pgConn, 'SELECT payload FROM pg_source'),
+      runQuery(mysqlConn, 'SELECT payload FROM mysql_source'),
+    ]);
+
+    expect(postgres).toMatchObject({ rows: [], rowCount: 0, truncated: true });
+    expect(mysql).toMatchObject({ rows: [], rowCount: 0, truncated: true });
+    expect(mockPgCursor.close).toHaveBeenCalled();
+    expect(mockMysqlConn.connection.stream.destroy).toHaveBeenCalled();
+  });
+});
+
 // ─── Unsupported type ────────────────────────────────────────────────────────
 
 describe('runQuery — unsupported type', () => {
