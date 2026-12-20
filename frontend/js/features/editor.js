@@ -15,6 +15,7 @@ import { populateSelect } from '../ui/templates.js';
 import { Utils } from '../core/utils.js';
 import { Charts } from '../charts/charts.js';
 import { QueryService } from '../services/query.service.js';
+import { ModelService } from '../services/model.service.js';
 import { resultCapNotice } from '../core/resultDisplay.js';
 import { ConnectionService } from '../services/connection.service.js';
 import { ConnectionsFeature } from './connections.js';
@@ -71,6 +72,29 @@ function _saveQueryFormEl() {
     h('div', { class: 'modal-footer' },
       h('button', { type: 'button', class: 'btn btn-secondary', 'data-dismiss': 'modal' }, 'Cancel'),
       h('button', { type: 'button', class: 'btn btn-primary', id: 'save-query-confirm-btn' }, 'Save'),
+    ),
+  );
+}
+
+function _saveModelFormEl() {
+  const defaultFields = Array.isArray(_lastResult?.columns) ? _lastResult.columns.join(', ') : '';
+  return h('div', { class: 'form' },
+    h('div', { class: 'form-group' },
+      h('label', { for: 'save-model-name' }, 'Model Name'),
+      h('input', { class: 'form-input', id: 'save-model-name', maxlength: '120', placeholder: 'e.g. Monthly Revenue' }),
+    ),
+    h('div', { class: 'form-group' },
+      h('label', { for: 'save-model-desc' }, 'Description'),
+      h('textarea', { class: 'form-textarea', id: 'save-model-desc', placeholder: 'Optional description' }),
+    ),
+    h('div', { class: 'form-group' },
+      h('label', { for: 'save-model-fields' }, 'Fields'),
+      h('input', { class: 'form-input', id: 'save-model-fields', value: defaultFields, placeholder: 'month, revenue' }),
+      h('span', { class: 'form-hint' }, 'Optional comma-separated column names. Prefilled from your latest result when available.'),
+    ),
+    h('div', { class: 'modal-footer' },
+      h('button', { type: 'button', class: 'btn btn-secondary', 'data-dismiss': 'modal' }, 'Cancel'),
+      h('button', { type: 'button', class: 'btn btn-primary', id: 'save-model-confirm-btn' }, 'Save Model'),
     ),
   );
 }
@@ -383,6 +407,7 @@ function _initEditor() {
 
 let activeQuery = null;
 let _historyRequest = 0;
+let _modelOpenRequest = 0;
 
 function _historyItem(event) {
   const date = event.timestamp ? new Date(event.timestamp) : null;
@@ -510,6 +535,17 @@ function _openDrilldown({ label, value, xCol, yCol }) {
   Modal.open('Drill Down', wrap);
 }
 
+function _clearResults() {
+  _lastResult = null;
+  document.getElementById('results-section')?.classList.add('hidden');
+  document.getElementById('results-table-wrap')?.replaceChildren();
+  document.getElementById('results-chart-wrap')?.replaceChildren();
+  const count = document.getElementById('results-count');
+  if (count) count.textContent = '';
+  const execTime = document.getElementById('exec-time');
+  if (execTime) execTime.textContent = '';
+}
+
 function _displayResults(result) {
   const chartType = document.getElementById('chart-type-select').value;
   document.getElementById('results-section').classList.remove('hidden');
@@ -562,6 +598,32 @@ function _openSaveModal() {
       Toast.success('Query saved!');
       Modal.close();
       Events.emit('query:saved', query); // QueriesFeature refreshes its list
+    } catch(err) { Toast.error(err.message); }
+  });
+}
+
+function _openSaveModelModal() {
+  const sqlText = EditorFeature.getSql();
+  if (!sqlText) return Toast.error('Write a query first');
+  const connectionId = document.getElementById('connection-select').value;
+  if (!connectionId) return Toast.error('Select a connection');
+  Modal.open('Save as Data Model', _saveModelFormEl());
+  document.getElementById('save-model-confirm-btn').addEventListener('click', async () => {
+    const name = document.getElementById('save-model-name').value.trim();
+    if (!name) return Toast.error('Enter a name');
+    const fields = [...new Set(document.getElementById('save-model-fields').value
+      .split(',').map(value => value.trim()).filter(Boolean))];
+    try {
+      const model = await ModelService.create({
+        name,
+        description: document.getElementById('save-model-desc').value,
+        sql_text: sqlText,
+        connection_id: connectionId,
+        fields,
+      });
+      Toast.success('Data model saved!');
+      Modal.close();
+      Events.emit('model:saved', model);
     } catch(err) { Toast.error(err.message); }
   });
 }
@@ -625,6 +687,31 @@ export const EditorFeature = {
       });
     });
 
+    Events.on('model:open', async ({ id }) => {
+      const request = ++_modelOpenRequest;
+      try {
+        const model = await ModelService.get(id);
+        if (request !== _modelOpenRequest) return;
+        Router.navigate('editor');
+        requestAnimationFrame(async () => {
+          await _editorEntryPromise;
+          if (request !== _modelOpenRequest) return;
+          _tableContext = null;
+          _renderTableSuggestions();
+          _clearQueryParameters();
+          _clearResults();
+          EditorFeature.setSql(model.sql_text);
+          const sel = document.getElementById('connection-select');
+          if (model.connection_id) {
+            sel.value = String(model.connection_id);
+            _refreshAutocompleteSchema(sel.value);
+          }
+        });
+      } catch(err) {
+        if (request === _modelOpenRequest) Toast.error(err.message);
+      }
+    });
+
     Events.on('connection:table-open', async ({ connection, table }) => {
       _tableContext = { connection, table };
       Router.navigate('editor');
@@ -665,6 +752,7 @@ export const EditorFeature = {
       else _run();
     });
     document.getElementById('save-query-btn').addEventListener('click', _openSaveModal);
+    document.getElementById('save-model-btn').addEventListener('click', _openSaveModelModal);
     document.getElementById('query-history-toggle').addEventListener('click', event => {
       const panel = document.getElementById('query-history-panel');
       const open = !panel.classList.toggle('hidden');

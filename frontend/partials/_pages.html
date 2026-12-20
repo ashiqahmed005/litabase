@@ -67,6 +67,7 @@
       <select id="connection-select" class="select select-sm"></select>
       <button type="button" class="btn btn-primary btn-sm" id="run-query-btn">Run Query</button>
       <button type="button" class="btn btn-secondary btn-sm" id="save-query-btn">Save</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="save-model-btn">Save as Model</button>
       <button type="button" class="btn btn-secondary btn-sm" id="query-history-toggle" aria-expanded="false" aria-controls="query-history-panel">History</button>
       <span id="exec-time" class="exec-time" aria-live="polite"></span>
     </div>
@@ -153,6 +154,23 @@
     <input type="search" id="queries-search" class="search-input"
            placeholder="Search queries…" aria-label="Search saved queries" />
     <div id="queries-list" class="list-view" role="list"></div>
+  </div>
+</section>
+
+<!-- Data Models -->
+<section id="page-models" class="page hidden" aria-labelledby="heading-models">
+  <div class="panel-topbar">
+    <div class="panel-breadcrumb">
+      <span class="panel-bc-root">◈ Litabase</span>
+      <span class="panel-bc-sep">/</span>
+      <span id="heading-models" class="panel-bc-current">Data Models</span>
+    </div>
+  </div>
+  <div class="panel-body">
+    <p class="form-hint">Save reusable SQL datasets from the editor. Only people with access to a model's connection can see it.</p>
+    <input type="search" id="models-search" class="search-input"
+           placeholder="Search data models…" aria-label="Search data models" />
+    <div id="models-list" class="list-view"></div>
   </div>
 </section>
 

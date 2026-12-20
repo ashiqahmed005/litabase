@@ -96,7 +96,7 @@ async function remove(req, res) {
   try {
     await connRepo.remove(req.params.id);
   } catch (error) {
-    if (error.code === '23503') throw new ConflictError('Remove dependent saved queries before deleting this source.');
+    if (error.code === '23503') throw new ConflictError('Remove dependent saved queries and data models before deleting this source.');
     throw error;
   }
   res.json({ success: true });

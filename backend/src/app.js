@@ -60,6 +60,7 @@ app.use('/api/admin', require('./routes/admin'));
 app.use('/api/auth',        require('./routes/auth'));
 app.use('/api/connections', require('./routes/connections'));
 app.use('/api/queries',     require('./routes/queries'));
+app.use('/api/models',      require('./routes/models'));
 app.use('/api/dashboards',  require('./routes/dashboards'));
 app.use('/api/schedules',   require('./routes/schedules'));
 app.use('/api/alerts',      require('./routes/alerts'));

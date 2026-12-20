@@ -11,6 +11,7 @@ const token = jwt.sign({ id, role: 'admin' }, process.env.JWT_SECRET);
 
 it.each([
   ['post', '/queries/run'], ['get', '/queries'], ['get', '/queries/' + id],
+  ['get', '/models'], ['get', '/models/' + id], ['post', '/models'],
   ['get', '/connections'], ['post', '/connections/' + id + '/test'],
   ['get', '/connections/' + id + '/tables'], ['get', '/connections/' + id + '/columns'],
   ['get', '/connections/' + id + '/schema'],

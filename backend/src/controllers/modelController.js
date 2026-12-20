@@ -1,0 +1,47 @@
+const modelRepo = require('../repositories/modelRepository');
+const { NotFoundError } = require('../errors/AppError');
+
+async function list(req, res) {
+  res.json(await modelRepo.findAll(req.user));
+}
+
+async function findOne(req, res) {
+  const model = await modelRepo.findById(req.params.id);
+  if (!model) throw new NotFoundError('Data model not found');
+  res.json(model);
+}
+
+async function create(req, res) {
+  const { name, description, sql_text, connection_id, fields } = req.body;
+  const model = await modelRepo.create({
+    name,
+    description,
+    sql_text,
+    connection_id,
+    fields: fields ?? [],
+    createdBy: req.user.id,
+  });
+  res.status(201).json(model);
+}
+
+async function update(req, res) {
+  const { name, description, sql_text, connection_id, fields } = req.body;
+  const model = await modelRepo.update(req.params.id, {
+    name,
+    description,
+    sql_text,
+    connection_id,
+    fields,
+  });
+  if (!model) throw new NotFoundError('Data model not found');
+  res.json(model);
+}
+
+async function remove(req, res) {
+  if (!await modelRepo.remove(req.params.id)) {
+    throw new NotFoundError('Data model not found');
+  }
+  res.json({ success: true });
+}
+
+module.exports = { list, findOne, create, update, remove };

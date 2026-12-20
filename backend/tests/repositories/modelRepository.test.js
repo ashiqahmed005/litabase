@@ -1,0 +1,101 @@
+jest.mock('../../src/db');
+
+const db = require('../../src/db');
+const repo = require('../../src/repositories/modelRepository');
+
+beforeEach(() => jest.clearAllMocks());
+
+const model = {
+  id: 'model-1',
+  name: 'Monthly Revenue',
+  description: 'Revenue by month',
+  sql_text: 'SELECT 1',
+  connection_id: 'connection-1',
+  fields: ['month', 'revenue'],
+  created_by: 'editor-1',
+};
+
+describe('findAll()', () => {
+  it('scopes models to the current user connection grants', async () => {
+    db.query.mockResolvedValue({ rows: [model] });
+    expect(await repo.findAll({ id: 'editor-1', role: 'editor' })).toEqual([model]);
+    const [sql, params] = db.query.mock.calls[0];
+    expect(sql).toContain('JOIN connection_grants g');
+    expect(sql).toContain('g.user_id = $1');
+    expect(sql).toContain('ORDER BY m.updated_at DESC');
+    expect(params).toEqual(['editor-1']);
+  });
+
+  it('fails closed without an authenticated user', async () => {
+    expect(await repo.findAll()).toEqual([]);
+    expect(db.query).not.toHaveBeenCalled();
+  });
+});
+
+describe('findById()', () => {
+  it('returns the model joined with connection and creator names', async () => {
+    db.query.mockResolvedValue({ rows: [model] });
+    expect(await repo.findById('model-1')).toEqual(model);
+    expect(db.query).toHaveBeenCalledWith(expect.stringContaining('LEFT JOIN connections'), ['model-1']);
+  });
+
+  it('returns null for an unknown id', async () => {
+    db.query.mockResolvedValue({ rows: [] });
+    expect(await repo.findById('missing')).toBeNull();
+  });
+});
+
+describe('create()', () => {
+  it('stores fields as JSON and defaults them to an empty array', async () => {
+    db.query.mockResolvedValue({ rows: [model] });
+    await repo.create({
+      name: model.name,
+      description: model.description,
+      sql_text: model.sql_text,
+      connection_id: model.connection_id,
+      fields: model.fields,
+      createdBy: 'editor-1',
+    });
+
+    expect(db.query).toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO data_models'),
+      [model.name, model.description, model.sql_text, model.connection_id, '["month","revenue"]', 'editor-1']
+    );
+
+    await repo.create({
+      name: model.name,
+      sql_text: model.sql_text,
+      connection_id: model.connection_id,
+      createdBy: 'editor-1',
+    });
+    expect(db.query.mock.calls[1][1]).toEqual([model.name, null, model.sql_text, model.connection_id, '[]', 'editor-1']);
+  });
+});
+
+describe('update()', () => {
+  it('updates provided fields and preserves omitted fields', async () => {
+    db.query.mockResolvedValue({ rows: [model] });
+    await repo.update('model-1', { name: 'Updated', fields: ['month'] });
+    expect(db.query).toHaveBeenCalledWith(
+      expect.stringContaining('UPDATE data_models'),
+      ['Updated', null, null, null, '["month"]', 'model-1']
+    );
+
+    await repo.update('model-1', { description: '' });
+    expect(db.query.mock.calls[1][1]).toEqual([null, '', null, null, null, 'model-1']);
+  });
+
+  it('returns null when the model does not exist', async () => {
+    db.query.mockResolvedValue({ rows: [] });
+    expect(await repo.update('missing', { name: 'Updated' })).toBeNull();
+  });
+});
+
+describe('remove()', () => {
+  it('deletes by id and reports whether a row was removed', async () => {
+    db.query.mockResolvedValueOnce({ rowCount: 1 }).mockResolvedValueOnce({ rowCount: 0 });
+    expect(await repo.remove('model-1')).toBe(true);
+    expect(db.query).toHaveBeenCalledWith(expect.stringContaining('DELETE FROM data_models'), ['model-1']);
+    expect(await repo.remove('missing')).toBe(false);
+  });
+});

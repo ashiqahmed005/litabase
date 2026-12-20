@@ -1,0 +1,93 @@
+jest.mock('../../src/repositories/modelRepository');
+
+const modelRepo = require('../../src/repositories/modelRepository');
+const controller = require('../../src/controllers/modelController');
+const { NotFoundError } = require('../../src/errors/AppError');
+
+const user = { id: 'editor-1', role: 'editor' };
+const model = {
+  id: 'model-1',
+  name: 'Monthly Revenue',
+  description: 'Revenue by month',
+  sql_text: 'SELECT 1',
+  connection_id: 'connection-1',
+  fields: ['month', 'revenue'],
+};
+const res = () => ({ json: jest.fn(), status: jest.fn().mockReturnThis() });
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  modelRepo.findAll.mockResolvedValue([model]);
+  modelRepo.findById.mockResolvedValue(model);
+  modelRepo.create.mockResolvedValue(model);
+  modelRepo.update.mockResolvedValue(model);
+  modelRepo.remove.mockResolvedValue(true);
+});
+
+it('lists models scoped by the current user', async () => {
+  const response = res();
+  await controller.list({ user }, response);
+  expect(modelRepo.findAll).toHaveBeenCalledWith(user);
+  expect(response.json).toHaveBeenCalledWith([model]);
+});
+
+it('returns a model by id and reports a missing one', async () => {
+  const response = res();
+  await controller.findOne({ params: { id: model.id } }, response);
+  expect(response.json).toHaveBeenCalledWith(model);
+
+  modelRepo.findById.mockResolvedValue(null);
+  await expect(controller.findOne({ params: { id: 'missing' } }, res()))
+    .rejects.toBeInstanceOf(NotFoundError);
+});
+
+it('creates a model with defaults and the current owner', async () => {
+  const response = res();
+  await controller.create({
+    user,
+    body: { name: model.name, description: model.description, sql_text: model.sql_text, connection_id: model.connection_id },
+  }, response);
+
+  expect(modelRepo.create).toHaveBeenCalledWith({
+    name: model.name,
+    description: model.description,
+    sql_text: model.sql_text,
+    connection_id: model.connection_id,
+    fields: [],
+    createdBy: user.id,
+  });
+  expect(response.status).toHaveBeenCalledWith(201);
+  expect(response.json).toHaveBeenCalledWith(model);
+});
+
+it('updates and returns a model or reports a missing one', async () => {
+  const response = res();
+  await controller.update({
+    params: { id: model.id },
+    body: { name: 'Updated', fields: ['month'] },
+  }, response);
+
+  expect(modelRepo.update).toHaveBeenCalledWith(model.id, {
+    name: 'Updated',
+    description: undefined,
+    sql_text: undefined,
+    connection_id: undefined,
+    fields: ['month'],
+  });
+  expect(response.json).toHaveBeenCalledWith(model);
+
+  modelRepo.update.mockResolvedValue(null);
+  await expect(controller.update({ params: { id: 'missing' }, body: { name: 'Updated' } }, res()))
+    .rejects.toBeInstanceOf(NotFoundError);
+});
+
+it('deletes a model or reports a missing one', async () => {
+  const response = res();
+  await controller.remove({ params: { id: model.id } }, response);
+  expect(modelRepo.remove).toHaveBeenCalledWith(model.id);
+  expect(response.json).toHaveBeenCalledWith({ success: true });
+
+  modelRepo.remove.mockResolvedValue(false);
+  await expect(controller.remove({ params: { id: 'missing' } }, res()))
+    .rejects.toBeInstanceOf(NotFoundError);
+});
