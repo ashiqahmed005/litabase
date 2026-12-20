@@ -4,6 +4,7 @@ const { deserialize } = require('node:v8');
 const { sourceTls, startPostgresRead, startMysqlRead } = require('./sourcePolicy');
 const { AppError, ForbiddenError } = require('../errors/AppError');
 const { decrypt } = require('./crypto');
+const { createConnectorRegistry } = require('../connectors/registry');
 
 const SQLITE_TIMEOUT_MS = 30_000;
 const SQLITE_MAX_RESULT_BYTES = 8 * 1024 * 1024;
@@ -139,8 +140,7 @@ function normalizeIdentifier(value, label) {
 }
 
 function quoteIdentifier(identifier, type) {
-  if (type === 'mysql') return `\`${identifier.replace(/`/g, '``')}\``;
-  return `"${identifier.replace(/"/g, '""')}"`;
+  return connectorRegistry.get(type).quoteIdentifier(identifier);
 }
 
 function normalizeColumnType(dataType, udtName = '') {
@@ -153,14 +153,15 @@ function normalizeColumnType(dataType, udtName = '') {
   return 'other';
 }
 
-async function listColumns(connection, { schema, table }) {
-  const { type } = connection;
+function listColumns(connection, columns) {
+  return connectorRegistry.get(connection.type).listColumns(connection, columns);
+}
+
+async function listPostgresColumns(connection, { schema, table }) {
   const tableName = normalizeIdentifier(table, 'table name');
   const schemaName = schema ? normalizeIdentifier(schema, 'schema name') : undefined;
-
-  if (type === 'postgres') {
-    const resolvedSchema = schemaName || 'public';
-    const sql = `
+  const resolvedSchema = schemaName || 'public';
+  const sql = `
       SELECT
         c.column_name AS name,
         c.data_type,
@@ -183,22 +184,23 @@ async function listColumns(connection, { schema, table }) {
       WHERE c.table_schema = $1
         AND c.table_name = $2
       ORDER BY c.ordinal_position
-    `;
-    const result = await runQuery(connection, sql, { values: [resolvedSchema, tableName] });
-    if (!result.rows.length) return null;
-    return result.rows.map(row => ({
-      name: row[0],
-      data_type: row[1],
-      normalized_type: normalizeColumnType(row[1], row[2]),
-      nullable: Boolean(row[3]),
-      default: row[4] ?? null,
-      ordinal_position: Number(row[5]),
-      is_primary_key: Boolean(row[6]),
-    }));
-  }
+  `;
+  const result = await runQuery(connection, sql, { values: [resolvedSchema, tableName] });
+  if (!result.rows.length) return null;
+  return result.rows.map(row => ({
+    name: row[0],
+    data_type: row[1],
+    normalized_type: normalizeColumnType(row[1], row[2]),
+    nullable: Boolean(row[3]),
+    default: row[4] ?? null,
+    ordinal_position: Number(row[5]),
+    is_primary_key: Boolean(row[6]),
+  }));
+}
 
-  if (type === 'mysql') {
-    const sql = `
+async function listMysqlColumns(connection, { table }) {
+  const tableName = normalizeIdentifier(table, 'table name');
+  const sql = `
       SELECT
         COLUMN_NAME AS name,
         DATA_TYPE AS data_type,
@@ -211,42 +213,84 @@ async function listColumns(connection, { schema, table }) {
       WHERE table_schema = DATABASE()
         AND table_name = ?
       ORDER BY ORDINAL_POSITION
-    `;
-    const result = await runQuery(connection, sql, { values: [tableName] });
-    if (!result.rows.length) return null;
-    return result.rows.map(row => ({
-      name: row[0],
-      data_type: row[1],
-      normalized_type: normalizeColumnType(row[1], row[2]),
-      nullable: Boolean(row[3]),
-      default: row[4] ?? null,
-      ordinal_position: Number(row[5]),
-      is_primary_key: Boolean(row[6]),
-    }));
-  }
+  `;
+  const result = await runQuery(connection, sql, { values: [tableName] });
+  if (!result.rows.length) return null;
+  return result.rows.map(row => ({
+    name: row[0],
+    data_type: row[1],
+    normalized_type: normalizeColumnType(row[1], row[2]),
+    nullable: Boolean(row[3]),
+    default: row[4] ?? null,
+    ordinal_position: Number(row[5]),
+    is_primary_key: Boolean(row[6]),
+  }));
+}
 
-  if (type === 'sqlite') {
-    const safeName = tableName.replace(/'/g, "''");
-    const exists = await runQuery(
-      connection,
-      `SELECT name FROM sqlite_master WHERE type IN ('table','view') AND name = '${safeName}'`
-    );
-    if (!exists.rows.length) return null;
+async function listSqliteColumns(connection, { table }) {
+  const tableName = normalizeIdentifier(table, 'table name');
+  const safeName = tableName.replace(/'/g, "''");
+  const exists = await runQuery(
+    connection,
+    `SELECT name FROM sqlite_master WHERE type IN ('table','view') AND name = '${safeName}'`
+  );
+  if (!exists.rows.length) return null;
 
-    const quotedTable = quoteIdentifier(tableName, 'sqlite');
-    const tableInfo = await runQuery(connection, `PRAGMA table_info(${quotedTable})`);
-    return tableInfo.rows.map(row => ({
-      name: row[1],
-      data_type: row[2],
-      normalized_type: normalizeColumnType(row[2]),
-      nullable: Number(row[3]) === 0,
-      default: row[4] ?? null,
-      ordinal_position: Number(row[0]) + 1,
-      is_primary_key: Number(row[5]) > 0,
-    }));
-  }
+  const quotedTable = quoteIdentifier(tableName, 'sqlite');
+  const tableInfo = await runQuery(connection, `PRAGMA table_info(${quotedTable})`);
+  return tableInfo.rows.map(row => ({
+    name: row[1],
+    data_type: row[2],
+    normalized_type: normalizeColumnType(row[2]),
+    nullable: Number(row[3]) === 0,
+    default: row[4] ?? null,
+    ordinal_position: Number(row[0]) + 1,
+    is_primary_key: Number(row[5]) > 0,
+  }));
+}
 
-  throw new Error(`Unsupported connection type: ${type}`);
+const connectorRegistry = createConnectorRegistry({
+  postgres: {
+    readOnly: true,
+    requiresHostLogin: true,
+    run: (connection, sqlText, signal, options) => runHostLoginConnector(
+      connection, runPostgres, sqlText, signal, options
+    ),
+    tablesSql: TABLE_LIST_SQL.postgres,
+    schemaSql: SCHEMA_SQL.postgres,
+    listColumns: listPostgresColumns,
+    quoteIdentifier: identifier => `"${identifier.replace(/"/g, '""')}"`,
+  },
+  mysql: {
+    readOnly: true,
+    requiresHostLogin: true,
+    run: (connection, sqlText, signal, options) => runHostLoginConnector(
+      connection, runMysql, sqlText, signal, options
+    ),
+    tablesSql: TABLE_LIST_SQL.mysql,
+    schemaSql: SCHEMA_SQL.mysql,
+    listColumns: listMysqlColumns,
+    quoteIdentifier: identifier => `\`${identifier.replace(/`/g, '``')}\``,
+  },
+  sqlite: {
+    readOnly: true,
+    requiresHostLogin: false,
+    run: (connection, sqlText, signal, options) => runSqlite(
+      connection, sqlText, signal, options.values, options.maxRows, options.partialOnSizeLimit
+    ),
+    tablesSql: TABLE_LIST_SQL.sqlite,
+    schemaSql: SCHEMA_SQL.sqlite,
+    listColumns: listSqliteColumns,
+    quoteIdentifier: identifier => `"${identifier.replace(/"/g, '""')}"`,
+  },
+});
+
+function getConnector(type) {
+  return connectorRegistry.get(type);
+}
+
+function getConnectorTypes() {
+  return connectorRegistry.types();
 }
 
 /**
@@ -261,20 +305,18 @@ async function runQuery(connection, sqlText, options) {
 
 async function dispatch(connection, sqlText, signal, options = {}) {
   const { type } = connection;
-  const { values, maxRows = MAX_RESULT_ROWS } = options;
-  if (['postgres', 'mysql'].includes(type) && (!connection.username || !connection.host)) {
+  const connector = getConnector(type);
+  return connector.run(connection, sqlText, signal, {
+    ...options,
+    maxRows: options.maxRows ?? MAX_RESULT_ROWS,
+  });
+}
+
+function runHostLoginConnector(connection, run, sqlText, signal, options) {
+  if (!connection.username || !connection.host) {
     throw new ForbiddenError('Explicit source host and read-only login required');
   }
-
-  if (type === 'postgres') {
-    return runPostgres(connection, sqlText, signal, values, maxRows);
-  } else if (type === 'mysql') {
-    return runMysql(connection, sqlText, signal, values, maxRows);
-  } else if (type === 'sqlite') {
-    return runSqlite(connection, sqlText, signal, values, maxRows, options.partialOnSizeLimit);
-  } else {
-    throw new Error(`Unsupported connection type: ${type}`);
-  }
+  return run(connection, sqlText, signal, options.values, options.maxRows);
 }
 
 async function runPostgres(connection, sqlText, signal, values, maxRows) {
@@ -468,9 +510,8 @@ async function runSqlite(connection, sqlText, signal, values, maxRows, partialOn
 }
 
 async function listTables(connection, options) {
-  const sql = TABLE_LIST_SQL[connection.type];
-  if (!sql) throw new Error(`Unsupported connection type: ${connection.type}`);
-  const result = await runQuery(connection, sql, options);
+  const connector = getConnector(connection.type);
+  const result = await runQuery(connection, connector.tablesSql, options);
   return result.rows.map((row) => ({
     schema: row[0],
     name: row[1],
@@ -479,9 +520,8 @@ async function listTables(connection, options) {
 }
 
 async function listSchema(connection) {
-  const sql = SCHEMA_SQL[connection.type];
-  if (!sql) throw new Error(`Unsupported connection type: ${connection.type}`);
-  const result = await runQuery(connection, sql, {
+  const connector = getConnector(connection.type);
+  const result = await runQuery(connection, connector.schemaSql, {
     maxRows: SCHEMA_MAX_ROWS,
     partialOnSizeLimit: true,
     lane: 'metadata',
@@ -536,4 +576,8 @@ function formatResult(fields, rows) {
   };
 }
 
-module.exports = { runQuery, listTables, listColumns, listSchema, normalizeIdentifier, quoteIdentifier, normalizeColumnType };
+module.exports = {
+  runQuery, listTables, listColumns, listSchema,
+  getConnector, getConnectorTypes,
+  normalizeIdentifier, quoteIdentifier, normalizeColumnType,
+};

@@ -39,6 +39,7 @@ litabase/
 │       ├── repositories/   All SQL — one file per domain entity
 │       ├── routes/         HTTP verb + auth + rate limit + validation wiring
 │       ├── services/       crypto · emailer · queryRunner · report/alert schedulers
+│       ├── connectors/     read-only SQL connector registry and shared driver contract
 │       ├── middleware/     auth (JWT) · rateLimit · validate · asyncHandler
 │       ├── validation/     Joi schemas for request bodies
 │       ├── errors/         Typed AppError subclasses
