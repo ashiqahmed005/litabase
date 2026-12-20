@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  quoteIdentifier, tableRef, sqlLiteral, literalList, likePattern, aggAlias, generateSelect,
+  quoteIdentifier, tableRef, sqlLiteral, literalList, likePattern, aggAlias, aggregateAliasList, generateSelect,
 } from '../../js/core/sqlBuilder.js';
 
 const COLS = [{ name: 'id' }, { name: 'order_date' }, { name: 'revenue' }, { name: 'status' }];
@@ -79,6 +79,16 @@ describe('aggAlias()', () => {
     expect(aggAlias('COUNT', '*')).toBe('count_all');
     expect(aggAlias('SUM', 'unit sold')).toBe('sum_unit_sold');
     expect(aggAlias('SUM', 'base:amount')).toBe('sum_amount');
+  });
+});
+
+describe('aggregateAliasList()', () => {
+  it('assigns the same unique suffixes used by generated aggregate SQL', () => {
+    expect(aggregateAliasList([
+      { fn: 'SUM', col: { name: 'amount' } },
+      { fn: 'SUM', col: { name: 'amount' } },
+      { fn: 'COUNT', col: '*' },
+    ])).toEqual(['sum_amount', 'sum_amount_x', 'count_all']);
   });
 });
 

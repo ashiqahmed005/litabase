@@ -41,6 +41,16 @@ export function aggAlias(fn, col) {
   return `${String(fn).toLowerCase()}_${name === '*' ? 'all' : String(name).toLowerCase().replace(/[^a-z0-9_]/g, '_')}`;
 }
 
+export function aggregateAliasList(aggregates = []) {
+  const used = new Set();
+  return aggregates.map(aggregate => {
+    let alias = aggAlias(aggregate.fn, aggregate.col);
+    while (used.has(alias)) alias += '_x';
+    used.add(alias);
+    return alias;
+  });
+}
+
 function _betweenBounds(raw) {
   const parts = String(raw)
     .split(',')
@@ -140,8 +150,7 @@ export function generateSelect({ connectionType, schema, tableName, columns = []
     ? selectedColumns.map(columnRef)
     : ['*'];
 
-  const usedAliases = new Set();
-  const aggSelects = (state.aggregates || [])
+  const validAggregates = (state.aggregates || [])
     .filter(a => {
       if (a.col === '*') {
         if (a.fn !== 'COUNT') { notes.push(`-- skipped ${a.fn}(*) — only COUNT supports all rows`); return false; }
@@ -151,12 +160,15 @@ export function generateSelect({ connectionType, schema, tableName, columns = []
       const sourceKnown = columnSource(a.col) === 'joined' ? joinedKnown : known;
       if ((sourceKnown.size || columns.length) && !sourceKnown.has(col)) { notes.push(`-- skipped ${a.fn} on unknown column ${col}`); return false; }
       return true;
-    })
-    .map(a => {
+    });
+  const aggregateAliases = aggregateAliasList(validAggregates.map(aggregate => ({
+    ...aggregate,
+    col: aggregate.col === '*' ? '*' : { name: columnName(aggregate.col) },
+  })));
+  const usedAliases = new Set(aggregateAliases);
+  const aggSelects = validAggregates.map((a, index) => {
       const inner = a.col === '*' ? '*' : columnRef(a.col);
-      let alias = aggAlias(a.fn, a.col === '*' ? '*' : { name: columnName(a.col) });
-      while (usedAliases.has(alias)) alias += '_x';
-      usedAliases.add(alias);
+      const alias = aggregateAliases[index];
       return `${a.fn}(${inner}) AS ${quoteIdentifier(type, alias)}`;
     });
 

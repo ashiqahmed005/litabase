@@ -7,7 +7,7 @@ import { Events } from '../framework/events.js';
 import { Router } from '../core/router.js';
 import { Toast } from '../ui/toast.js';
 import { ConnectionService } from '../services/connection.service.js';
-import { generateSelect, aggAlias } from '../core/sqlBuilder.js';
+import { generateSelect, aggregateAliasList } from '../core/sqlBuilder.js';
 import { h } from '../core/dom.js';
 
 // ── State ─────────────────────────────────────────────────────────────────────
@@ -64,30 +64,42 @@ function _columnOptions(selectEl, { includeAll = false } = {}) {
 }
 
 function _aggregateSortAlias(aggregate) {
-  const column = _state.join && typeof aggregate.col === 'string'
-    ? aggregate.col.replace(/^(base|joined):/, '')
-    : aggregate.col;
-  return aggAlias(aggregate.fn, column === '*' ? '*' : { name: column });
+  const index = _state.aggregates.indexOf(aggregate);
+  if (index < 0) return null;
+  const aliases = aggregateAliasList(_state.aggregates.map(current => {
+    const column = _state.join && typeof current.col === 'string'
+      ? current.col.replace(/^(base|joined):/, '')
+      : current.col;
+    return { ...current, col: column === '*' ? '*' : { name: column } };
+  }));
+  return aliases[index];
 }
 
 function _isJoinedColumn(column) {
   return typeof column === 'string' && column.startsWith('joined:');
 }
 
-function _updateHavingReferences(aggregate, nextFn, nextCol = aggregate.col) {
-  _state.having.forEach(filter => {
-    if (filter.fn === aggregate.fn && String(filter.col) === String(aggregate.col)) {
-      filter.fn = nextFn;
-      filter.col = nextCol;
-    }
+function _captureAggregateSortAliases() {
+  return new Map(_state.aggregates.map(aggregate => [aggregate, _aggregateSortAlias(aggregate)]));
+}
+
+function _retargetAggregateSortAliases(previousAliases) {
+  const replacements = new Map();
+  previousAliases.forEach((oldAlias, aggregate) => {
+    replacements.set(oldAlias, _state.aggregates.includes(aggregate) ? _aggregateSortAlias(aggregate) : null);
+  });
+  _state.orderBy = _state.orderBy.filter(order => !replacements.has(order.col) || replacements.get(order.col) !== null);
+  _state.orderBy.forEach(order => {
+    if (replacements.has(order.col)) order.col = replacements.get(order.col);
   });
 }
 
-function _updateAggregateSortReferences(aggregate, nextFn, nextCol = aggregate.col) {
-  const oldAlias = _aggregateSortAlias(aggregate);
-  const nextAlias = _aggregateSortAlias({ fn: nextFn, col: nextCol });
-  _state.orderBy.forEach(order => {
-    if (order.col === oldAlias) order.col = nextAlias;
+function _updateAggregateReferences(fromFn, fromCol, nextFn, nextCol) {
+  _state.having.forEach(filter => {
+    if (filter.fn === fromFn && String(filter.col) === String(fromCol)) {
+      filter.fn = nextFn;
+      filter.col = nextCol;
+    }
   });
 }
 
@@ -257,15 +269,14 @@ function _renderJoinCard() {
     const oldJoined = _state.join?.tableName;
     if (oldJoined && (oldJoined !== joinedTable.name || _state.join?.schema !== joinedTable.schema)) {
       const isOldJoined = value => _isJoinedColumn(value);
-      const removedAggregateAliases = new Set(_state.aggregates
-        .filter(aggregate => isOldJoined(aggregate.col))
-        .map(_aggregateSortAlias));
+      const previousAliases = _captureAggregateSortAliases();
       _state.columns = new Set([..._state.columns].filter(value => !isOldJoined(value)));
       _state.groupBy = new Set([..._state.groupBy].filter(value => !isOldJoined(value)));
       _state.filters = _state.filters.filter(value => !isOldJoined(value.col));
       _state.aggregates = _state.aggregates.filter(value => value.col === '*' || !isOldJoined(value.col));
       _state.having = _state.having.filter(value => value.col === '*' || !isOldJoined(value.col));
-      _state.orderBy = _state.orderBy.filter(value => !isOldJoined(value.col) && !removedAggregateAliases.has(value.col));
+      _retargetAggregateSortAliases(previousAliases);
+      _state.orderBy = _state.orderBy.filter(value => !isOldJoined(value.col));
     }
     leftSelect.replaceChildren();
     rightSelect.replaceChildren();
@@ -454,9 +465,12 @@ function _renderGroupCard() {
     rebuildCols();
     colSel.addEventListener('change', () => {
       const nextCol = colSel.value;
-      _updateHavingReferences(a, a.fn, nextCol);
-      _updateAggregateSortReferences(a, a.fn, nextCol);
+      const fromFn = a.fn;
+      const fromCol = a.col;
+      const previousAliases = _captureAggregateSortAliases();
       a.col = nextCol;
+      _updateAggregateReferences(fromFn, fromCol, a.fn, a.col);
+      _retargetAggregateSortAliases(previousAliases);
       refreshHaving();
       _updatePreview();
     });
@@ -465,10 +479,13 @@ function _renderGroupCard() {
     fnSel.value = a.fn;
     fnSel.addEventListener('change', () => {
       const nextFn = fnSel.value;
-      _updateHavingReferences(a, nextFn);
-      _updateAggregateSortReferences(a, nextFn);
+      const fromFn = a.fn;
+      const fromCol = a.col;
+      const previousAliases = _captureAggregateSortAliases();
       a.fn = nextFn;
       rebuildCols();
+      _updateAggregateReferences(fromFn, fromCol, a.fn, a.col);
+      _retargetAggregateSortAliases(previousAliases);
       refreshHaving();
       _updatePreview();
     });
@@ -477,7 +494,12 @@ function _renderGroupCard() {
       fnSel, colSel,
       h('button', {
         type: 'button', class: 'builder-row-remove', 'aria-label': 'Remove aggregate',
-        onClick: () => { _state.aggregates = _state.aggregates.filter(x => x !== a); row.remove(); refreshHaving(); _updatePreview(); },
+        onClick: () => {
+          const previousAliases = _captureAggregateSortAliases();
+          _state.aggregates = _state.aggregates.filter(x => x !== a);
+          _retargetAggregateSortAliases(previousAliases);
+          row.remove(); refreshHaving(); _updatePreview();
+        },
       }, '✕'),
     );
     rowsBox.appendChild(row);
