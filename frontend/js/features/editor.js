@@ -16,6 +16,7 @@ import { Utils } from '../core/utils.js';
 import { Charts } from '../charts/charts.js';
 import { QueryService } from '../services/query.service.js';
 import { resultCapNotice } from '../core/resultDisplay.js';
+import { sqlLiteral } from '../core/sqlLiteral.js';
 import { ConnectionService } from '../services/connection.service.js';
 import { ConnectionsFeature } from './connections.js';
 import { h } from '../core/dom.js';
@@ -456,13 +457,6 @@ async function _run() {
   }
 }
 
-function _sqlLiteral(value) {
-  if (value === null || value === undefined) return 'NULL';
-  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
-  if (typeof value === 'boolean') return value ? 'TRUE' : 'FALSE';
-  return `'${String(value).replace(/'/g, "''")}'`;
-}
-
 function _baseSql() {
   return EditorFeature.getSql().replace(/;\s*$/, '').trim();
 }
@@ -480,7 +474,7 @@ function _openDrilldown({ label, value, xCol, yCol }) {
       ? _tableContext.connection.type : 'postgres');
   const quotedCol = _quoteIdentifier(xCol, dialect);
   const filterSql = base
-    ? `SELECT *\nFROM (\n${base.split('\n').map(l => '  ' + l).join('\n')}\n) AS drilldown_source\nWHERE ${quotedCol} = ${_sqlLiteral(label)}\nLIMIT 200;`
+    ? `SELECT *\nFROM (\n${base.split('\n').map(l => '  ' + l).join('\n')}\n) AS drilldown_source\nWHERE ${quotedCol} = ${sqlLiteral(label, dialect)}\nLIMIT 200;`
     : `-- No base query available\n-- Filter: ${xCol} = ${String(label)}`;
 
   const wrap = h('div', { class: 'form' },
