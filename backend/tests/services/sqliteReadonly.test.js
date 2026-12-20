@@ -45,6 +45,15 @@ it('opens existing SQLite data read-only and refuses to create missing files', a
   ]);
 });
 
+it('conforms to the shared query result contract', async () => {
+  createFixture().close();
+
+  const result = await runQuery(conn, 'SELECT n FROM sample');
+
+  expect(result).toEqual({ columns: ['n'], rows: [[42]], rowCount: 1 });
+  expect(result.rowCount).toBe(result.rows.length);
+});
+
 it('binds query values through the isolated SQLite reader process', async () => {
   createFixture().close();
   await expect(runQuery(conn, 'SELECT n FROM sample WHERE n = ?', { values: [42] })).resolves.toEqual({

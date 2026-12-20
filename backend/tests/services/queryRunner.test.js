@@ -97,6 +97,15 @@ describe('runQuery — postgres', () => {
     expect(result.rowCount).toBe(1);
   });
 
+  it('conforms to the shared query result contract', async () => {
+    mockPgClient.execute.mockResolvedValue({ fields: [{ name: 'value' }], rows: [{ value: 42 }] });
+
+    const result = await runQuery(pgConn, 'SELECT 42 AS value');
+
+    expect(result).toEqual({ columns: ['value'], rows: [[42]], rowCount: 1 });
+    expect(result.rowCount).toBe(result.rows.length);
+  });
+
   it('binds PostgreSQL values through pg-cursor without interpolating SQL', async () => {
     mockPgClient.execute.mockResolvedValue({ fields: [{ name: 'value' }], rows: [{ value: 42 }] });
 
@@ -164,6 +173,15 @@ describe('runQuery — mysql', () => {
 
     expect(result.columns).toEqual(['count']);
     expect(result.rows).toEqual([[5]]);
+  });
+
+  it('conforms to the shared query result contract', async () => {
+    mockMysqlConn.execute.mockResolvedValue([[{ value: 42 }], [{ name: 'value' }]]);
+
+    const result = await runQuery(mysqlConn, 'SELECT 42 AS value');
+
+    expect(result).toEqual({ columns: ['value'], rows: [[42]], rowCount: 1 });
+    expect(result.rowCount).toBe(result.rows.length);
   });
 
   it('passes parameter values through the bounded query stream', async () => {
