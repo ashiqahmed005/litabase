@@ -231,10 +231,11 @@ export const ConnectionsFeature = {
         sel.replaceChildren(Object.assign(document.createElement('option'), {
           value: '', textContent: 'No connections — add one first',
         }));
-        return;
+        return conns;
       }
       const { populateSelect } = await import('../ui/templates.js');
       populateSelect(sel, conns, c => c.id, c => `${c.name} (${c.type})`);
+      return conns;
     } catch (error) { return Toast.error(error.message); }
   },
 

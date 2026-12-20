@@ -86,9 +86,9 @@ function _quoteIdentifier(name, type) {
 
 function _sqlLiteral(value) {
   if (value === null || value === undefined) return 'NULL';
-  const s = String(value);
-  if (/^-?\d+(\.\d+)?$/.test(s.trim())) return s.trim();
-  return `'${s.replace(/'/g, "''")}'`;
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  if (typeof value === 'boolean') return value ? 'TRUE' : 'FALSE';
+  return `'${String(value).replace(/'/g, "''")}'`;
 }
 
 function _drilldownSql(baseSql, xCol, label, dialect = 'postgres') {
@@ -115,7 +115,7 @@ async function _openWidgetDrilldown(widget, point) {
       h('button', { type: 'button', class: 'btn btn-secondary', 'data-dismiss': 'modal' }, 'Close'),
       h('button', {
         type: 'button', class: 'btn btn-primary',
-        disabled: !filterSql,
+        ...(filterSql ? {} : { disabled: true }),
         onClick: async () => {
           if (!filterSql) return;
           Modal.close();

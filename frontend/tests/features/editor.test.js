@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Events } from '../../js/framework/events.js';
 import { EditorFeature } from '../../js/features/editor.js';
+import { Modal } from '../../js/ui/modal.js';
 
 const mocks = vi.hoisted(() => ({
   enter: null,
@@ -9,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   reconfigured: [],
   run: vi.fn(),
   renderTable: vi.fn(),
+  renderChart: vi.fn(),
   loadConnections: vi.fn(),
   connections: vi.fn(),
   tables: vi.fn(),
@@ -67,7 +69,7 @@ vi.mock('../../js/ui/modal.js', () => ({ Modal: { open: vi.fn(), close: vi.fn() 
 vi.mock('../../js/ui/toast.js', () => ({ Toast: { error: vi.fn(), success: vi.fn() } }));
 vi.mock('../../js/ui/templates.js', () => ({ populateSelect: vi.fn() }));
 vi.mock('../../js/core/utils.js', () => ({ Utils: { exportCsv: vi.fn() } }));
-vi.mock('../../js/charts/charts.js', () => ({ Charts: { renderTable: mocks.renderTable, renderChart: vi.fn() } }));
+vi.mock('../../js/charts/charts.js', () => ({ Charts: { renderTable: mocks.renderTable, renderChart: mocks.renderChart } }));
 vi.mock('../../js/services/query.service.js', () => ({ QueryService: { run: mocks.run, get: vi.fn(), create: vi.fn(), history: mocks.history } }));
 vi.mock('../../js/services/connection.service.js', () => ({ ConnectionService: {
   list: mocks.connections,
@@ -115,15 +117,16 @@ describe('EditorFeature SQL editing and execution', () => {
     mocks.reconfigured.length = 0;
     mocks.sql.mockClear();
     mocks.renderTable.mockReset();
+    mocks.renderChart.mockReset();
+    Modal.open.mockReset();
+    Modal.close.mockReset();
     mountEditorPage();
   });
 
   it('keeps opened SQL in the editor for review and allows edits before running', async () => {
     await mocks.enter();
     Events.emit('query:open-sql', { sql: 'SELECT 1;', connectionId: 'connection-1' });
-    await new Promise(resolve => requestAnimationFrame(resolve));
-
-    expect(EditorFeature.getSql()).toBe('SELECT 1;');
+    await vi.waitFor(() => expect(EditorFeature.getSql()).toBe('SELECT 1;'));
     EditorFeature.setSql('SELECT 2;');
     expect(EditorFeature.getSql()).toBe('SELECT 2;');
 
@@ -389,5 +392,37 @@ describe('EditorFeature SQL editing and execution', () => {
     document.getElementById('run-query-btn').click();
     await vi.waitFor(() => expect(document.getElementById('results-count').textContent)
       .toContain('Result capped at 5,000 rows'));
+  });
+
+  it('builds escaped chart drill-down SQL using the selected connection and runs it in the editor', async () => {
+    const connections = [
+      { id: 'connection-1', type: 'postgres' },
+      { id: 'connection-2', type: 'mysql' },
+    ];
+    mocks.connections.mockResolvedValue(connections);
+    mocks.loadConnections.mockResolvedValue(connections);
+    mocks.run.mockResolvedValue({ columns: ['region', 'revenue'], rows: [["O'Neil", 123]], rowCount: 1 });
+    await mocks.enter();
+    await new Promise(resolve => requestAnimationFrame(resolve));
+
+    EditorFeature.setSql('SELECT region, revenue FROM sales;');
+    const connectionSelect = document.getElementById('connection-select');
+    connectionSelect.value = 'connection-2';
+    connectionSelect.dispatchEvent(new Event('change'));
+    document.getElementById('chart-type-select').value = 'bar';
+    document.getElementById('run-query-btn').click();
+
+    await vi.waitFor(() => expect(mocks.renderChart).toHaveBeenCalled());
+    const chartOptions = mocks.renderChart.mock.calls.at(-1).at(-1);
+    chartOptions.onClick({ label: "O'Neil", value: 123, xCol: 'region', yCol: 'revenue' });
+    const [title, content] = Modal.open.mock.calls.at(-1);
+    expect(title).toBe('Drill Down');
+    expect(content.textContent).toContain("O'Neil");
+    content.querySelectorAll('button').item(2).click();
+
+    await vi.waitFor(() => expect(mocks.run).toHaveBeenLastCalledWith(
+      'connection-2', expect.stringContaining("WHERE `region` = 'O''Neil'"), expect.any(AbortSignal),
+    ));
+    expect(mocks.run.mock.calls.at(-1)[1]).toContain('LIMIT 200;');
   });
 });

@@ -62,13 +62,14 @@ async function findWithWidgets(id, user) {
   const access = scope(user, '$2');
   const args = access ? [id, user.id] : [id];
   const admin = user?.role === 'admin';
+  const canDrillDown = user?.role === 'admin' || user?.role === 'editor';
   const [dashResult, widgetResult] = await Promise.all([
     db.query(`SELECT d.*,
        md5(COALESCE((SELECT string_agg(w.id::text || ':' || w.query_id::text || ':' || COALESCE(w.revision_id::text,'NULL'), ',' ORDER BY w.id)
          FROM widgets w WHERE w.dashboard_id=d.id),'')) AS share_snapshot
        FROM dashboards d WHERE d.id = $1 ${access ? 'AND ' + access : ''}`, args),
     db.query(
-      `SELECT w.*, q.name AS query_name${user?.role === 'admin' ? ', q.sql_text, q.connection_id, c.type AS connection_type' : ''}
+      `SELECT w.*, q.name AS query_name${canDrillDown ? ', q.sql_text, q.connection_id, c.type AS connection_type' : ''}
        FROM widgets w JOIN dashboards d ON d.id=w.dashboard_id
        LEFT JOIN query_revisions q ON q.id = w.revision_id AND (${user?.role !== 'admin'} OR EXISTS (SELECT 1 FROM connection_grants WHERE user_id=$2 AND connection_id=q.connection_id))
        LEFT JOIN connections c ON c.id=q.connection_id
