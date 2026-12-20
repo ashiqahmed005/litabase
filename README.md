@@ -13,7 +13,7 @@ A lightweight self-hosted BI dashboard inspired from metabase. Connect to your d
 
 ## Features
 
-- **Multi-database connections** — PostgreSQL, MySQL, SQLite
+- **Multi-database connections** — PostgreSQL, MySQL, SQLite, ClickHouse
 - **SQL editor** — write and run ad-hoc queries with live results
 - **Visual query builder** — assemble SELECTs with filters, aggregates, GROUP BY, and sorting without writing SQL; hand off to the editor to run
 - **Saved queries** — name, describe, and reuse queries across dashboards

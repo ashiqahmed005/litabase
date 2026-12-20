@@ -16,6 +16,18 @@ jobs:
   backend:
     name: Backend — test & coverage
     runs-on: ubuntu-latest
+    services:
+      clickhouse:
+        image: clickhouse/clickhouse-server:25.8
+        env:
+          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: '1'
+        ports:
+          - 8123:8123
+        options: >-
+          --health-cmd "clickhouse-client --query 'SELECT 1'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
     defaults:
       run:
         working-directory: backend
@@ -34,6 +46,8 @@ jobs:
 
       - name: Run tests with coverage
         run: npm run test:coverage
+        env:
+          CLICKHOUSE_TEST_URL: http://127.0.0.1:8123
 
       - name: Database permissions, TLS and credential migration
         run: node tests/security-integration.js

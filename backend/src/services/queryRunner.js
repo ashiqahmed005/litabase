@@ -1,13 +1,16 @@
 const childProcess = require('node:child_process');
 const path = require('node:path');
 const { deserialize } = require('node:v8');
+const https = require('node:https');
 const { sourceTls, startPostgresRead, startMysqlRead } = require('./sourcePolicy');
 const { AppError, ForbiddenError } = require('../errors/AppError');
 const { decrypt } = require('./crypto');
 const { createConnectorRegistry } = require('../connectors/registry');
 
-const SQLITE_TIMEOUT_MS = 30_000;
-const SQLITE_MAX_RESULT_BYTES = 8 * 1024 * 1024;
+const MAX_QUERY_TIMEOUT_MS = 30_000;
+const MAX_RESULT_BYTES = 8 * 1024 * 1024;
+const SQLITE_TIMEOUT_MS = MAX_QUERY_TIMEOUT_MS;
+const SQLITE_MAX_RESULT_BYTES = MAX_RESULT_BYTES;
 const SQLITE_MAX_CONCURRENT = 2;
 const MAX_RESULT_ROWS = 5_000;
 const SCHEMA_MAX_ROWS = 25_000;
@@ -48,6 +51,14 @@ const TABLE_LIST_SQL = {
     FROM sqlite_master
     WHERE type IN ('table', 'view')
       AND name NOT LIKE 'sqlite_%'
+    ORDER BY name
+  `,
+  clickhouse: `
+    SELECT database AS schema, name,
+      if(engine = 'View', 'view', 'table') AS type
+    FROM system.tables
+    WHERE database = currentDatabase()
+      AND database NOT IN ('system', 'information_schema', 'INFORMATION_SCHEMA')
     ORDER BY name
   `,
 };
@@ -128,6 +139,21 @@ const SCHEMA_SQL = {
     WHERE m.type IN ('table', 'view')
       AND m.name NOT LIKE 'sqlite_%'
     ORDER BY m.name, p.cid
+  `,
+  clickhouse: `
+    SELECT c.database AS schema, c.table AS name,
+      if(t.engine = 'View', 'view', 'table') AS type,
+      c.name AS column_name, c.type AS data_type, c.type AS udt_name,
+      startsWith(c.type, 'Nullable(') AS nullable,
+      nullIf(c.default_expression, '') AS column_default,
+      c.position AS ordinal_position,
+      c.is_in_primary_key AS is_primary_key
+    FROM system.columns c
+    INNER JOIN system.tables t
+      ON t.database = c.database AND t.name = c.table
+    WHERE c.database = currentDatabase()
+      AND c.database NOT IN ('system', 'information_schema', 'INFORMATION_SCHEMA')
+    ORDER BY c.table, c.position
   `,
 };
 
@@ -249,6 +275,30 @@ async function listSqliteColumns(connection, { table }) {
   }));
 }
 
+async function listClickhouseColumns(connection, { schema, table }) {
+  const tableName = normalizeIdentifier(table, 'table name');
+  const databaseName = connection.database_name || 'default';
+  if (schema && normalizeIdentifier(schema, 'schema name') !== databaseName) return null;
+  const result = await runQuery(connection, `
+    SELECT name, type, type AS udt_name, startsWith(type, 'Nullable(') AS nullable,
+      nullIf(default_expression, '') AS column_default,
+      position AS ordinal_position, is_in_primary_key
+    FROM system.columns
+    WHERE database = currentDatabase() AND table = ?
+    ORDER BY position
+  `, { values: [tableName] });
+  if (!result.rows.length) return null;
+  return result.rows.map(row => ({
+    name: row[0],
+    data_type: row[1],
+    normalized_type: normalizeColumnType(row[1], row[2]),
+    nullable: Boolean(row[3]),
+    default: row[4] ?? null,
+    ordinal_position: Number(row[5]),
+    is_primary_key: Boolean(row[6]),
+  }));
+}
+
 const connectorRegistry = createConnectorRegistry({
   postgres: {
     readOnly: true,
@@ -282,6 +332,17 @@ const connectorRegistry = createConnectorRegistry({
     schemaSql: SCHEMA_SQL.sqlite,
     listColumns: listSqliteColumns,
     quoteIdentifier: identifier => `"${identifier.replace(/"/g, '""')}"`,
+  },
+  clickhouse: {
+    readOnly: true,
+    requiresHostLogin: true,
+    run: (connection, sqlText, signal, options) => runClickhouse(
+      connection, sqlText, signal, options.values, options.maxRows
+    ),
+    tablesSql: TABLE_LIST_SQL.clickhouse,
+    schemaSql: SCHEMA_SQL.clickhouse,
+    listColumns: listClickhouseColumns,
+    quoteIdentifier: identifier => `\`${identifier.replace(/`/g, '``')}\``,
   },
 });
 
@@ -509,6 +570,191 @@ async function runSqlite(connection, sqlText, signal, values, maxRows, partialOn
   }
 }
 
+function clickhouseParameterType(value) {
+  if (value === null) return 'Nullable(String)';
+  if (typeof value === 'string') return 'String';
+  if (typeof value === 'boolean') return 'Bool';
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new AppError('ClickHouse parameters must be finite strings, numbers, booleans, or null', 400);
+  }
+  if (Number.isInteger(value) && Number.isSafeInteger(value)) {
+    return value < 0 || Object.is(value, -0) ? 'Int64' : 'UInt64';
+  }
+  return 'Float64';
+}
+
+function bindClickhouseValues(sqlText, values) {
+  if (values === undefined) return { query: sqlText, query_params: undefined };
+  if (!Array.isArray(values)) throw new AppError('Query values must be an array', 400);
+
+  const queryParams = {};
+  let valueIndex = 0;
+  let quote = null;
+  let lineComment = false;
+  let blockComment = false;
+  let query = '';
+
+  for (let i = 0; i < sqlText.length; i++) {
+    const ch = sqlText[i];
+    const next = sqlText[i + 1];
+
+    if (lineComment) {
+      query += ch;
+      if (ch === '\n') lineComment = false;
+      continue;
+    }
+    if (blockComment) {
+      query += ch;
+      if (ch === '*' && next === '/') {
+        query += next;
+        i++;
+        blockComment = false;
+      }
+      continue;
+    }
+    if (quote) {
+      query += ch;
+      if (ch === '\\' && i + 1 < sqlText.length) {
+        query += sqlText[++i];
+      } else if (ch === quote) {
+        if (next === quote) query += sqlText[++i];
+        else quote = null;
+      }
+      continue;
+    }
+    if (ch === '#') {
+      query += ch;
+      lineComment = true;
+    } else if (ch === '-' && next === '-') {
+      query += ch + next;
+      i++;
+      lineComment = true;
+    } else if (ch === '/' && next === '*') {
+      query += ch + next;
+      i++;
+      blockComment = true;
+    } else if (ch === "'" || ch === '"' || ch === '`') {
+      query += ch;
+      quote = ch;
+    } else if (ch === '?') {
+      if (valueIndex >= values.length) throw new AppError('Query parameter count does not match supplied values', 400);
+      const name = `litabase_p${valueIndex}`;
+      queryParams[name] = values[valueIndex];
+      query += `{${name}: ${clickhouseParameterType(values[valueIndex])}}`;
+      valueIndex++;
+    } else {
+      query += ch;
+    }
+  }
+
+  if (valueIndex !== values.length) throw new AppError('Query parameter count does not match supplied values', 400);
+  return { query, query_params: queryParams };
+}
+
+function clickhouseUrl(connection, port) {
+  const host = String(connection.host || '');
+  if (!host || /[\s/@?#\\%]/.test(host)) {
+    throw new AppError('ClickHouse host must be a hostname or IP address', 400);
+  }
+  const formattedHost = host.startsWith('[') || !host.includes(':') ? host : `[${host}]`;
+  try {
+    const url = new URL(`${connection.ssl_enabled ? 'https' : 'http'}://${formattedHost}:${port}`);
+    if (url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
+      throw new Error('invalid URL components');
+    }
+    return url.origin;
+  } catch {
+    throw new AppError('ClickHouse host must be a hostname or IP address', 400);
+  }
+}
+
+async function runClickhouse(connection, sqlText, signal, values, maxRows) {
+  const { createClient } = require('@clickhouse/client');
+  if (!connection.username || !connection.host) {
+    throw new ForbiddenError('Explicit ClickHouse host and read-only login required');
+  }
+  if (signal.aborted) signal.throwIfAborted();
+
+  const port = connection.port || (connection.ssl_enabled ? 8443 : 8123);
+  const url = clickhouseUrl(connection, port);
+  const httpsAgent = connection.ssl_enabled ? new https.Agent(sourceTls(true)) : undefined;
+  const client = createClient({
+    url,
+    username: connection.username,
+    password: connection.password_encrypted ? decrypt(connection.password_encrypted) : '',
+    database: connection.database_name || 'default',
+    request_timeout: MAX_QUERY_TIMEOUT_MS + 5_000,
+    http_agent: httpsAgent,
+    clickhouse_settings: {
+      readonly: 1,
+      max_execution_time: MAX_QUERY_TIMEOUT_MS / 1000,
+      max_result_bytes: MAX_RESULT_BYTES,
+      result_overflow_mode: 'throw',
+      cancel_http_readonly_queries_on_client_close: 1,
+    },
+  });
+
+  try {
+    const bound = bindClickhouseValues(sqlText, values);
+    const resultSet = await client.query({
+      query: bound.query,
+      query_params: bound.query_params,
+      format: 'JSONCompactEachRowWithNamesAndTypes',
+      abort_signal: signal,
+      clickhouse_settings: {
+        readonly: 1,
+        max_execution_time: MAX_QUERY_TIMEOUT_MS / 1000,
+        max_result_bytes: MAX_RESULT_BYTES,
+        result_overflow_mode: 'throw',
+        cancel_http_readonly_queries_on_client_close: 1,
+      },
+    });
+    let columns = [];
+    let headerRows = 0;
+    let resultBytes = 0;
+    let truncated = false;
+    const rows = [];
+    for await (const batch of resultSet.stream()) {
+      for (const wrappedRow of batch) {
+        const row = wrappedRow.json();
+        if (headerRows === 0) {
+          columns = row;
+          resultBytes += Buffer.byteLength(JSON.stringify(row));
+          headerRows++;
+          continue;
+        }
+        if (headerRows === 1) {
+          headerRows++;
+          continue;
+        }
+        const rowBytes = Buffer.byteLength(JSON.stringify(row)) + 1;
+        if (rows.length >= maxRows || resultBytes + rowBytes > MAX_RESULT_BYTES) {
+          truncated = true;
+          break;
+        }
+        rows.push(row);
+        resultBytes += rowBytes;
+      }
+      if (truncated) break;
+    }
+    if (truncated) resultSet.close();
+    const result = { columns, rows, rowCount: rows.length };
+    if (truncated) result.truncated = true;
+    return result;
+  } catch (error) {
+    if (error?.type === 'READONLY' || error?.code === '164') {
+      throw new ForbiddenError('ClickHouse source rejected a write or unsafe setting');
+    }
+    if (error?.type === 'TOO_MANY_ROWS_OR_BYTES' || error?.code === '396') {
+      throw new AppError('ClickHouse result exceeded the 8 MiB result byte limit', 413);
+    }
+    throw error;
+  } finally {
+    try { await client.close(); }
+    finally { httpsAgent?.destroy(); }
+  }
+}
+
 async function listTables(connection, options) {
   const connector = getConnector(connection.type);
   const result = await runQuery(connection, connector.tablesSql, options);
@@ -579,5 +825,5 @@ function formatResult(fields, rows) {
 module.exports = {
   runQuery, listTables, listColumns, listSchema,
   getConnector, getConnectorTypes,
-  normalizeIdentifier, quoteIdentifier, normalizeColumnType,
+  normalizeIdentifier, quoteIdentifier, normalizeColumnType, bindClickhouseValues, clickhouseUrl,
 };

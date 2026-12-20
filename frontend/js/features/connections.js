@@ -33,6 +33,7 @@ function _newConnectionFormEl() {
         h('option', { value: 'postgres' }, 'PostgreSQL'),
         h('option', { value: 'mysql' },    'MySQL'),
         h('option', { value: 'sqlite' },   'SQLite'),
+        h('option', { value: 'clickhouse' }, 'ClickHouse'),
       ),
     ),
     h('div', { id: 'conn-host-fields' },
@@ -80,9 +81,14 @@ function _newConnectionFormEl() {
 // ── Private handlers ──────────────────────────────────────────────────────────
 
 function _toggleFields() {
-  const isSqlite = document.getElementById('conn-type').value === 'sqlite';
+  const type = document.getElementById('conn-type').value;
+  const isSqlite = type === 'sqlite';
+  const isClickhouse = type === 'clickhouse';
   document.getElementById('conn-host-fields').classList.toggle('hidden', isSqlite);
   document.getElementById('conn-sqlite-fields').classList.toggle('hidden', !isSqlite);
+  document.getElementById('conn-port').placeholder = type === 'postgres' ? '5432'
+    : type === 'mysql' ? '3306' : (document.getElementById('conn-tls').checked ? '8443' : '8123');
+  document.getElementById('conn-database').placeholder = isClickhouse ? 'default' : 'mydb';
 }
 
 async function _handleSave() {
@@ -207,6 +213,8 @@ async function _loadPage() {
 function _openNewModal() {
   Modal.open('New Connection', _newConnectionFormEl());
   document.getElementById('conn-type').addEventListener('change', _toggleFields);
+  document.getElementById('conn-tls').addEventListener('change', _toggleFields);
+  _toggleFields();
   document.getElementById('save-conn-btn').addEventListener('click', _handleSave);
 }
 

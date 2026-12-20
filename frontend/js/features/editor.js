@@ -33,6 +33,7 @@ const SQL_DIALECTS = {
   postgres: PostgreSQL,
   mysql: MySQL,
   sqlite: SQLite,
+  clickhouse: PostgreSQL,
 };
 
 function _queryParameters() {
@@ -94,7 +95,7 @@ function _quoteIdentifier(name, type) {
 function _tableRef(connection, table) {
   if (connection.type === 'mysql') return _quoteIdentifier(table.name, 'mysql');
   if (connection.type === 'sqlite') return _quoteIdentifier(table.name, 'sqlite');
-  const schema = table.schema || 'public';
+  const schema = table.schema || (connection.type === 'clickhouse' ? (connection.database_name || 'default') : 'public');
   return `${_quoteIdentifier(schema, 'postgres')}.${_quoteIdentifier(table.name, 'postgres')}`;
 }
 

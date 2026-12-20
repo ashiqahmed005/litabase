@@ -11,7 +11,7 @@ export function quoteIdentifier(type, name) {
 export function tableRef(connection, table) {
   if (connection.type === 'mysql') return quoteIdentifier('mysql', table.name);
   if (connection.type === 'sqlite') return quoteIdentifier('sqlite', table.name);
-  const schema = table.schema || 'public';
+  const schema = table.schema || (connection.type === 'clickhouse' ? (connection.database_name || 'default') : 'public');
   return `${quoteIdentifier('postgres', schema)}.${quoteIdentifier('postgres', table.name)}`;
 }
 

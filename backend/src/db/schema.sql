@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS connections (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   name VARCHAR(255) NOT NULL,
-  type VARCHAR(50) NOT NULL, -- postgres, mysql, sqlite
+  type VARCHAR(50) NOT NULL, -- postgres, mysql, sqlite, clickhouse
   host VARCHAR(255),
   port INTEGER,
   database_name VARCHAR(255),

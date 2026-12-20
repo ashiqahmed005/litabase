@@ -35,6 +35,11 @@ describe('tableRef()', () => {
     expect(tableRef({ type: 'mysql' }, { name: 'orders' })).toBe('`orders`');
     expect(tableRef({ type: 'sqlite' }, { name: 'orders' })).toBe('"orders"');
   });
+
+  it('uses the ClickHouse database as the default schema', () => {
+    expect(tableRef({ type: 'clickhouse', database_name: 'analytics' }, { name: 'orders' }))
+      .toBe('"analytics"."orders"');
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
