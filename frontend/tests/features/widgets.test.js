@@ -86,7 +86,10 @@ describe('WidgetsFeature drill-down', () => {
   });
 
   it('opens a selected value and hands escaped filtered SQL to its saved-query connection', async () => {
-    const activeFilters = [{ column: 'year', op: 'eq', values: [2025] }];
+    const activeFilters = [
+      { column: 'year', op: 'eq', values: [2025] },
+      { column: 'segment', op: 'eq', values: ["x\\' OR 1=1 --"] },
+    ];
     Store.setDashboardFilters(activeFilters);
     WidgetsFeature.render([widget]);
     await vi.waitFor(() => expect(mocks.renderWidgetChart).toHaveBeenCalled());
@@ -103,9 +106,24 @@ describe('WidgetsFeature drill-down', () => {
 
     await vi.waitFor(() => expect(emitSpy).toHaveBeenCalledWith('query:open-sql', expect.objectContaining({
       connectionId: 'connection-mysql',
-      sql: expect.stringContaining("WHERE `region` = '001' AND `year` = 2025"),
+      sql: expect.stringContaining("WHERE `region` = CONVERT(X'303031' USING utf8mb4) AND `year` = 2025 AND `segment` = CONVERT(X'785c27204f5220313d31202d2d' USING utf8mb4)"),
     })));
     expect(emitSpy.mock.calls[0][1].sql).toContain('LIMIT 200;');
+  });
+
+  it('keeps MySQL drill-down string literals inert when the value contains backslash and quote', async () => {
+    WidgetsFeature.render([widget]);
+    await vi.waitFor(() => expect(mocks.renderWidgetChart).toHaveBeenCalled());
+    mocks.renderWidgetChart.mock.calls.at(-1).at(-1).onClick({
+      label: "x\\' OR 1=1 --", value: 10, xCol: 'region', yCol: 'revenue',
+    });
+
+    const [, content] = Modal.open.mock.calls.at(-1);
+    [...content.querySelectorAll('button')].find(button => button.textContent.trim() === 'Open in Editor').click();
+    await vi.waitFor(() => expect(emitSpy).toHaveBeenCalledWith('query:open-sql', expect.objectContaining({
+      connectionId: 'connection-mysql',
+      sql: expect.stringContaining("WHERE `region` = CONVERT(X'785c27204f5220313d31202d2d' USING utf8mb4)"),
+    })));
   });
 
   it('keeps numeric chart labels numeric in drill-down SQL', async () => {

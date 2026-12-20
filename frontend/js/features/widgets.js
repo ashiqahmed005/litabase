@@ -12,6 +12,7 @@ import { WidgetGrid } from '../components/WidgetGrid.js';
 import { Charts } from '../charts/charts.js';
 import { QueryService } from '../services/query.service.js';
 import { resultCapNotice } from '../core/resultDisplay.js';
+import { sqlLiteral } from '../core/sqlLiteral.js';
 import { DashboardService } from '../services/dashboard.service.js';
 import { populateSelect } from '../ui/templates.js';
 import { h } from '../core/dom.js';
@@ -115,19 +116,12 @@ function _quoteIdentifier(name, type) {
   return `"${String(name).replace(/"/g, '""')}"`;
 }
 
-function _sqlLiteral(value) {
-  if (value === null || value === undefined) return 'NULL';
-  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
-  if (typeof value === 'boolean') return value ? 'TRUE' : 'FALSE';
-  return `'${String(value).replace(/'/g, "''")}'`;
-}
-
 function _dashboardFilterCondition(filter, dialect) {
   const column = _quoteIdentifier(filter.column, dialect);
   const values = filter.values || [];
   const nonNullValues = values.filter(value => value !== null && value !== undefined);
   const hasNull = nonNullValues.length !== values.length;
-  const literals = nonNullValues.map(_sqlLiteral);
+  const literals = nonNullValues.map(value => sqlLiteral(value, dialect));
   const membership = negative => {
     if (!literals.length) return hasNull ? `${column} IS ${negative ? 'NOT ' : ''}NULL` : null;
     const comparison = `${column} ${negative ? 'NOT IN' : 'IN'} (${literals.join(', ')})`;
@@ -148,8 +142,8 @@ function _dashboardFilterCondition(filter, dialect) {
     case 'ge': return `${column} >= ${literals[0]}`;
     case 'lt': return `${column} < ${literals[0]}`;
     case 'le': return `${column} <= ${literals[0]}`;
-    case 'like': return `${column} LIKE ${_sqlLiteral(`%${String(values[0] ?? '')}%`)}`;
-    case 'nlike': return `${column} NOT LIKE ${_sqlLiteral(`%${String(values[0] ?? '')}%`)}`;
+    case 'like': return `${column} LIKE ${sqlLiteral(`%${String(values[0] ?? '')}%`, dialect)}`;
+    case 'nlike': return `${column} NOT LIKE ${sqlLiteral(`%${String(values[0] ?? '')}%`, dialect)}`;
     case 'in': return membership(false);
     case 'notin': return membership(true);
     default: return null;
@@ -159,7 +153,7 @@ function _dashboardFilterCondition(filter, dialect) {
 function _drilldownSql(baseSql, xCol, label, dialect = 'postgres', dashboardFilters = []) {
   const base = String(baseSql || '').replace(/;\s*$/, '').trim();
   if (!base) return null;
-  const conditions = [`${_quoteIdentifier(xCol, dialect)} = ${_sqlLiteral(label)}`];
+  const conditions = [`${_quoteIdentifier(xCol, dialect)} = ${sqlLiteral(label, dialect)}`];
   for (const filter of normalizeDashboardFilters(dashboardFilters)) {
     const condition = _dashboardFilterCondition(filter, dialect);
     if (condition) conditions.push(condition);
