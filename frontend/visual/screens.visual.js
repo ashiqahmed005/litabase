@@ -25,7 +25,28 @@ const responses = {
       { name: 'amount', data_type: 'numeric', nullable: true, is_primary_key: false },
     ],
   },
-  'GET /api/queries': [],
+  'GET /api/queries': [
+    { id: 'query-1', name: 'Monthly revenue', connection_name: 'Warehouse', updated_at: '2026-01-11T12:00:00Z' },
+  ],
+  'GET /api/schedules': [
+    {
+      id: 'schedule-1', name: 'Monday revenue report', dashboard_name: 'Revenue',
+      cron_expression: '0 9 * * 1', recipients: ['alex@example.test'], is_active: true,
+    },
+  ],
+  'GET /api/dashboards/1': {
+    id: 1, name: 'Revenue', widgets: [
+      { id: 'widget-1', title: 'Revenue by region', query_id: 'query-1', chart_type: 'table', chart_config: {} },
+    ],
+  },
+  'GET /api/health/ready': { status: 'ready', checks: { metadata: 'ok' } },
+  'GET /api/admin': {
+    accounts: [
+      { id: 1, name: 'Alex Rivera', email: 'alex@example.test', role: 'admin', suspended: false },
+      { id: 2, name: 'Jamie Chen', email: 'jamie@example.test', role: 'editor', suspended: false },
+    ],
+    invites: [], resources: [], grants: [], events: [],
+  },
   'GET /api/alerts': [
     {
       id: 'alert-1', name: 'Revenue floor', query_name: 'Monthly revenue',
@@ -34,6 +55,9 @@ const responses = {
     },
   ],
   'POST /api/queries/run': { columns: ['one'], rows: [[1]], rowCount: 1 },
+  'POST /api/queries/query-1/run': {
+    columns: ['region', 'revenue'], rows: [['North', 1250], ['South', 980]], rowCount: 2,
+  },
   'GET /api/dashboards': [
     { id: 1, name: 'Revenue', description: 'Monthly sales by region', widget_count: 4, updated_at: '2026-01-10T12:00:00Z' },
     { id: 2, name: 'Retention', description: 'Returning customers', widget_count: 1, updated_at: '2026-01-11T12:00:00Z' },
@@ -134,6 +158,89 @@ test('SQL editor autocompletes authorized tables and columns', async ({ page }) 
   for (let index = 0; index < 'SELECT o.'.length; index++) await editor.press('ArrowRight');
   await editor.press('Control+Space');
   await expect(page.locator('.cm-tooltip-autocomplete')).toContainText('order_id');
+});
+
+test('SQL editor shows a query result and export controls', async ({ page }) => {
+  await page.locator('#login-email').fill(user.email);
+  await page.locator('#login-password').fill('visual-test');
+  await page.locator('#login-form button[type=submit]').click();
+  await expect(page.getByText('Returning customers')).toBeVisible();
+
+  if (page.viewportSize().width < 700) await page.locator('#sidebar-toggle').click();
+  await page.getByRole('button', { name: 'SQL Editor' }).click();
+  const editor = page.locator('#sql-editor .cm-content');
+  await editor.fill('SELECT 1 AS one;');
+  await page.getByRole('button', { name: 'Run Query' }).click();
+  await expect(page.locator('#results-count')).toContainText('1 row');
+  await expect(page.getByRole('button', { name: 'Export CSV' })).toBeVisible();
+  await capture(page, 'sql-editor-results');
+});
+
+test('dashboard detail renders its widget data', async ({ page }) => {
+  await page.locator('#login-email').fill(user.email);
+  await page.locator('#login-password').fill('visual-test');
+  await page.locator('#login-form button[type=submit]').click();
+  await expect(page.getByText('Returning customers')).toBeVisible();
+
+  await page.getByRole('listitem').filter({ hasText: 'Revenue' }).click();
+  await expect(page.locator('#dashboard-title')).toHaveText('Revenue');
+  await expect(page.getByText('Revenue by region')).toBeVisible();
+  await expect(page.getByText('North')).toBeVisible();
+  await capture(page, 'dashboard-detail');
+});
+
+test('saved queries list renders saved query actions', async ({ page }) => {
+  await page.locator('#login-email').fill(user.email);
+  await page.locator('#login-password').fill('visual-test');
+  await page.locator('#login-form button[type=submit]').click();
+  await expect(page.getByText('Returning customers')).toBeVisible();
+
+  if (page.viewportSize().width < 700) await page.locator('#sidebar-toggle').click();
+  await page.getByRole('button', { name: 'Saved Queries' }).click();
+  await expect(page.getByText('Monthly revenue')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Open in Editor' })).toBeVisible();
+  await capture(page, 'saved-queries');
+});
+
+test('query builder renders source metadata and generated SQL', async ({ page }) => {
+  await page.locator('#login-email').fill(user.email);
+  await page.locator('#login-password').fill('visual-test');
+  await page.locator('#login-form button[type=submit]').click();
+  await expect(page.getByText('Returning customers')).toBeVisible();
+
+  if (page.viewportSize().width < 700) await page.locator('#sidebar-toggle').click();
+  await page.getByRole('button', { name: 'Query Builder' }).click();
+  await page.locator('#builder-table').selectOption({ label: 'sales.orders' });
+  await expect(page.locator('.builder-card').filter({ hasText: '3 · Columns' })
+    .getByText('order_id', { exact: true })).toBeVisible();
+  await expect(page.locator('.builder-sql')).toContainText('FROM "sales"."orders"');
+  await capture(page, 'query-builder');
+});
+
+test('schedules page renders delivery details', async ({ page }) => {
+  await page.locator('#login-email').fill(user.email);
+  await page.locator('#login-password').fill('visual-test');
+  await page.locator('#login-form button[type=submit]').click();
+  await expect(page.getByText('Returning customers')).toBeVisible();
+
+  if (page.viewportSize().width < 700) await page.locator('#sidebar-toggle').click();
+  await page.getByRole('button', { name: 'Schedules' }).click();
+  await expect(page.getByText('Monday revenue report')).toBeVisible();
+  await expect(page.getByText(/Recipients: alex@example.test/)).toBeVisible();
+  await capture(page, 'schedules');
+});
+
+test('administration renders member and role controls', async ({ page }) => {
+  await page.locator('#login-email').fill(user.email);
+  await page.locator('#login-password').fill('visual-test');
+  await page.locator('#login-form button[type=submit]').click();
+  await expect(page.getByText('Returning customers')).toBeVisible();
+
+  if (page.viewportSize().width < 700) await page.locator('#sidebar-toggle').click();
+  await page.getByRole('button', { name: 'Administration' }).click();
+  await expect(page.getByText('Jamie Chen')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Invite member' })).toBeVisible();
+  await capture(page, 'administration');
 });
 
 test('SQL autocomplete handles a large schema with one metadata request', async ({ page }) => {
