@@ -38,4 +38,25 @@ describe('chart drill-down point values', () => {
     expect(mocks.config.options.plugins.tooltip.callbacks.label({ label: 'North', parsed: { y: 1200 } }))
       .toBe('North: 1.2K');
   });
+
+  it('keeps small values distinguishable and preserves both scatter coordinates in tooltips', () => {
+    Charts.renderWidgetChart(document.createElement('canvas'), { instance: null }, 'scatter',
+      ['sample_size', 'conversion'], [[0.001, 0.004], [0, 0.005]], 'sample_size', 'conversion', {
+        xLabel: 'Sample size', yLabel: 'Conversion', numberFormat: 'number',
+      });
+
+    expect(mocks.config.data.datasets[0].data[1].x).toBe(0);
+    expect(mocks.config.options.plugins.tooltip.callbacks.label({
+      chart: { config: { type: 'scatter' } },
+      parsed: { x: 0.001, y: 0.004 },
+    })).toBe('Sample size: 0.001; Conversion: 0.004');
+    expect(mocks.config.options.plugins.tooltip.callbacks.label({
+      chart: { config: { type: 'scatter' } },
+      parsed: { x: 1200, y: 2400 },
+    })).toBe('Sample size: 1,200; Conversion: 2,400');
+    expect(mocks.config.options.plugins.tooltip.callbacks.label({
+      label: 'Large total',
+      parsed: { y: 1234567890123456 },
+    })).toBe('Large total: 1,234,567,890,123,456');
+  });
 });
