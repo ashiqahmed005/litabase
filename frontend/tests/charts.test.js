@@ -25,4 +25,17 @@ describe('chart drill-down point values', () => {
 
     expect(points.map(point => point.label)).toEqual([1, '001']);
   });
+
+  it('renders configured axis labels and compact number formatting for chart ticks and tooltips', () => {
+    Charts.renderWidgetChart(document.createElement('canvas'), { instance: null }, 'bar',
+      ['region', 'revenue'], [['North', 1200]], 'region', 'revenue', {
+        xLabel: 'Sales region', yLabel: 'Revenue', numberFormat: 'compact',
+      });
+
+    expect(mocks.config.options.scales.x.title).toMatchObject({ display: true, text: 'Sales region' });
+    expect(mocks.config.options.scales.y.title).toMatchObject({ display: true, text: 'Revenue' });
+    expect(mocks.config.options.scales.y.ticks.callback(1200)).toBe('1.2K');
+    expect(mocks.config.options.plugins.tooltip.callbacks.label({ label: 'North', parsed: { y: 1200 } }))
+      .toBe('North: 1.2K');
+  });
 });

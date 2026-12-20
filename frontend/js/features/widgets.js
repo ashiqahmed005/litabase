@@ -43,6 +43,22 @@ function _widgetFormEl(queries, widget = null) {
     h('option', { value: 'scatter' }, 'Scatter'),
   );
   chartTypeSelect.value = widget?.chart_type || 'table';
+  const chartConfig = widget?.chart_config || {};
+  const xLabelInput = h('input', {
+    class: 'form-input', id: 'widget-x-label',
+    placeholder: 'Uses selected column name',
+    value: chartConfig.x_label || '',
+  });
+  const yLabelInput = h('input', {
+    class: 'form-input', id: 'widget-y-label',
+    placeholder: 'Uses selected column name',
+    value: chartConfig.y_label || '',
+  });
+  const numberFormatSelect = h('select', { class: 'select', id: 'widget-number-format' },
+    h('option', { value: 'number' }, 'Number'),
+    h('option', { value: 'compact' }, 'Compact (K, M, B)'),
+  );
+  numberFormatSelect.value = chartConfig.number_format === 'compact' ? 'compact' : 'number';
 
   return h('div', { class: 'form' },
     h('div', { class: 'form-group' },
@@ -67,6 +83,22 @@ function _widgetFormEl(queries, widget = null) {
           h('label', { for: 'widget-y-col' }, 'Y Column (values)'),
           h('select', { class: 'select', id: 'widget-y-col' }),
         ),
+      ),
+      h('div', { id: 'widget-axis-label-settings' },
+        h('div', { class: 'form-row' },
+          h('div', { class: 'form-group' },
+            h('label', { for: 'widget-x-label' }, 'X-axis label (optional)'),
+            xLabelInput,
+          ),
+          h('div', { class: 'form-group' },
+            h('label', { for: 'widget-y-label' }, 'Y-axis label (optional)'),
+            yLabelInput,
+          ),
+        ),
+      ),
+      h('div', { class: 'form-group' },
+        h('label', { for: 'widget-number-format' }, 'Value format'),
+        numberFormatSelect,
       ),
     ),
     h('div', { class: 'modal-footer' },
@@ -240,7 +272,12 @@ async function _loadWidgetData(widget, chartsMap) {
         canvas, chartRef, widget.chart_type, result.columns, result.rows,
         cfg.x_column || result.columns[0],
         yCol,
-        Store.getUser()?.role === 'viewer' ? {} : { onClick: (point) => _openWidgetDrilldown(widget, point, dashboardFilters) },
+        {
+          xLabel: cfg.x_label || cfg.x_column || result.columns[0],
+          yLabel: cfg.y_label || cfg.y_column || yCol,
+          numberFormat: cfg.number_format === 'compact' ? 'compact' : 'number',
+          ...(Store.getUser()?.role === 'viewer' ? {} : { onClick: (point) => _openWidgetDrilldown(widget, point, dashboardFilters) }),
+        },
       );
       applyHeight();
       const yIdx = result.columns.indexOf(yCol);
@@ -291,8 +328,12 @@ async function _openWidgetModal(widget = null) {
   const querySelect = document.getElementById('widget-query-id');
   const chartTypeSelect = document.getElementById('widget-chart-type');
   const colSelectors = document.getElementById('widget-col-selectors');
+  const axisLabelSettings = document.getElementById('widget-axis-label-settings');
   const xColSelect = document.getElementById('widget-x-col');
   const yColSelect = document.getElementById('widget-y-col');
+  const xLabelInput = document.getElementById('widget-x-label');
+  const yLabelInput = document.getElementById('widget-y-label');
+  const numberFormatSelect = document.getElementById('widget-number-format');
 
   async function _loadColumns(preferredX, preferredY) {
     try {
@@ -312,6 +353,7 @@ async function _openWidgetModal(widget = null) {
   async function _syncColumnSelectors() {
     const isChart = chartTypeSelect.value !== 'table';
     colSelectors.classList.toggle('hidden', !isChart);
+    axisLabelSettings.classList.toggle('hidden', !isChart || chartTypeSelect.value === 'pie');
     if (isChart) {
       const preferredX = original?.query_id === querySelect.value ? original?.chart_config?.x_column : xColSelect.value;
       const preferredY = original?.query_id === querySelect.value ? original?.chart_config?.y_column : yColSelect.value;
@@ -328,6 +370,9 @@ async function _openWidgetModal(widget = null) {
     const chartConfig = chartType !== 'table' ? {
       x_column: xColSelect.value,
       y_column: yColSelect.value,
+      x_label: xLabelInput.value.trim(),
+      y_label: yLabelInput.value.trim(),
+      number_format: numberFormatSelect.value === 'compact' ? 'compact' : 'number',
     } : {};
     const payload = {
       query_id:   querySelect.value,

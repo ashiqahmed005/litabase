@@ -15,7 +15,15 @@ const THEME = {
 
 // ── Config helpers ──────────────────────────────────────────────────────────
 
-function _commonOptions(onClick) {
+function _formatNumber(value, numberFormat = 'number') {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return String(value ?? '');
+  return numberFormat === 'compact'
+    ? new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(numeric)
+    : new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(numeric);
+}
+
+function _commonOptions(onClick, numberFormat = 'number', yLabel = '') {
   return {
     responsive: true,
     maintainAspectRatio: false,
@@ -28,19 +36,31 @@ function _commonOptions(onClick) {
         backgroundColor: '#22263a', titleColor: THEME.text, bodyColor: THEME.subtext,
         borderColor: THEME.grid, borderWidth: 1, padding: 10, cornerRadius: 8,
         displayColors: false, titleFont: { weight: '600' },
+        callbacks: {
+          label: context => {
+            const value = typeof context.parsed === 'object' ? context.parsed.y : context.parsed;
+            const label = context.label || yLabel;
+            return `${label ? `${label}: ` : ''}${_formatNumber(value, numberFormat)}`;
+          },
+        },
       },
     },
   };
 }
 
-function _axisScales(xLabel, yLabel) {
+function _axisScales(xLabel, yLabel, numberFormat = 'number') {
   const xAxis = {
+    title: { display: Boolean(xLabel), text: xLabel, color: THEME.subtext, font: { size: 11, weight: '500' } },
     ticks: { color: THEME.subtext, maxTicksLimit: 8, font: { size: 11 }, maxRotation: 0, autoSkip: true },
     grid:  { display: false },
     border: { display: false },
   };
   const yAxis = {
-    ticks: { color: THEME.subtext, maxTicksLimit: 5, font: { size: 11 }, padding: 8 },
+    title: { display: Boolean(yLabel), text: yLabel, color: THEME.subtext, font: { size: 11, weight: '500' } },
+    ticks: {
+      color: THEME.subtext, maxTicksLimit: 5, font: { size: 11 }, padding: 8,
+      callback: value => _formatNumber(value, numberFormat),
+    },
     grid:  { color: 'rgba(38,48,68,0.45)' },
     border: { display: false },
   };
@@ -51,30 +71,30 @@ function _axisScales(xLabel, yLabel) {
 // Adding a chart type = adding one entry here. No if/else chains.
 
 const _BUILDERS = {
-  pie({ labels, values, onClick }) {
+  pie({ labels, values, yLabel, numberFormat, onClick }) {
     const shades = ['#8b5cf6', '#6d8bff', '#a78bfa', '#22c55e', '#f59e0b', '#06b6d4', '#ec4899', '#f87171', '#34d399', '#facc15'];
     return {
       type: 'pie',
       data: { labels, datasets: [{ data: values, backgroundColor: shades, borderWidth: 2, borderColor: THEME.bg, hoverOffset: 6 }] },
       options: {
-        ..._commonOptions(onClick),
+        ..._commonOptions(onClick, numberFormat, yLabel),
         cutout: '58%',
         layout: { padding: 8 },
         plugins: {
-          ..._commonOptions(onClick).plugins,
+          ..._commonOptions(onClick, numberFormat, yLabel).plugins,
           legend: { display: true, position: 'bottom', labels: { color: THEME.text, font: { size: 11 }, boxWidth: 8, boxHeight: 8, usePointStyle: true, padding: 12 } },
         },
       },
     };
   },
-  scatter({ labels, values, xLabel, yLabel, onClick }) {
+  scatter({ labels, values, xLabel, yLabel, numberFormat, onClick }) {
     return {
       type: 'scatter',
       data: { datasets: [{ label: yLabel, data: labels.map((l, i) => ({ x: parseFloat(l) || i, y: values[i] })), backgroundColor: 'rgba(139,92,246,0.85)', pointRadius: 3.5, pointHoverRadius: 5 }] },
-      options: { ..._commonOptions(onClick), scales: _axisScales(xLabel, yLabel) },
+      options: { ..._commonOptions(onClick, numberFormat, yLabel), scales: _axisScales(xLabel, yLabel, numberFormat) },
     };
   },
-  line({ labels, values, xLabel, yLabel, onClick }) {
+  line({ labels, values, xLabel, yLabel, numberFormat, onClick }) {
     return {
       type: 'line',
       data: { labels, datasets: [{
@@ -92,20 +112,20 @@ const _BUILDERS = {
           return g;
         },
       }] },
-      options: { ..._commonOptions(onClick), scales: _axisScales(xLabel, yLabel) },
+      options: { ..._commonOptions(onClick, numberFormat, yLabel), scales: _axisScales(xLabel, yLabel, numberFormat) },
     };
   },
-  bar({ labels, values, xLabel, yLabel, onClick }) {
+  bar({ labels, values, xLabel, yLabel, numberFormat, onClick }) {
     return {
       type: 'bar',
       data: { labels, datasets: [{ label: yLabel, data: values, backgroundColor: '#8b5cf6', hoverBackgroundColor: '#a78bfa', borderRadius: 6, borderSkipped: false, maxBarThickness: 26, categoryPercentage: 0.72, barPercentage: 0.9 }] },
-      options: { ..._commonOptions(onClick), scales: _axisScales(xLabel, yLabel) },
+      options: { ..._commonOptions(onClick, numberFormat, yLabel), scales: _axisScales(xLabel, yLabel, numberFormat) },
     };
   },
 };
 
-function _buildConfig(type, labels, values, xLabel, yLabel, onClick) {
-  return (_BUILDERS[type] ?? _BUILDERS.bar)({ labels, values, xLabel, yLabel, onClick });
+function _buildConfig(type, labels, values, xLabel, yLabel, onClick, numberFormat = 'number') {
+  return (_BUILDERS[type] ?? _BUILDERS.bar)({ labels, values, xLabel, yLabel, onClick, numberFormat });
 }
 
 function _extractData(columns, rows, xCol, yCol) {
@@ -282,7 +302,8 @@ export function renderChart(canvas, type, columns, rows, xCol, yCol, options = {
         options.onClick({ label: data.rawLabels[idx], value: data.values[idx], index: idx, xCol, yCol });
       }
     : undefined;
-  _editorChart = new Chart(canvas, _buildConfig(type, data.labels, data.values, xCol, yCol, onClick));
+  _editorChart = new Chart(canvas, _buildConfig(type, data.labels, data.values, options.xLabel || xCol,
+    options.yLabel || yCol, onClick, options.numberFormat || 'number'));
 }
 
 // Each widget gets its own chartRef = { instance: null } so widget charts
@@ -299,7 +320,8 @@ export function renderWidgetChart(canvas, chartRef, type, columns, rows, xCol, y
         options.onClick({ label: data.rawLabels[idx], value: data.values[idx], index: idx, xCol, yCol });
       }
     : undefined;
-  chartRef.instance = new Chart(canvas, _buildConfig(type, data.labels, data.values, xCol, yCol, onClick));
+  chartRef.instance = new Chart(canvas, _buildConfig(type, data.labels, data.values, options.xLabel || xCol,
+    options.yLabel || yCol, onClick, options.numberFormat || 'number'));
 }
 
 export const Charts = { renderTable, renderChart, renderWidgetChart };
