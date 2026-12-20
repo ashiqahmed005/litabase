@@ -55,9 +55,10 @@ describe('ModelList', () => {
     list.destroy();
   });
 
-  it('shows an empty state when no models are available', () => {
+  it('shows an empty state when no models are available', async () => {
     const list = new ModelList({ items$: signal([]), onOpen: vi.fn(), onDelete: vi.fn() });
     list.mount(document.getElementById('root'));
+    await Promise.resolve();
     expect(document.body.textContent).toContain('No data models yet');
     list.destroy();
   });
