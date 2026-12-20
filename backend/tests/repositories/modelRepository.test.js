@@ -26,13 +26,17 @@ describe('findAll()', () => {
     expect(params).toEqual(['editor-1']);
   });
 
-  it('returns all models to administrators without a connection-grant filter', async () => {
+  it('keeps administrator listing scoped to current connection grants', async () => {
     db.query.mockResolvedValue({ rows: [model] });
     expect(await repo.findAll({ id: 'admin-1', role: 'admin' })).toEqual([model]);
     const [sql, params] = db.query.mock.calls[0];
-    expect(sql).not.toContain('connection_grants');
+    expect(sql).toContain('JOIN connection_grants g');
+    expect(sql).toContain('g.user_id = $1');
     expect(sql).toContain('ORDER BY m.updated_at DESC');
-    expect(params).toEqual([]);
+    expect(params).toEqual(['admin-1']);
+
+    db.query.mockResolvedValue({ rows: [] });
+    expect(await repo.findAll({ id: 'admin-2', role: 'admin' })).toEqual([]);
   });
 
   it('fails closed without an authenticated user', async () => {
