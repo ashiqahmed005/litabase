@@ -18,9 +18,13 @@ const THEME = {
 function _formatNumber(value, numberFormat = 'number') {
   const numeric = Number(value);
   if (!Number.isFinite(numeric)) return String(value ?? '');
-  return numberFormat === 'compact'
-    ? new Intl.NumberFormat(undefined, { notation: 'compact', maximumSignificantDigits: 3 }).format(numeric)
-    : new Intl.NumberFormat(undefined, { maximumSignificantDigits: 15 }).format(numeric);
+  if (numberFormat === 'compact') {
+    return new Intl.NumberFormat(undefined, { notation: 'compact', maximumSignificantDigits: 3 }).format(numeric);
+  }
+  const options = Number.isSafeInteger(numeric)
+    ? { maximumFractionDigits: 0 }
+    : { maximumSignificantDigits: 15 };
+  return new Intl.NumberFormat(undefined, options).format(numeric);
 }
 
 function _commonOptions(onClick, numberFormat = 'number', xLabel = '', yLabel = '') {

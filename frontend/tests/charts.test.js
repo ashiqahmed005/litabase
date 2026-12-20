@@ -54,5 +54,9 @@ describe('chart drill-down point values', () => {
       chart: { config: { type: 'scatter' } },
       parsed: { x: 1200, y: 2400 },
     })).toBe('Sample size: 1,200; Conversion: 2,400');
+    expect(mocks.config.options.plugins.tooltip.callbacks.label({
+      label: 'Large total',
+      parsed: { y: 1234567890123456 },
+    })).toBe('Large total: 1,234,567,890,123,456');
   });
 });
