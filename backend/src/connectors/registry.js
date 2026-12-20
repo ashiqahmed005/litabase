@@ -28,7 +28,13 @@ function createConnectorRegistry(definitions) {
     if (definition.readOnly !== true) {
       throw new TypeError(`Connector ${type} must declare readOnly: true`);
     }
-    connectors[type] = Object.freeze({ ...definition, type });
+    const connector = { ...definition, type };
+    for (const method of REQUIRED_METHODS) {
+      connector[method] = Object.hasOwn(definition, method)
+        ? definition[method]
+        : definition[method].bind(definition);
+    }
+    connectors[type] = Object.freeze(connector);
   }
 
   if (!Object.keys(connectors).length) throw new TypeError('At least one connector is required');
