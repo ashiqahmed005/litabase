@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   tables: vi.fn(),
   schema: vi.fn(),
   columns: vi.fn(),
+  history: vi.fn(),
   sql: vi.fn(config => ({ type: 'sql', config })),
 }));
 
@@ -67,7 +68,7 @@ vi.mock('../../js/ui/toast.js', () => ({ Toast: { error: vi.fn(), success: vi.fn
 vi.mock('../../js/ui/templates.js', () => ({ populateSelect: vi.fn() }));
 vi.mock('../../js/core/utils.js', () => ({ Utils: { exportCsv: vi.fn() } }));
 vi.mock('../../js/charts/charts.js', () => ({ Charts: { renderTable: mocks.renderTable, renderChart: vi.fn() } }));
-vi.mock('../../js/services/query.service.js', () => ({ QueryService: { run: mocks.run, get: vi.fn(), create: vi.fn() } }));
+vi.mock('../../js/services/query.service.js', () => ({ QueryService: { run: mocks.run, get: vi.fn(), create: vi.fn(), history: mocks.history } }));
 vi.mock('../../js/services/connection.service.js', () => ({ ConnectionService: {
   list: mocks.connections,
   tables: mocks.tables,
@@ -87,6 +88,8 @@ function mountEditorPage() {
     <textarea id="query-parameters-input"></textarea>
     <button id="run-query-btn">Run Query</button>
     <button id="save-query-btn">Save</button>
+    <button id="query-history-toggle" aria-expanded="false"></button>
+    <section id="query-history-panel" class="hidden"><p id="query-history-status"></p><button id="query-history-refresh">Refresh</button><ol id="query-history-list"></ol></section>
     <button id="export-csv-btn">Export</button>
     <select id="chart-type-select"><option value="table">Table</option></select>
     <select id="chart-x-col"></select><select id="chart-y-col"></select>
@@ -101,6 +104,7 @@ describe('EditorFeature SQL editing and execution', () => {
   beforeEach(() => {
     document.body.innerHTML = '';
     mocks.run.mockReset().mockResolvedValue({ columns: ['id'], rows: [[1]], rowCount: 1 });
+    mocks.history.mockReset().mockResolvedValue({ items: [] });
     mocks.loadConnections.mockReset().mockResolvedValue();
     mocks.connections.mockReset().mockResolvedValue([{ id: 'connection-1', type: 'postgres' }]);
     mocks.tables.mockReset().mockResolvedValue({ tables: [{ schema: 'public', name: 'orders', type: 'table' }] });
@@ -136,6 +140,34 @@ describe('EditorFeature SQL editing and execution', () => {
     expect(shortcut).toBeDefined();
     expect(shortcut.run()).toBe(true);
     await vi.waitFor(() => expect(mocks.run).toHaveBeenCalledWith('connection-1', 'SELECT 42;', expect.any(AbortSignal)));
+  });
+
+  it('loads recent history and displays safe run metadata', async () => {
+    mocks.history.mockResolvedValue({ items: [{
+      id: '17', type: 'ad-hoc', timestamp: '2026-12-20T08:30:00.000Z',
+      outcome: 'failure', durationMs: 42, rowCount: null,
+    }] });
+    await mocks.enter();
+
+    document.getElementById('query-history-toggle').click();
+    await vi.waitFor(() => expect(mocks.history).toHaveBeenCalledOnce());
+
+    const list = document.getElementById('query-history-list');
+    expect(document.getElementById('query-history-status').textContent).toContain('1 of up to 50');
+    expect(list.textContent).toContain('Ad hoc');
+    expect(list.textContent).toContain('Failed');
+    expect(list.textContent).toContain('42 ms');
+    expect(document.getElementById('query-history-toggle').getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('does not expose history request errors and offers retry', async () => {
+    mocks.history.mockRejectedValue(new Error('database connection details must not be shown'));
+    await mocks.enter();
+
+    document.getElementById('query-history-toggle').click();
+    await vi.waitFor(() => expect(document.getElementById('query-history-status').textContent)
+      .toBe('Could not load query history. Try again.'));
+    expect(document.body.textContent).not.toContain('database connection details');
   });
 
   it('loads authorized table and column metadata for SQL completion', async () => {

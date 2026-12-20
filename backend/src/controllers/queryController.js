@@ -56,6 +56,28 @@ async function list(req, res) {
   res.json(await queryRepo.findAll(req.user));
 }
 
+async function history(req, res) {
+  const events = await adminRepo.queryHistory(req.user.id);
+  const items = events.map(event => {
+    let detail = {};
+    try { detail = JSON.parse(event.detail || '{}'); } catch { /* malformed legacy event: show status only */ }
+    const rowCount = Number.isInteger(detail.row_count) && detail.row_count >= 0
+      ? detail.row_count
+      : null;
+    return {
+      id: event.id,
+      type: event.action === 'query.run.saved' ? 'saved' : 'ad-hoc',
+      timestamp: event.happened_at,
+      outcome: detail.outcome === 'success' ? 'success' : 'failure',
+      durationMs: Number.isFinite(detail.duration_ms) && detail.duration_ms >= 0
+        ? detail.duration_ms
+        : null,
+      rowCount: detail.outcome === 'success' ? rowCount : null,
+    };
+  });
+  res.json({ items });
+}
+
 async function findOne(req, res) {
   const query = await queryRepo.findById(req.params.id);
   if (!query) throw new NotFoundError('Query not found');
@@ -150,4 +172,4 @@ async function runSaved(req, res) {
   res.json(response);
 }
 
-module.exports = { list, findOne, runAdHoc, create, update, remove, runSaved };
+module.exports = { list, history, findOne, runAdHoc, create, update, remove, runSaved };

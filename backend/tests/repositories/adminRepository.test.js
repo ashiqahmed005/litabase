@@ -42,6 +42,12 @@ it('records query audit metadata with parameterized values and permits a system 
     'INSERT INTO admin_events(actor,action,target,detail) VALUES($1,$2,$3,$4)',
     [null,'query.run.scheduled','widget-1','{"outcome":"success"}']);
 });
+it('returns only the current actor query events with a fixed bound', async () => {
+  db.query.mockResolvedValue({rows:[{id:'4'}]});
+  expect(await admin.queryHistory('user-1')).toEqual([{id:'4'}]);
+  expect(db.query).toHaveBeenCalledWith(expect.stringContaining("WHERE actor=$1 AND action IN ('query.run.saved', 'query.run.adhoc')"), ['user-1']);
+  expect(db.query.mock.calls[0][0]).toContain('LIMIT 50');
+});
 it('projects only overview fields and limits audit history', async () => {
   db.query.mockResolvedValue({rows:[]});
   expect(await admin.overview()).toEqual({accounts:[],invites:[],resources:[],grants:[],events:[]});

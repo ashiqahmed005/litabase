@@ -67,6 +67,7 @@
       <select id="connection-select" class="select select-sm"></select>
       <button type="button" class="btn btn-primary btn-sm" id="run-query-btn">Run Query</button>
       <button type="button" class="btn btn-secondary btn-sm" id="save-query-btn">Save</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="query-history-toggle" aria-expanded="false" aria-controls="query-history-panel">History</button>
       <span id="exec-time" class="exec-time" aria-live="polite"></span>
     </div>
   </div>
@@ -84,6 +85,17 @@
           Optional JSON array in placeholder order. Use PostgreSQL $1, $2 placeholders; use ? for MySQL and SQLite.
         </div>
       </div>
+      <section id="query-history-panel" class="query-history hidden" aria-label="Recent query history" aria-live="polite">
+        <div class="query-history-header">
+          <div>
+            <h2 class="query-history-title">Recent runs</h2>
+            <p class="query-history-sub">Your latest 50 saved and ad hoc runs. SQL text and source error details are not stored here.</p>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="query-history-refresh">Refresh</button>
+        </div>
+        <p id="query-history-status" class="form-hint" role="status"></p>
+        <ol id="query-history-list" class="query-history-list"></ol>
+      </section>
       <div id="results-section" class="results-section hidden" aria-live="polite" aria-atomic="false">
         <div class="results-toolbar">
           <span id="results-count" class="results-count"></span>

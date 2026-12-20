@@ -264,6 +264,7 @@ Authorization: Bearer <token>
 | PUT | `/api/connections/:id` | Admin | Update connection |
 | DELETE | `/api/connections/:id` | Admin | Delete connection |
 | GET | `/api/queries` | Admin/Editor | List saved queries |
+| GET | `/api/queries/history` | Any | Current user's latest 50 saved/ad-hoc run outcomes (metadata only) |
 | GET | `/api/queries/:id` | Admin/Editor | Get query |
 | POST | `/api/queries/run` | Admin/Editor | Run ad-hoc SQL |
 | POST | `/api/queries` | Admin/Editor | Save a query |
