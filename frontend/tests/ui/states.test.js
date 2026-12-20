@@ -9,6 +9,12 @@ describe('loadingEl()', () => {
   it('contains a "Loading..." text', () => {
     expect(loadingEl().textContent).toContain('Loading...');
   });
+
+  it('announces loading as a polite status', () => {
+    const loading = loadingEl();
+    expect(loading.getAttribute('role')).toBe('status');
+    expect(loading.getAttribute('aria-live')).toBe('polite');
+  });
 });
 
 describe('emptyStateEl()', () => {
@@ -24,6 +30,12 @@ describe('emptyStateEl()', () => {
   it('renders the message text', () => {
     const el = emptyStateEl('⊕', 'Nothing here yet');
     expect(el.querySelector('p')?.textContent).toBe('Nothing here yet');
+  });
+
+  it('announces empty results as a polite status', () => {
+    const empty = emptyStateEl('', 'No items');
+    expect(empty.getAttribute('role')).toBe('status');
+    expect(empty.getAttribute('aria-live')).toBe('polite');
   });
 
   it('omits the icon element when icon is falsy', () => {
@@ -47,5 +59,9 @@ describe('errorStateEl()', () => {
   it('renders the error message as text', () => {
     const el = errorStateEl('Connection failed');
     expect(el.querySelector('p')?.textContent).toBe('Connection failed');
+  });
+
+  it('announces failures as alerts', () => {
+    expect(errorStateEl('Connection failed').getAttribute('role')).toBe('alert');
   });
 });
