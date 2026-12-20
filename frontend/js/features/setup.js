@@ -28,7 +28,7 @@ function chooseSource() {
   project.value = 'My first dashboard';
   project.required = true;
   const type = h('select', {class:'select','aria-label':'Data source'},
-    ...[['sample','Try sample data'],['postgres','PostgreSQL'],['mysql','MySQL'],['sqlite','SQLite']].map(
+    ...[['sample','Try sample data'],['postgres','PostgreSQL'],['mysql','MySQL'],['sqlite','SQLite'],['clickhouse','ClickHouse']].map(
       ([value,label]) => h('option',{value},label)));
   const host = input('Host');
   const port = input('Port','number');
@@ -41,20 +41,24 @@ function chooseSource() {
   authorize.required = true;
   const details = h('div',{class:'form'});
   function refresh() {
-    const network = ['postgres','mysql'].includes(type.value);
+    const network = ['postgres','mysql','clickhouse'].includes(type.value);
+    if (type.value === 'clickhouse' && !database.value) database.value = 'default';
     details.replaceChildren();
     if (type.value === 'sample') {
       details.append('Explore six sample orders in an isolated database. No external connection needed.');
       return;
     }
     if (network) {
-      port.value = type.value === 'postgres' ? '5432' : '3306';
+      port.value = type.value === 'postgres' ? '5432'
+        : type.value === 'mysql' ? '3306' : (tls.checked ? '8443' : '8123');
       details.append(field('Host',host),field('Port',port),field('Read-only user',username),
         field('Password',password), h('label',{},tls,' Verify TLS'));
     }
-    details.append(field(network ? 'Database' : 'Read-only path inside the API container',database));
+    details.append(field(type.value === 'clickhouse' ? 'Database (default: default)'
+      : network ? 'Database' : 'Read-only path inside the API container',database));
   }
   type.addEventListener('change',refresh);
+  tls.addEventListener('change',() => { if (type.value === 'clickhouse') refresh(); });
   refresh();
   step('1 of 2 · Set up your project', [field('Project name · UTC',project),field('Data source',type),
     details, h('label',{},authorize,' Grant my account SQL and metadata access to this source.')],

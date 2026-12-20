@@ -36,7 +36,7 @@ const login = Joi.object({
 // ── Connections ───────────────────────────────────────────────────────────────
 const connectionFields = {
   name,
-  type: Joi.string().valid('postgres', 'mysql', 'sqlite').required(),
+  type: Joi.string().valid('postgres', 'mysql', 'sqlite', 'clickhouse').required(),
   host: Joi.string().trim().allow('').max(255),
   port: Joi.number().integer().min(1).max(65535),
   database_name: Joi.string().trim().allow('').max(255),

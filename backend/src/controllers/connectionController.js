@@ -60,7 +60,9 @@ async function columns(req, res) {
 
   if (items === null) throw new NotFoundError('Table not found');
   res.json({
-    schema: schema || (conn.type === 'postgres' ? 'public' : conn.type === 'sqlite' ? 'main' : undefined),
+    schema: schema || (conn.type === 'postgres' ? 'public'
+      : conn.type === 'sqlite' ? 'main'
+        : conn.type === 'clickhouse' ? (conn.database_name || 'default') : undefined),
     table,
     columns: items,
   });

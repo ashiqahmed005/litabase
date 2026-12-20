@@ -29,3 +29,26 @@ it('shows admin setup only and resumes the saved source without creating it agai
   await vi.waitFor(()=>expect(open).toHaveBeenCalledWith('dashboard'));
   expect(post).toHaveBeenCalledExactlyOnceWith('/setup/finish',{connection:'sample',schema:'main',table:'orders'});
 });
+
+it('offers ClickHouse with the correct HTTP TLS port defaults', async () => {
+  document.body.innerHTML = '<button id="setup-btn"></button><div id="body"></div>';
+  const content = document.getElementById('body');
+  vi.spyOn(Modal,'open').mockImplementation((title,form)=>content.replaceChildren(form));
+  vi.spyOn(Http,'get').mockResolvedValue({fresh:true});
+  initSetup();
+  Events.emit('auth:login',{role:'admin'});
+  document.getElementById('setup-btn').click();
+  await vi.waitFor(()=>expect(content.querySelector('[aria-label="Data source"]')).not.toBeNull());
+
+  const type = content.querySelector('[aria-label="Data source"]');
+  type.value = 'clickhouse';
+  type.dispatchEvent(new Event('change'));
+  expect(content.querySelector('[aria-label="Port"]').value).toBe('8443');
+  expect(content.querySelector('[aria-label="Host"]')).not.toBeNull();
+  expect(content.querySelector('[aria-label="Database or mounted file path"]')).not.toBeNull();
+
+  const tls = content.querySelector('[aria-label="Verify TLS"]');
+  tls.checked = false;
+  tls.dispatchEvent(new Event('change'));
+  expect(content.querySelector('[aria-label="Port"]').value).toBe('8123');
+});
