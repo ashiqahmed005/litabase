@@ -29,6 +29,21 @@ describe('findById()', () => {
 });
 
 describe('findWithWidgets()', () => {
+  it('pins every dashboard and widget display field in the review snapshot', async () => {
+    db.query.mockResolvedValueOnce({ rows: [dash] }).mockResolvedValueOnce({ rows: [] });
+
+    await repo.findWithWidgets('d1', { id: 'admin-1', role: 'admin' });
+
+    const snapshotSql = db.query.mock.calls[0][0];
+    expect(snapshotSql).toContain("'name', d.name");
+    expect(snapshotSql).toContain("'description', d.description");
+    expect(snapshotSql).toContain("'layout', d.layout");
+    for (const field of ['title', 'chart_type', 'chart_config', 'position', 'revision_id']) {
+      expect(snapshotSql).toContain(`'${field}', w.${field}`);
+    }
+    expect(snapshotSql).toContain('jsonb_agg');
+  });
+
   it('returns dashboard merged with its widgets array', async () => {
     // Both queries run in parallel — mock resolves in order
     db.query

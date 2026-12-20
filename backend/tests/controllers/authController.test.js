@@ -1,9 +1,11 @@
 jest.mock('../../src/repositories/userRepository');
+jest.mock('../../src/repositories/adminRepository');
 jest.mock('bcryptjs');
 jest.mock('jsonwebtoken');
 
 const bcrypt   = require('bcryptjs');
 const jwt      = require('jsonwebtoken');
+const admin    = require('../../src/repositories/adminRepository');
 const userRepo = require('../../src/repositories/userRepository');
 const ctrl     = require('../../src/controllers/authController');
 const { ValidationError, UnauthorizedError, NotFoundError, ConflictError } = require('../../src/errors/AppError');
@@ -141,5 +143,17 @@ describe('me()', () => {
     await ctrl.me({ user: { id: '1' } }, res);
 
     expect(res.json).toHaveBeenCalledWith(user);
+  });
+});
+
+describe('grant()', () => {
+  it('rejects dashboard grants to non-viewer accounts', async () => {
+    userRepo.findByEmail.mockResolvedValue({ id: 'editor-1', role: 'editor' });
+
+    await expect(ctrl.grant({ body: {
+      email: 'editor@example.test', resource: 'dashboard', id: 'dashboard-1', enabled: true,
+    }, user: { id: 'admin-1', role: 'admin' } }, makeRes())).rejects.toBeInstanceOf(ValidationError);
+
+    expect(admin.change).not.toHaveBeenCalled();
   });
 });

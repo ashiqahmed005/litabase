@@ -146,14 +146,27 @@ async function verify(port, password, cert) {
     await api('put', 'queries/' + q.body.id, admin).send({ name: 'approved' }).expect(200);
     await api('delete', target, admin).expect(200);
     const dash = (await api('post', 'dashboards', editor).send({ name: 'Shared' }).expect(201)).body.id;
-    await api('post', 'dashboards/' + dash + '/widgets', editor).send({ query_id: q.body.id }).expect(201);
+    const addedWidget = (await api('post', 'dashboards/' + dash + '/widgets', editor)
+      .send({ query_id: q.body.id }).expect(201)).body;
     const refresh = () => api('post', 'queries/' + q.body.id + '/run', viewer);
+    await api('get', 'dashboards/' + dash, viewer).expect(404);
     await refresh().expect(404);
+    const reviewedSnapshot = (await api('get', 'dashboards/' + dash, admin).expect(200)).body.share_snapshot;
+    await api('put', 'dashboards/' + dash + '/widgets/' + addedWidget.id, editor)
+      .send({ chart_config: { x_column: 'answer' } }).expect(200);
+    await api('put', 'auth/grants', admin).send({ email: 'viewer@example.org', resource: 'dashboard',
+      id: dash, enabled: true, dashboard_snapshot: reviewedSnapshot }).expect(409);
+    await api('put', 'auth/grants', admin).send({ email: 'editor@example.org', resource: 'dashboard',
+      id: dash, enabled: true, dashboard_snapshot: (await api('get', 'dashboards/' + dash, admin)).body.share_snapshot })
+      .expect(400);
     await grant('viewer', 'dashboard', dash, true);
     const dashboard = await api('get', 'dashboards/' + dash, viewer).expect(200);
     assert.equal((await api('get', 'dashboards', viewer).expect(200)).body.length, 1);
     assert.equal(dashboard.body.widgets.length, 1);
     assert.equal(dashboard.body.widgets[0].sql_text, undefined);
+    assert.equal(dashboard.body.widgets[0].connection_id, undefined);
+    assert.equal(dashboard.body.widgets[0].connection_type, undefined);
+    assert.equal(dashboard.body.widgets[0].password_encrypted, undefined);
     assert.deepEqual((await refresh().expect(200)).body.rows, [[42]]);
     const widgetPath = 'dashboards/' + dash + '/widgets/' + dashboard.body.widgets[0].id;
     const revisions = widgetPath + '/revisions';
@@ -203,6 +216,8 @@ async function verify(port, password, cert) {
     assert.deepEqual(hostile.body.rows, []);
     await grant('viewer', 'dashboard', filteredDash, false);
     await grant('viewer', 'dashboard', dash, false);
+    await api('get', 'dashboards/' + dash, viewer).expect(404);
+    assert.equal((await api('get', 'dashboards', viewer).expect(200)).body.length, 0);
     await refresh().expect(404);
     const schedule = {name:'Scoped delivery',dashboard_id:dash,cron_expression:'0 0 1 1 *',
       recipients:['test@example.org']};

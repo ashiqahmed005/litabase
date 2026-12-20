@@ -22,6 +22,13 @@ it.each([
   if (path.endsWith('/schema')) expect(runner.listSchema).not.toHaveBeenCalled();
 });
 
+it('denies editors access to the administrator grant endpoint', async () => {
+  users.findById.mockResolvedValue({ id, role: 'editor' });
+  await request(app).put('/api/auth/grants').set('Authorization', 'Bearer ' + token)
+    .send({ email: 'viewer@example.org', resource: 'dashboard', id, enabled: true })
+    .expect(403);
+});
+
 it('rejects a token after account removal', async () => {
   users.findById.mockResolvedValue(null);
   await request(app).get('/api/dashboards').set('Authorization', 'Bearer ' + token).expect(401);

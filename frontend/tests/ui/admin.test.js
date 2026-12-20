@@ -7,7 +7,8 @@ import { Modal } from '../../js/ui/modal.js';
 
 let enter;
 beforeEach(() => {
-  document.body.innerHTML = '<div id="admin-tabs"></div><div id="admin-content"></div><button id="invite-member"></button>';
+  document.body.innerHTML = '<div id="admin-tabs"></div><div id="admin-content"></div>'
+    + '<div id="toast-container"></div><button id="invite-member"></button>';
   vi.spyOn(Router, 'onEnter').mockImplementation((_,fn) => { enter = fn; });
   vi.spyOn(Router,'navigate').mockImplementation(() => {});
   vi.spyOn(Http,'get').mockImplementation(path => path === '/health/ready'
@@ -37,6 +38,51 @@ it('protects the current administrator and requires role confirmation', async ()
   role.dispatchEvent(new Event('change'));
   document.querySelector('.admin-actions select + button').click();
   expect(confirm).toHaveBeenCalledWith(expect.objectContaining({message:expect.stringContaining('editor')}));
+});
+
+it('lets an admin grant and revoke viewer dashboard access from member access', async () => {
+  Store.setUser({id:'one',role:'admin'});
+  let dashboardGranted = false;
+  const resources = [{id:'dash-1',resource:'dashboard',name:'Sales'}];
+  const get = vi.spyOn(Http,'get').mockImplementation(path => {
+    if (path === '/health/ready') return Promise.resolve({status:'ready'});
+    if (path === '/dashboards/dash-1') return Promise.resolve({share_snapshot:'reviewed-snapshot'});
+    if (path === '/admin') return Promise.resolve({
+      accounts:[{id:'one',role:'admin',name:'Me',email:'self@example.org'},
+        {id:'two',role:'viewer',name:'Viewer',email:'viewer@example.org'}],
+      invites:[],resources,
+      grants:dashboardGranted ? [{user_id:'two',resource:'dashboard',id:'dash-1'}] : [],
+      events:[],
+    });
+    return Promise.resolve({});
+  });
+  const put = vi.spyOn(Http,'put').mockImplementation(async (_path, payload) => {
+    dashboardGranted = payload.enabled;
+  });
+  const modalBody = document.createElement('div');
+  document.body.append(modalBody);
+  vi.spyOn(Modal,'open').mockImplementation((_title, content) => modalBody.replaceChildren(content));
+  vi.spyOn(Modal,'close').mockImplementation(() => {});
+
+  enter();
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Viewer'));
+  [...document.querySelectorAll('.admin-row')].find(row => row.textContent.includes('Viewer'))
+    .querySelectorAll('button')[1].click();
+  await vi.waitFor(() => expect(modalBody.textContent).toContain('Sales'));
+  modalBody.querySelector('.admin-actions button').click();
+  await vi.waitFor(() => expect(put).toHaveBeenCalledWith('/auth/grants', expect.objectContaining({
+    email:'viewer@example.org',resource:'dashboard',id:'dash-1',enabled:true,
+    dashboard_snapshot:'reviewed-snapshot',
+  })));
+
+  await vi.waitFor(() => expect(get.mock.calls.filter(([path]) => path === '/admin')).toHaveLength(2));
+  [...document.querySelectorAll('.admin-row')].find(row => row.textContent.includes('Viewer'))
+    .querySelectorAll('button')[1].click();
+  await vi.waitFor(() => expect(modalBody.textContent).toContain('Granted'));
+  modalBody.querySelector('.admin-actions button').click();
+  await vi.waitFor(() => expect(put).toHaveBeenCalledWith('/auth/grants', {
+    email:'viewer@example.org',resource:'dashboard',id:'dash-1',enabled:false,
+  }));
 });
 
 
