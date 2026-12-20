@@ -19,11 +19,11 @@ function _formatNumber(value, numberFormat = 'number') {
   const numeric = Number(value);
   if (!Number.isFinite(numeric)) return String(value ?? '');
   return numberFormat === 'compact'
-    ? new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(numeric)
-    : new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(numeric);
+    ? new Intl.NumberFormat(undefined, { notation: 'compact', maximumSignificantDigits: 3 }).format(numeric)
+    : new Intl.NumberFormat(undefined, { maximumSignificantDigits: 15 }).format(numeric);
 }
 
-function _commonOptions(onClick, numberFormat = 'number', yLabel = '') {
+function _commonOptions(onClick, numberFormat = 'number', xLabel = '', yLabel = '') {
   return {
     responsive: true,
     maintainAspectRatio: false,
@@ -38,6 +38,11 @@ function _commonOptions(onClick, numberFormat = 'number', yLabel = '') {
         displayColors: false, titleFont: { weight: '600' },
         callbacks: {
           label: context => {
+            if (context.chart?.config?.type === 'scatter') {
+              const x = _formatNumber(context.parsed.x, numberFormat);
+              const y = _formatNumber(context.parsed.y, numberFormat);
+              return `${xLabel || 'X'}: ${x}; ${yLabel || 'Y'}: ${y}`;
+            }
             const value = typeof context.parsed === 'object' ? context.parsed.y : context.parsed;
             const label = context.label || yLabel;
             return `${label ? `${label}: ` : ''}${_formatNumber(value, numberFormat)}`;
@@ -71,17 +76,17 @@ function _axisScales(xLabel, yLabel, numberFormat = 'number') {
 // Adding a chart type = adding one entry here. No if/else chains.
 
 const _BUILDERS = {
-  pie({ labels, values, yLabel, numberFormat, onClick }) {
+  pie({ labels, values, xLabel, yLabel, numberFormat, onClick }) {
     const shades = ['#8b5cf6', '#6d8bff', '#a78bfa', '#22c55e', '#f59e0b', '#06b6d4', '#ec4899', '#f87171', '#34d399', '#facc15'];
     return {
       type: 'pie',
       data: { labels, datasets: [{ data: values, backgroundColor: shades, borderWidth: 2, borderColor: THEME.bg, hoverOffset: 6 }] },
       options: {
-        ..._commonOptions(onClick, numberFormat, yLabel),
+        ..._commonOptions(onClick, numberFormat, xLabel, yLabel),
         cutout: '58%',
         layout: { padding: 8 },
         plugins: {
-          ..._commonOptions(onClick, numberFormat, yLabel).plugins,
+          ..._commonOptions(onClick, numberFormat, xLabel, yLabel).plugins,
           legend: { display: true, position: 'bottom', labels: { color: THEME.text, font: { size: 11 }, boxWidth: 8, boxHeight: 8, usePointStyle: true, padding: 12 } },
         },
       },
@@ -90,8 +95,11 @@ const _BUILDERS = {
   scatter({ labels, values, xLabel, yLabel, numberFormat, onClick }) {
     return {
       type: 'scatter',
-      data: { datasets: [{ label: yLabel, data: labels.map((l, i) => ({ x: parseFloat(l) || i, y: values[i] })), backgroundColor: 'rgba(139,92,246,0.85)', pointRadius: 3.5, pointHoverRadius: 5 }] },
-      options: { ..._commonOptions(onClick, numberFormat, yLabel), scales: _axisScales(xLabel, yLabel, numberFormat) },
+      data: { datasets: [{ label: yLabel, data: labels.map((label, i) => {
+        const x = Number.parseFloat(label);
+        return { x: Number.isFinite(x) ? x : i, y: values[i] };
+      }), backgroundColor: 'rgba(139,92,246,0.85)', pointRadius: 3.5, pointHoverRadius: 5 }] },
+      options: { ..._commonOptions(onClick, numberFormat, xLabel, yLabel), scales: _axisScales(xLabel, yLabel, numberFormat) },
     };
   },
   line({ labels, values, xLabel, yLabel, numberFormat, onClick }) {
@@ -112,14 +120,14 @@ const _BUILDERS = {
           return g;
         },
       }] },
-      options: { ..._commonOptions(onClick, numberFormat, yLabel), scales: _axisScales(xLabel, yLabel, numberFormat) },
+      options: { ..._commonOptions(onClick, numberFormat, xLabel, yLabel), scales: _axisScales(xLabel, yLabel, numberFormat) },
     };
   },
   bar({ labels, values, xLabel, yLabel, numberFormat, onClick }) {
     return {
       type: 'bar',
       data: { labels, datasets: [{ label: yLabel, data: values, backgroundColor: '#8b5cf6', hoverBackgroundColor: '#a78bfa', borderRadius: 6, borderSkipped: false, maxBarThickness: 26, categoryPercentage: 0.72, barPercentage: 0.9 }] },
-      options: { ..._commonOptions(onClick, numberFormat, yLabel), scales: _axisScales(xLabel, yLabel, numberFormat) },
+      options: { ..._commonOptions(onClick, numberFormat, xLabel, yLabel), scales: _axisScales(xLabel, yLabel, numberFormat) },
     };
   },
 };
