@@ -114,6 +114,7 @@ function _extractData(columns, rows, xCol, yCol) {
   if (xIdx === -1 || yIdx === -1) return null;
   return {
     labels: rows.map(r => String(r[xIdx] ?? '')),
+    rawLabels: rows.map(r => r[xIdx]),
     values: rows.map(r => parseFloat(r[yIdx]) || 0),
   };
 }
@@ -278,7 +279,7 @@ export function renderChart(canvas, type, columns, rows, xCol, yCol, options = {
         const el = elements?.[0];
         if (!el) return;
         const idx = el.index;
-        options.onClick({ label: data.labels[idx], value: data.values[idx], index: idx, xCol, yCol });
+        options.onClick({ label: data.rawLabels[idx], value: data.values[idx], index: idx, xCol, yCol });
       }
     : undefined;
   _editorChart = new Chart(canvas, _buildConfig(type, data.labels, data.values, xCol, yCol, onClick));
@@ -295,7 +296,7 @@ export function renderWidgetChart(canvas, chartRef, type, columns, rows, xCol, y
         const el = elements?.[0];
         if (!el) return;
         const idx = el.index;
-        options.onClick({ label: data.labels[idx], value: data.values[idx], index: idx, xCol, yCol });
+        options.onClick({ label: data.rawLabels[idx], value: data.values[idx], index: idx, xCol, yCol });
       }
     : undefined;
   chartRef.instance = new Chart(canvas, _buildConfig(type, data.labels, data.values, xCol, yCol, onClick));

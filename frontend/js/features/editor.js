@@ -24,6 +24,7 @@ let _editor     = null;
 let _lastResult = null;
 let _tableContext = null;
 let _connectionTypes = new Map();
+let _editorEntryPromise = Promise.resolve();
 const _columnCache = new Map();
 const _sqlLanguage = new Compartment();
 let _schemaRequest = 0;
@@ -578,11 +579,13 @@ export const EditorFeature = {
   },
 
   init() {
-    Router.onEnter('editor', async () => {
-      await _loadConnectionsIntoSelect();
-      _initEditor();
-      _refreshAutocompleteSchema(document.getElementById('connection-select').value);
-      _renderTableSuggestions();
+    Router.onEnter('editor', () => {
+      _editorEntryPromise = _loadConnectionsIntoSelect().then(() => {
+        _initEditor();
+        _refreshAutocompleteSchema(document.getElementById('connection-select').value);
+        _renderTableSuggestions();
+      });
+      return _editorEntryPromise;
     });
 
     document.getElementById('connection-select').addEventListener('change', event => {
@@ -611,8 +614,7 @@ export const EditorFeature = {
     Events.on('query:open-sql', ({ sql, connectionId, run = false }) => {
       Router.navigate('editor');
       requestAnimationFrame(async () => {
-        await _loadConnectionsIntoSelect();
-        _initEditor();
+        await _editorEntryPromise;
         if (connectionId) {
           document.getElementById('connection-select').value = String(connectionId);
           _refreshAutocompleteSchema(String(connectionId));

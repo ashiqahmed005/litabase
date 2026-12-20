@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { WidgetsFeature } from '../../js/features/widgets.js';
 import { Store } from '../../js/core/store.js';
 import { Modal } from '../../js/ui/modal.js';
-import { Router } from '../../js/core/router.js';
 import { Events } from '../../js/framework/events.js';
 
 const mocks = vi.hoisted(() => ({
@@ -10,7 +9,6 @@ const mocks = vi.hoisted(() => ({
   unsubscribe: null,
   runSaved: vi.fn(),
   renderWidgetChart: vi.fn(),
-  navigate: vi.fn(),
 }));
 
 vi.mock('../../js/components/WidgetGrid.js', () => ({
@@ -38,7 +36,6 @@ vi.mock('../../js/services/query.service.js', () => ({ QueryService: { runSaved:
 vi.mock('../../js/services/dashboard.service.js', () => ({ DashboardService: { updateWidget: vi.fn() } }));
 vi.mock('../../js/ui/modal.js', () => ({ Modal: { open: vi.fn(), close: vi.fn() } }));
 vi.mock('../../js/ui/toast.js', () => ({ Toast: { error: vi.fn(), success: vi.fn() } }));
-vi.mock('../../js/core/router.js', () => ({ Router: { navigate: mocks.navigate } }));
 vi.mock('../../js/ui/templates.js', () => ({ populateSelect: vi.fn() }));
 vi.mock('../../js/features/publication.js', () => ({ reviewRevision: vi.fn() }));
 
@@ -59,9 +56,9 @@ describe('WidgetsFeature drill-down', () => {
     document.body.innerHTML = '<div id="dashboard-widgets"></div>';
     Store.setDashboardId('dashboard-1');
     Store.setUser({ id: 'editor-1', role: 'editor' });
+    Store.setDashboardFilters([]);
     mocks.runSaved.mockReset().mockResolvedValue({ columns: ['region', 'revenue'], rows: [['001', 10]], rowCount: 1 });
     mocks.renderWidgetChart.mockReset();
-    mocks.navigate.mockReset();
     mocks.gridProps = null;
     Modal.open.mockReset();
     Modal.close.mockReset();
@@ -69,8 +66,11 @@ describe('WidgetsFeature drill-down', () => {
   });
 
   it('opens a selected value and hands escaped filtered SQL to its saved-query connection', async () => {
+    const activeFilters = [{ column: 'year', op: 'eq', values: [2025] }];
+    Store.setDashboardFilters(activeFilters);
     WidgetsFeature.render([widget]);
     await vi.waitFor(() => expect(mocks.renderWidgetChart).toHaveBeenCalled());
+    expect(mocks.runSaved).toHaveBeenCalledWith('query-1', 'widget-1', activeFilters);
     const options = mocks.renderWidgetChart.mock.calls.at(-1).at(-1);
     expect(options.onClick).toBeTypeOf('function');
     options.onClick({ label: '001', value: 10, xCol: 'region', yCol: 'revenue' });
@@ -79,15 +79,26 @@ describe('WidgetsFeature drill-down', () => {
     expect(title).toBe('Widget Drill-down');
     expect(content.textContent).toContain('region = 001');
     [...content.querySelectorAll('button')].find(button => button.textContent.trim() === 'Open in Editor').click();
-    await vi.waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith('editor'));
     await new Promise(resolve => requestAnimationFrame(resolve));
 
     await vi.waitFor(() => expect(emitSpy).toHaveBeenCalledWith('query:open-sql', expect.objectContaining({
       connectionId: 'connection-mysql',
-      sql: expect.stringContaining("WHERE `region` = '001'"),
+      sql: expect.stringContaining("WHERE `region` = '001' AND `year` = 2025"),
     })));
     expect(emitSpy.mock.calls[0][1].sql).toContain('LIMIT 200;');
-    expect(mocks.navigate).toHaveBeenCalledWith('editor');
+  });
+
+  it('keeps numeric chart labels numeric in drill-down SQL', async () => {
+    mocks.runSaved.mockResolvedValue({ columns: ['bucket', 'revenue'], rows: [[1, 10]], rowCount: 1 });
+    WidgetsFeature.render([{ ...widget, chart_config: { x_column: 'bucket', y_column: 'revenue' } }]);
+    await vi.waitFor(() => expect(mocks.renderWidgetChart).toHaveBeenCalled());
+    mocks.renderWidgetChart.mock.calls.at(-1).at(-1).onClick({ label: 1, value: 10, xCol: 'bucket', yCol: 'revenue' });
+
+    const [, content] = Modal.open.mock.calls.at(-1);
+    [...content.querySelectorAll('button')].find(button => button.textContent.trim() === 'Open in Editor').click();
+    await vi.waitFor(() => expect(emitSpy).toHaveBeenCalledWith('query:open-sql', expect.objectContaining({
+      sql: expect.stringContaining('WHERE `bucket` = 1'),
+    })));
   });
 
   it('does not attach a chart drill-down handler for viewers', async () => {

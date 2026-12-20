@@ -425,4 +425,21 @@ describe('EditorFeature SQL editing and execution', () => {
     ));
     expect(mocks.run.mock.calls.at(-1)[1]).toContain('LIMIT 200;');
   });
+
+  it('waits for editor connection loading before selecting the handoff connection', async () => {
+    const connections = [
+      { id: 'connection-1', type: 'postgres' },
+      { id: 'connection-2', type: 'mysql' },
+    ];
+    mocks.connections.mockResolvedValue(connections);
+    mocks.loadConnections.mockResolvedValue(connections);
+    await mocks.enter();
+    mocks.loadConnections.mockClear();
+    mocks.navigate.mockImplementation(() => mocks.enter());
+
+    Events.emit('query:open-sql', { sql: 'SELECT 1;', connectionId: 'connection-2' });
+
+    await vi.waitFor(() => expect(EditorFeature.getSql()).toBe('SELECT 1;'));
+    expect(document.getElementById('connection-select').value).toBe('connection-2');
+  });
 });
