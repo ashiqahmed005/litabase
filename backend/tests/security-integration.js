@@ -91,6 +91,8 @@ async function verify(port, password, cert) {
     assert.equal(capped.rows.length, 5000);
     assert.equal(capped.rowCount, 5000);
     assert.equal(capped.truncated, true);
+    const byteCapped = await runQuery(secure, "SELECT repeat('x', 8388608) AS payload");
+    assert.deepEqual(byteCapped, { columns: ['payload'], rows: [], rowCount: 0, truncated: true });
     console.log('Verified TLS and restricted reader on PostgreSQL', version);
     // Check direct and inherited role membership using harmless read requests.
     for (const role of ['pg_execute_server_program', 'pg_write_server_files', 'pg_read_server_files']) {
@@ -430,6 +432,8 @@ async function testMysql() {
     assert.equal(capped.rows.length, 5000);
     assert.equal(capped.rowCount, 5000);
     assert.equal(capped.truncated, true);
+    const byteCapped = await runQuery(source, "SELECT REPEAT('x', 8388608) AS payload");
+    assert.deepEqual(byteCapped, { columns: ['payload'], rows: [], rowCount: 0, truncated: true });
     await assert.rejects(runQuery(source, 'SELECT SLEEP(10)', { timeoutMs: 500 }), { statusCode: 504 });
     assert.equal(docker('exec',id,...client,"SELECT ID FROM information_schema.processlist WHERE USER='reader' AND INFO LIKE '%SLEEP%'"), '');
     docker('exec',id,...client,"GRANT UPDATE ON shop.* TO 'reader'@'%'");

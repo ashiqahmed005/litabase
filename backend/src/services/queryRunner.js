@@ -9,6 +9,9 @@ const { createConnectorRegistry } = require('../connectors/registry');
 
 const MAX_QUERY_TIMEOUT_MS = 30_000;
 const MAX_RESULT_BYTES = 8 * 1024 * 1024;
+// Leave room for the `truncated` marker added after an overflow is detected.
+const RESULT_TRUNCATION_RESERVE_BYTES = 32;
+const RESULT_ROW_BYTES_LIMIT = MAX_RESULT_BYTES - RESULT_TRUNCATION_RESERVE_BYTES;
 const SQLITE_TIMEOUT_MS = MAX_QUERY_TIMEOUT_MS;
 const SQLITE_MAX_RESULT_BYTES = MAX_RESULT_BYTES;
 const SQLITE_MAX_CONCURRENT = 2;
@@ -424,16 +427,45 @@ async function runPostgres(connection, sqlText, signal, values, maxRows) {
 
 async function readPostgresRows(cursor, maxRows = MAX_RESULT_ROWS) {
   try {
-    const { rows, result: metadata } = await new Promise((resolve, reject) => {
-      cursor.read(maxRows + 1, (error, batch, result) => {
-        if (error) reject(error);
-        else resolve({ rows: batch, result });
+    let columns = [];
+    const rows = [];
+    let responseBytes = emptyResultByteSize(columns, 0);
+    let metadataSeen = false;
+    let truncated = responseBytes > RESULT_ROW_BYTES_LIMIT;
+    while (!truncated) {
+      const readCount = Math.min(64, Math.max(1, maxRows - rows.length + 1));
+      const { batch, metadata } = await new Promise((resolve, reject) => {
+        cursor.read(readCount, (error, resultRows, result) => {
+          if (error) reject(error);
+          else resolve({ batch: resultRows, metadata: result });
+        });
       });
-    });
-    const truncated = rows.length > maxRows;
-    const retained = truncated ? rows.slice(0, maxRows) : rows;
-    const columns = (metadata?.fields || []).map(field => field.name);
-    const result = { columns, rows: retained, rowCount: retained.length };
+      if (!metadataSeen && metadata?.fields) {
+        columns = metadata.fields.map(field => field.name);
+        responseBytes = emptyResultByteSize(columns, rows.length);
+        metadataSeen = true;
+        if (responseBytes > RESULT_ROW_BYTES_LIMIT) {
+          truncated = true;
+          break;
+        }
+      }
+      if (!batch.length) break;
+      for (const row of batch) {
+        if (rows.length >= maxRows) {
+          truncated = true;
+          break;
+        }
+        const nextBytes = appendResultRowByteSize(responseBytes, row, rows.length);
+        if (nextBytes > RESULT_ROW_BYTES_LIMIT) {
+          truncated = true;
+          break;
+        }
+        rows.push(row);
+        responseBytes = nextBytes;
+      }
+      if (truncated || batch.length < readCount) break;
+    }
+    const result = { columns, rows, rowCount: rows.length };
     if (truncated) result.truncated = true;
     return result;
   } finally {
@@ -466,6 +498,8 @@ async function runMysql(connection, sqlText, signal, values, maxRows) {
       stream.once('fields', value => { fields = value || []; });
       const rows = [];
       let truncated = false;
+      let columns = [];
+      let resultBytes = null;
       try {
         for await (const row of stream) {
           if (rows.length >= maxRows) {
@@ -474,7 +508,20 @@ async function runMysql(connection, sqlText, signal, values, maxRows) {
             destroyMysqlTransport(conn);
             break;
           }
-          rows.push(row);
+          if (!columns.length) {
+            columns = fields.map(field => field.name || field);
+            resultBytes = emptyResultByteSize(columns, 0);
+          }
+          const rowValues = columns.map(column => row[column]);
+          const nextBytes = appendResultRowByteSize(resultBytes, rowValues, rows.length);
+          if (nextBytes > RESULT_ROW_BYTES_LIMIT) {
+            truncated = true;
+            connectionDestroyed = true;
+            destroyMysqlTransport(conn);
+            break;
+          }
+          rows.push(rowValues);
+          resultBytes = nextBytes;
         }
       } catch (error) {
         if (!truncated) throw error;
@@ -820,6 +867,18 @@ function formatResult(fields, rows) {
     }),
     rowCount: rows.length,
   };
+}
+
+function emptyResultByteSize(columns, rowCount) {
+  return Buffer.byteLength(JSON.stringify({ columns, rows: [], rowCount }));
+}
+
+function appendResultRowByteSize(currentBytes, row, previousRowCount) {
+  const encoded = JSON.stringify(row);
+  const rowBytes = Buffer.byteLength(encoded);
+  const separatorBytes = previousRowCount > 0 ? 1 : 0;
+  const rowCountBytes = Buffer.byteLength(String(previousRowCount + 1)) - Buffer.byteLength(String(previousRowCount));
+  return currentBytes + rowBytes + separatorBytes + rowCountBytes;
 }
 
 module.exports = {
