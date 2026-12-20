@@ -2,14 +2,15 @@ const db = require('../db');
 
 async function findAll(user) {
   if (!user?.id) return [];
+  const scoped = user.role !== 'admin';
   const { rows } = await db.query(
     `SELECT m.*, c.name AS connection_name, u.name AS created_by_name
      FROM data_models m
      LEFT JOIN connections c ON c.id = m.connection_id
      LEFT JOIN users u ON u.id = m.created_by
-     JOIN connection_grants g ON g.connection_id = m.connection_id AND g.user_id = $1
+     ${scoped ? 'JOIN connection_grants g ON g.connection_id = m.connection_id AND g.user_id = $1' : ''}
      ORDER BY m.updated_at DESC`,
-    [user.id]
+    scoped ? [user.id] : []
   );
   return rows;
 }

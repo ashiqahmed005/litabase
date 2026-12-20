@@ -26,6 +26,15 @@ describe('findAll()', () => {
     expect(params).toEqual(['editor-1']);
   });
 
+  it('returns all models to administrators without a connection-grant filter', async () => {
+    db.query.mockResolvedValue({ rows: [model] });
+    expect(await repo.findAll({ id: 'admin-1', role: 'admin' })).toEqual([model]);
+    const [sql, params] = db.query.mock.calls[0];
+    expect(sql).not.toContain('connection_grants');
+    expect(sql).toContain('ORDER BY m.updated_at DESC');
+    expect(params).toEqual([]);
+  });
+
   it('fails closed without an authenticated user', async () => {
     expect(await repo.findAll()).toEqual([]);
     expect(db.query).not.toHaveBeenCalled();
