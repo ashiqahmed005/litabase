@@ -21,15 +21,15 @@ const responses = {
       schema: 'sales', name: 'orders', type: 'table', columns: [
         { name: 'order_id', data_type: 'integer', normalized_type: 'number', nullable: false, is_primary_key: true },
         { name: 'amount', data_type: 'numeric', normalized_type: 'number', nullable: true, is_primary_key: false },
-      { name: 'sum_amount', data_type: 'numeric', normalized_type: 'number', nullable: true, is_primary_key: false },
+        { name: 'sum_amount', data_type: 'numeric', normalized_type: 'number', nullable: true, is_primary_key: false },
       ],
     }],
   },
   [`GET /api/connections/${connectionId}/columns`]: {
     schema: 'sales', table: 'orders', columns: [
-      { name: 'order_id', data_type: 'integer', nullable: false, is_primary_key: true },
-      { name: 'amount', data_type: 'numeric', nullable: true, is_primary_key: false },
-      { name: 'sum_amount', data_type: 'numeric', nullable: true, is_primary_key: false },
+      { name: 'order_id', data_type: 'integer', normalized_type: 'number', nullable: false, is_primary_key: true },
+      { name: 'amount', data_type: 'numeric', normalized_type: 'number', nullable: true, is_primary_key: false },
+      { name: 'sum_amount', data_type: 'numeric', normalized_type: 'number', nullable: true, is_primary_key: false },
     ],
   },
   'GET /api/queries': [
@@ -84,10 +84,10 @@ test.beforeEach(async ({ page }) => {
     if (request.method() === 'GET' && pathname === `/api/connections/${connectionId}/columns`
       && new URL(request.url()).searchParams.get('table') === 'line_items') {
       json = { schema: 'sales', table: 'line_items', columns: [
-        { name: 'order_id', data_type: 'integer', nullable: false, is_primary_key: false },
-        { name: 'sku', data_type: 'text', nullable: false, is_primary_key: false },
-        { name: 'price', data_type: 'numeric', nullable: false, is_primary_key: false },
-        { name: 'amount', data_type: 'numeric', nullable: false, is_primary_key: false },
+        { name: 'order_id', data_type: 'integer', normalized_type: 'number', nullable: false, is_primary_key: false },
+        { name: 'sku', data_type: 'text', normalized_type: 'string', nullable: false, is_primary_key: false },
+        { name: 'price', data_type: 'numeric', normalized_type: 'number', nullable: false, is_primary_key: false },
+        { name: 'amount', data_type: 'numeric', normalized_type: 'number', nullable: false, is_primary_key: false },
       ] };
     }
     if (request.method() === 'GET' && pathname === `/api/connections/${connectionId}/columns`
@@ -100,6 +100,9 @@ test.beforeEach(async ({ page }) => {
     if (request.method() === 'GET' && pathname === `/api/connections/${connectionId}/columns`
       && new URL(request.url()).searchParams.get('table') === 'broken') {
       return route.fulfill({ status: 500, json: { error: 'Could not load joined table columns.' } });
+    }
+    if (request.method() === 'POST' && pathname === '/api/queries') {
+      return route.fulfill({ json: { id: 'calculated-query', ...request.postDataJSON() } });
     }
     if (!json) throw new Error('Unexpected request ' + request.url());
     return route.fulfill({ json });
@@ -483,6 +486,54 @@ test('query builder uses final and unique aggregate aliases for sorts', async ({
   await expect(page.locator('.builder-sql')).toContainText('"sum_amount" ASC');
   await expect(page.locator('.builder-sql')).not.toContainText('"base"."sum_amount"');
   await expect(page.locator('.builder-sql')).not.toContainText('avg_amount');
+});
+
+test('query builder creates validated calculated metrics over aggregate results', async ({ page }) => {
+  await page.locator('#login-email').fill(user.email);
+  await page.locator('#login-password').fill('visual-test');
+  await page.locator('#login-form button[type=submit]').click();
+  await expect(page.getByText('Returning customers')).toBeVisible();
+  if (page.viewportSize().width < 700) await page.locator('#sidebar-toggle').click();
+  await page.getByRole('button', { name: 'Query Builder' }).click();
+  await page.locator('#builder-table').selectOption({ label: 'sales.orders' });
+
+  const groupCard = page.locator('.builder-card').filter({ hasText: 'Group & Aggregate' });
+  await groupCard.getByRole('button', { name: '+ Add aggregate' }).click();
+  const aggregates = groupCard.locator('.builder-rows').first();
+  const sumAggregate = aggregates.locator('.builder-row').last();
+  await sumAggregate.locator('select').first().selectOption('SUM');
+  await sumAggregate.locator('select').nth(1).selectOption('amount');
+
+  await groupCard.getByRole('button', { name: '+ Add calculated metric' }).click();
+  const metric = groupCard.locator('.builder-metric-row').first();
+  await metric.getByRole('textbox', { name: 'Calculated metric name' }).fill('completion_rate');
+  const formula = metric.getByRole('textbox', { name: 'Calculated metric formula' });
+  await formula.fill('agg_2 / agg_1');
+  await expect(page.locator('.builder-sql')).toContainText('CASE WHEN (COUNT(*)) = 0 THEN NULL');
+  await expect(page.locator('.builder-sql')).toContainText('AS "completion_rate"');
+
+  const sortCard = page.locator('.builder-card').filter({ hasText: '4 · Sort & Limit' });
+  await sortCard.getByRole('button', { name: '+ Add sort' }).click();
+  await sortCard.locator('.builder-row').last().locator('select').first().selectOption('completion_rate');
+  await expect(page.locator('.builder-sql')).toContainText('"completion_rate" ASC');
+
+  await formula.fill('agg_2; DROP TABLE orders');
+  await expect(page.getByRole('alert')).toContainText('Use aggregate references');
+  await expect(page.locator('#builder-run-btn')).toBeDisabled();
+  await expect(page.locator('#builder-copy-btn')).toBeDisabled();
+  await formula.fill('agg_2 / agg_1');
+  await expect(page.locator('#builder-run-btn')).toBeEnabled();
+
+  await page.locator('#builder-run-btn').click();
+  await expect(page.locator('#sql-editor')).toContainText('AS "completion_rate"');
+  const savedQueryRequest = page.waitForRequest(request =>
+    request.method() === 'POST' && new URL(request.url()).pathname === '/api/queries');
+  await page.locator('#save-query-btn').click();
+  await page.locator('#save-query-name').fill('Order completion rate');
+  await page.locator('#save-query-confirm-btn').click();
+  const savedQueryPayload = (await savedQueryRequest).postDataJSON();
+  expect(savedQueryPayload.name).toBe('Order completion rate');
+  expect(savedQueryPayload.sql_text).toContain('AS "completion_rate"');
 });
 
 test('schedules page renders delivery details', async ({ page }) => {
