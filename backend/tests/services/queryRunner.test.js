@@ -163,6 +163,33 @@ describe('runQuery — mysql', () => {
     expect(mockMysqlConn.end).toHaveBeenCalled();
   });
 
+  it.each(['127.0.0.1', '::1'])('rejects MySQL TLS IP host %s before opening a connection', async host => {
+    const { createConnection } = require('mysql2/promise');
+    await expect(runQuery({ ...mysqlConn, host, ssl_enabled: true }, 'SELECT 1'))
+      .rejects.toThrow(/MySQL TLS requires a DNS hostname/);
+    expect(createConnection).not.toHaveBeenCalled();
+  });
+
+  it('keeps plaintext MySQL IP connections available', async () => {
+    mockMysqlConn.execute.mockResolvedValue([[{ value: 42 }], [{ name: 'value' }]]);
+    const result = await runQuery({ ...mysqlConn, host: '127.0.0.1' }, 'SELECT 42 AS value');
+    expect(result.rows).toEqual([[42]]);
+    expect(require('mysql2/promise').createConnection).toHaveBeenCalledWith(
+      expect.objectContaining({ host: '127.0.0.1', ssl: undefined }),
+    );
+  });
+
+  it('enables trusted certificate and hostname verification for DNS TLS hosts', async () => {
+    mockMysqlConn.execute.mockResolvedValue([[{ value: 42 }], [{ name: 'value' }]]);
+    await runQuery({ ...mysqlConn, host: 'db.example.test', ssl_enabled: true }, 'SELECT 42');
+    expect(require('mysql2/promise').createConnection).toHaveBeenCalledWith(
+      expect.objectContaining({
+        host: 'db.example.test',
+        ssl: expect.objectContaining({ rejectUnauthorized: true, verifyIdentity: true }),
+      }),
+    );
+  });
+
   it('returns formatted results', async () => {
     mockMysqlConn.execute.mockResolvedValue([
       [{ count: 5 }],

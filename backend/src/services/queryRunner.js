@@ -1,4 +1,5 @@
 const childProcess = require('node:child_process');
+const net = require('node:net');
 const path = require('node:path');
 const { deserialize } = require('node:v8');
 const https = require('node:https');
@@ -442,6 +443,9 @@ async function readPostgresRows(cursor, maxRows = MAX_RESULT_ROWS) {
 }
 
 async function runMysql(connection, sqlText, signal, values, maxRows) {
+  if (connection.ssl_enabled && net.isIP(connection.host)) {
+    throw new ForbiddenError('MySQL TLS requires a DNS hostname because the pinned driver cannot verify IP certificate identities');
+  }
   const mysql = require('mysql2/promise');
   const password = connection.password_encrypted ? decrypt(connection.password_encrypted) : '';
   const config = {

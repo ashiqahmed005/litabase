@@ -402,11 +402,22 @@ async function waitFor(id, args) {
   }
 }
 
-async function testMysql() {
+async function testMysql(dir) {
   const password = random();
-  const id = docker('run', '--rm', '-d', '-e', 'MYSQL_ROOT_PASSWORD=' + password,
-    '-p', '127.0.0.1::3306', 'mariadb:10.4');
+  const certificate = path.join(dir, 'mysql-server.crt');
+  const key = path.join(dir, 'mysql-server.key');
+  const config = path.join(dir, 'mysql-openssl.cnf');
+  fs.writeFileSync(config, '[req]\ndistinguished_name=dn\nx509_extensions=ext\n[dn]\n[ext]\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n');
+  execFileSync('openssl', ['req','-x509','-newkey','rsa:2048','-nodes','-days','1',
+    '-subj','/CN=localhost','-config',config,'-keyout',key,'-out',certificate], {stdio:'ignore'});
+  fs.chmodSync(key, 0o644);
+  const id = docker('create', '--rm', '-e', 'MYSQL_ROOT_PASSWORD=' + password,
+    '-p', '127.0.0.1::3306', '-v', `${certificate}:/run/litabase-mysql/server.crt:ro`,
+    '-v', `${key}:/run/litabase-mysql/server.key:ro`, 'mariadb:10.4',
+    '--ssl-ca=/run/litabase-mysql/server.crt', '--ssl-cert=/run/litabase-mysql/server.crt',
+    '--ssl-key=/run/litabase-mysql/server.key');
   try {
+    docker('start', id);
     const port = Number(docker('port', id, '3306/tcp').split(':').pop());
     const client = ['mysql','-uroot','-p' + password,'-h127.0.0.1','-e'];
     await waitFor(id, [...client, 'SELECT 1']);
@@ -416,6 +427,19 @@ async function testMysql() {
     const source = { type: 'mysql', host: '127.0.0.1', port, username: 'reader', database_name: 'shop',
       password_encrypted: require('../src/services/crypto').encrypt(password) };
     assert.deepEqual((await runQuery(source, 'SELECT 42')).rows, [[42]]);
+    const secureDnsSource = { ...source, host: 'localhost', ssl_enabled: true };
+    const previousCa = process.env.SOURCE_CA_FILE;
+    delete process.env.SOURCE_CA_FILE;
+    await assert.rejects(runQuery(secureDnsSource, 'SELECT 42'), /certificate|self.signed|issuer/i,
+      'an untrusted MySQL certificate must be rejected before credentials are sent');
+    process.env.SOURCE_CA_FILE = certificate;
+    assert.deepEqual((await runQuery(secureDnsSource, 'SELECT 42')).rows, [[42]],
+      'a trusted certificate matching the DNS hostname must connect');
+    await assert.rejects(runQuery({ ...source, ssl_enabled: true }, 'SELECT 42'),
+      /MySQL TLS requires a DNS hostname/,
+      'the pinned driver cannot safely verify even a matching IP SAN, so reject before opening a connection');
+    if (previousCa === undefined) delete process.env.SOURCE_CA_FILE;
+    else process.env.SOURCE_CA_FILE = previousCa;
     docker('exec',id,...client,"CREATE TABLE shop.filter_fixture (region VARCHAR(128)); INSERT INTO shop.filter_fixture VALUES ('North'), ('South')");
     const { applyDashboardFilters } = require('../src/services/dashboardFilters');
     const hostile = "North\\' OR '1'='1";
@@ -444,7 +468,7 @@ async function main() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'litabase-tls-'));
   try {
     await testPostgres(dir);
-    if (process.env.LITABASE_TEST_PG !== '14') await testMysql();
+    if (process.env.LITABASE_TEST_PG !== '14') await testMysql(dir);
   } finally {
     fs.rmSync(dir, {recursive:true, force:true});
   }
