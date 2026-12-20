@@ -78,6 +78,7 @@ describe('aggAlias()', () => {
   it('builds fn_col aliases and sanitizes characters', () => {
     expect(aggAlias('COUNT', '*')).toBe('count_all');
     expect(aggAlias('SUM', 'unit sold')).toBe('sum_unit_sold');
+    expect(aggAlias('SUM', 'base:amount')).toBe('sum_amount');
   });
 });
 
@@ -186,6 +187,39 @@ describe('generateSelect()', () => {
       },
     });
     expect(sql).toContain('ORDER BY "sum_revenue" DESC');
+  });
+
+  it('qualifies joined column sorts while leaving aggregate aliases unqualified', () => {
+    const { sql } = generateSelect({
+      connectionType: 'postgres', tableName: 'orders', columns: COLS,
+      state: {
+        selectedColumns: ['base:status'],
+        join: {
+          type: 'INNER', tableName: 'line_items', leftColumn: 'base:id', rightColumn: 'joined:order_id',
+          columns: [{ name: 'id' }, { name: 'order_id' }],
+        },
+        aggregates: [{ fn: 'SUM', col: 'base:revenue' }],
+        orderBy: [{ col: 'id', dir: 'asc' }, { col: 'sum_revenue', dir: 'desc' }],
+        limit: '10',
+      },
+    });
+    expect(sql).toContain('ORDER BY "base"."id" ASC, "sum_revenue" DESC');
+    expect(sql).toContain('SUM("base"."revenue") AS "sum_revenue"');
+  });
+
+  it('keeps raw metadata names beginning with base: intact without a join', () => {
+    const { sql } = generateSelect({
+      connectionType: 'postgres', tableName: 'orders', columns: [{ name: 'base:amount' }],
+      state: {
+        selectedColumns: ['base:amount'],
+        filters: [{ col: 'base:amount', op: 'eq', value: '7' }],
+        aggregates: [{ fn: 'SUM', col: 'base:amount' }],
+        limit: '10',
+      },
+    });
+    expect(sql).toContain('"base:amount"');
+    expect(sql).toContain('WHERE "base:amount" = 7');
+    expect(sql).toContain('SUM("base:amount") AS "sum_base_amount"');
   });
 
   it('deduplicates colliding aggregate aliases', () => {

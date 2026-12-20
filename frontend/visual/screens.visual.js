@@ -12,6 +12,8 @@ const responses = {
     tables: [
       { schema: 'sales', name: 'orders', type: 'table' },
       { schema: 'sales', name: 'line_items', type: 'table' },
+      { schema: 'sales', name: 'products', type: 'table' },
+      { schema: 'sales', name: 'broken', type: 'table' },
     ],
   },
   [`GET /api/connections/${connectionId}/schema`]: {
@@ -83,6 +85,17 @@ test.beforeEach(async ({ page }) => {
         { name: 'order_id', data_type: 'integer', nullable: false, is_primary_key: false },
         { name: 'sku', data_type: 'text', nullable: false, is_primary_key: false },
       ] };
+    }
+    if (request.method() === 'GET' && pathname === `/api/connections/${connectionId}/columns`
+      && new URL(request.url()).searchParams.get('table') === 'products') {
+      json = { schema: 'sales', table: 'products', columns: [
+        { name: 'product_id', data_type: 'integer', nullable: false, is_primary_key: true },
+        { name: 'title', data_type: 'text', nullable: false, is_primary_key: false },
+      ] };
+    }
+    if (request.method() === 'GET' && pathname === `/api/connections/${connectionId}/columns`
+      && new URL(request.url()).searchParams.get('table') === 'broken') {
+      return route.fulfill({ status: 500, json: { error: 'Could not load joined table columns.' } });
     }
     if (!json) throw new Error('Unexpected request ' + request.url());
     return route.fulfill({ json });
@@ -234,9 +247,35 @@ test('query builder renders source metadata and generated SQL', async ({ page })
   await page.getByRole('textbox', { name: 'HAVING value' }).fill('2');
   await expect(page.locator('.builder-sql')).toContainText('HAVING COUNT(*) > 2');
   await capture(page, 'query-builder');
+
+  const filtersCard = page.locator('.builder-card').filter({ hasText: '2 · Filters' });
+  await filtersCard.getByRole('button', { name: '+ Add filter' }).click();
+  const addedFilter = filtersCard.locator('.builder-row').nth(1);
+  await expect(addedFilter.locator('select').first()).toHaveValue('base:order_id');
+  await addedFilter.getByRole('button', { name: 'Remove filter' }).click();
+
+  const groupCard = page.locator('.builder-card').filter({ hasText: 'Group & Aggregate' });
+  await groupCard.getByRole('button', { name: '+ Add aggregate' }).click();
+  const secondAggregate = groupCard.locator('.builder-rows').first().locator('.builder-row').nth(1);
+  await secondAggregate.locator('select').first().selectOption('SUM');
+  await expect(secondAggregate.locator('select').nth(1)).toHaveValue('base:order_id');
+  await secondAggregate.locator('select').nth(1).selectOption('base:amount');
+  await expect(groupCard.getByRole('combobox', { name: 'HAVING aggregate' }).locator('option')).toHaveCount(2);
+
+  await page.locator('.builder-card').filter({ hasText: '3 · Columns' })
+    .getByRole('checkbox', { name: 'line_items.sku' }).check();
+  await expect(page.locator('.builder-sql')).toContainText('"joined"."sku"');
+  await page.getByRole('combobox', { name: 'Join table' }).selectOption({ label: 'sales.products' });
+  await expect(page.locator('.builder-sql')).toContainText('JOIN "sales"."products"');
+  await expect(page.locator('.builder-sql')).not.toContainText('"joined"."sku"');
+  await page.getByRole('combobox', { name: 'Join table' }).selectOption({ label: 'sales.broken' });
+  await expect(page.getByRole('combobox', { name: 'Join table' })).toHaveValue('1');
+
   await page.getByRole('combobox', { name: 'Join table' }).selectOption({ label: 'Choose a table' });
   await expect(page.locator('.builder-sql')).not.toContainText('JOIN');
   await expect(page.locator('.builder-sql')).not.toContainText('"base".');
+  await expect(groupCard.locator('.builder-rows').first().locator('.builder-row')).toHaveCount(2);
+  await expect(page.getByRole('textbox', { name: 'HAVING value' })).toHaveValue('2');
 });
 
 test('schedules page renders delivery details', async ({ page }) => {
