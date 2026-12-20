@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  quoteIdentifier, tableRef, sqlLiteral, literalList, likePattern, aggAlias, generateSelect,
+  quoteIdentifier, tableRef, sqlLiteral, literalList, likePattern, aggAlias, aggregateAliasList, generateSelect,
 } from '../../js/core/sqlBuilder.js';
 
 const COLS = [{ name: 'id' }, { name: 'order_date' }, { name: 'revenue' }, { name: 'status' }];
@@ -78,6 +78,17 @@ describe('aggAlias()', () => {
   it('builds fn_col aliases and sanitizes characters', () => {
     expect(aggAlias('COUNT', '*')).toBe('count_all');
     expect(aggAlias('SUM', 'unit sold')).toBe('sum_unit_sold');
+    expect(aggAlias('SUM', 'base:amount')).toBe('sum_amount');
+  });
+});
+
+describe('aggregateAliasList()', () => {
+  it('assigns the same unique suffixes used by generated aggregate SQL', () => {
+    expect(aggregateAliasList([
+      { fn: 'SUM', col: { name: 'amount' } },
+      { fn: 'SUM', col: { name: 'amount' } },
+      { fn: 'COUNT', col: '*' },
+    ])).toEqual(['sum_amount', 'sum_amount_x', 'count_all']);
   });
 });
 
@@ -188,6 +199,39 @@ describe('generateSelect()', () => {
     expect(sql).toContain('ORDER BY "sum_revenue" DESC');
   });
 
+  it('qualifies joined column sorts while leaving aggregate aliases unqualified', () => {
+    const { sql } = generateSelect({
+      connectionType: 'postgres', tableName: 'orders', columns: COLS,
+      state: {
+        selectedColumns: ['base:status'],
+        join: {
+          type: 'INNER', tableName: 'line_items', leftColumn: 'base:id', rightColumn: 'joined:order_id',
+          columns: [{ name: 'id' }, { name: 'order_id' }],
+        },
+        aggregates: [{ fn: 'SUM', col: 'base:revenue' }],
+        orderBy: [{ col: 'id', dir: 'asc' }, { col: 'sum_revenue', dir: 'desc' }],
+        limit: '10',
+      },
+    });
+    expect(sql).toContain('ORDER BY "base"."id" ASC, "sum_revenue" DESC');
+    expect(sql).toContain('SUM("base"."revenue") AS "sum_revenue"');
+  });
+
+  it('keeps raw metadata names beginning with base: intact without a join', () => {
+    const { sql } = generateSelect({
+      connectionType: 'postgres', tableName: 'orders', columns: [{ name: 'base:amount' }],
+      state: {
+        selectedColumns: ['base:amount'],
+        filters: [{ col: 'base:amount', op: 'eq', value: '7' }],
+        aggregates: [{ fn: 'SUM', col: 'base:amount' }],
+        limit: '10',
+      },
+    });
+    expect(sql).toContain('"base:amount"');
+    expect(sql).toContain('WHERE "base:amount" = 7');
+    expect(sql).toContain('SUM("base:amount") AS "sum_base_amount"');
+  });
+
   it('deduplicates colliding aggregate aliases', () => {
     const { sql } = generateSelect({
       connectionType: 'postgres', tableName: 'orders', columns: COLS,
@@ -233,5 +277,70 @@ describe('generateSelect()', () => {
     expect(pg).toContain('"status"');
     expect(my).toContain('`status`');
     expect(my).toContain('FROM `orders`');
+  });
+
+  it('generates INNER and LEFT joins with separately quoted qualified identifiers', () => {
+    const args = {
+      connectionType: 'postgres', schema: 'sales data', tableName: 'order"items', columns: COLS,
+      state: {
+        selectedColumns: ['base:id', 'joined:order_id'],
+        join: {
+          type: 'INNER', schema: 'sales data', tableName: 'line`items',
+          leftColumn: 'base:id', rightColumn: 'joined:order_id',
+        }, limit: '10',
+      },
+    };
+    const inner = generateSelect(args).sql;
+    expect(inner).toContain('FROM "sales data"."order""items" AS "base"');
+    expect(inner).toContain('INNER JOIN "sales data"."line`items" AS "joined" ON "base"."id" = "joined"."order_id"');
+    expect(inner).toContain('  "base"."id",\n  "joined"."order_id"');
+    expect(generateSelect({ ...args, state: { ...args.state, join: { ...args.state.join, type: 'LEFT' } } }).sql)
+      .toContain('LEFT JOIN');
+    const mysql = generateSelect({
+      connectionType: 'mysql', tableName: 'orders', columns: COLS,
+      state: { join: { type: 'LEFT', tableName: 'line_items', leftColumn: 'base:id', rightColumn: 'joined:order_id' }, limit: '1' },
+    }).sql;
+    expect(mysql).toContain('LEFT JOIN `line_items` AS `joined` ON `base`.`id` = `joined`.`order_id`');
+    const incomplete = generateSelect({
+      connectionType: 'sqlite', tableName: 'orders',
+      state: { join: { type: 'INNER', tableName: 'line_items' }, limit: '1' },
+    });
+    expect(incomplete.sql).not.toContain('JOIN');
+    expect(incomplete.notes).toContain('-- choose both columns for the join');
+  });
+
+  it('places HAVING after GROUP BY and only emits it for selected aggregates', () => {
+    const args = {
+      connectionType: 'sqlite', tableName: 'orders', columns: COLS,
+      state: {
+        selectedColumns: ['status'], aggregates: [{ fn: 'COUNT', col: '*' }], groupBy: ['status'],
+        having: [{ fn: 'COUNT', col: '*', op: 'gt', value: '2' }], limit: '20',
+      },
+    };
+    const sql = generateSelect(args).sql;
+    expect(sql).toContain('GROUP BY "status"\nHAVING COUNT(*) > 2\nLIMIT 20');
+    const invalid = generateSelect({ ...args, state: { ...args.state, aggregates: [], having: args.state.having } });
+    expect(invalid.sql).not.toContain('HAVING');
+    expect(invalid.notes).toContain('-- skipped HAVING filter — add an aggregate first');
+  });
+
+  it('allows joined columns in projection, aggregation, filters, and grouping without ambiguous names', () => {
+    const { sql, notes } = generateSelect({
+      connectionType: 'sqlite', tableName: 'orders', columns: COLS,
+      state: {
+        selectedColumns: ['base:status', 'joined:sku'],
+        join: {
+          type: 'LEFT', tableName: 'line_items',
+          leftColumn: 'base:id', rightColumn: 'joined:order_id',
+          columns: [{ name: 'order_id' }, { name: 'sku' }],
+        },
+        filters: [{ col: 'joined:sku', op: 'eq', value: 'A-1' }],
+        aggregates: [{ fn: 'COUNT', col: '*' }], groupBy: ['base:status', 'joined:sku'], limit: '5',
+      },
+    });
+    expect(notes).toEqual([]);
+    expect(sql).toContain('  "base"."status",\n  "joined"."sku",\n  COUNT(*) AS "count_all"');
+    expect(sql).toContain('WHERE "joined"."sku" = \'A-1\'');
+    expect(sql).toContain('GROUP BY "base"."status", "joined"."sku"');
   });
 });
