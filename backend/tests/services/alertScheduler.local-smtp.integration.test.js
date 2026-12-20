@@ -1,38 +1,5 @@
-const net = require('node:net');
-
-function createSmtpSink() {
-  const messages = [];
-  const sockets = new Set();
-  const server = net.createServer(socket => {
-    sockets.add(socket);
-    socket.on('close', () => sockets.delete(socket));
-    socket.write('220 local-alert-sink ESMTP\r\n');
-    let buffer = '';
-    let data = null;
-    socket.on('data', chunk => {
-      buffer += chunk.toString('utf8');
-      let end;
-      while ((end = buffer.indexOf('\r\n')) !== -1) {
-        const line = buffer.slice(0, end);
-        buffer = buffer.slice(end + 2);
-        if (data !== null) {
-          if (line === '.') {
-            messages.push(data.join('\n'));
-            data = null;
-            socket.write('250 accepted\r\n');
-          } else data.push(line.startsWith('..') ? line.slice(1) : line);
-          continue;
-        }
-        const command = line.split(' ')[0].toUpperCase();
-        if (command === 'EHLO' || command === 'HELO') socket.write('250-local-alert-sink\r\n250 PIPELINING\r\n');
-        else if (command === 'DATA') { data = []; socket.write('354 end with dot\r\n'); }
-        else if (command === 'QUIT') socket.end('221 bye\r\n');
-        else socket.write('250 ok\r\n');
-      }
-    });
-  });
-  return { server, messages, sockets };
-}
+const fs = require('node:fs');
+const { createSmtpSink, createTestCertificate } = require('../helpers/starttlsSmtpSink');
 
 jest.mock('node-cron', () => ({ validate: jest.fn(), schedule: jest.fn() }));
 jest.mock('../../src/repositories/alertRepository');
@@ -44,6 +11,7 @@ let alertRepo;
 let runQuery;
 let adminRepo;
 let alertScheduler;
+let certificate;
 const scheduledFor = new Date('2026-12-20T12:00:00Z');
 const alert = {
   alert_id: 'a1', alert_name: 'Revenue is low', query_id: 'q1', revision_id: 'r1',
@@ -55,10 +23,12 @@ const alert = {
 };
 
 beforeAll(async () => {
-  sink = createSmtpSink();
+  certificate = createTestCertificate();
+  sink = createSmtpSink(certificate);
   await new Promise(resolve => sink.server.listen(0, '127.0.0.1', resolve));
   process.env.SMTP_HOST = '127.0.0.1';
   process.env.SMTP_PORT = String(sink.server.address().port);
+  process.env.SMTP_CA_FILE = certificate.certificate;
   process.env.EMAIL_FROM = 'alerts@example.test';
   delete process.env.SMTP_USER;
   delete process.env.SMTP_PASS;
@@ -71,6 +41,8 @@ beforeAll(async () => {
 afterAll(async () => {
   for (const socket of sink.sockets) socket.destroy();
   await new Promise(resolve => sink.server.close(resolve));
+  delete process.env.SMTP_CA_FILE;
+  fs.rmSync(certificate.directory, { recursive: true, force: true });
 });
 
 beforeEach(() => {

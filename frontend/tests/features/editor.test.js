@@ -437,7 +437,7 @@ describe('EditorFeature SQL editing and execution', () => {
     content.querySelectorAll('button').item(2).click();
 
     await vi.waitFor(() => expect(mocks.run).toHaveBeenLastCalledWith(
-      'connection-2', expect.stringContaining("WHERE `region` = 'O''Neil'"), expect.any(AbortSignal),
+      'connection-2', expect.stringContaining("WHERE `region` = CONVERT(X'4f274e65696c' USING utf8mb4)"), expect.any(AbortSignal),
     ));
     expect(mocks.run.mock.calls.at(-1)[1]).toContain('LIMIT 200;');
   });

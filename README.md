@@ -25,6 +25,8 @@ A lightweight self-hosted BI dashboard inspired from metabase. Connect to your d
 - **Encrypted credentials** — connection passwords stored with AES-256-GCM
 - **Security hardening** — rate limiting, Helmet headers, strict CORS allowlist, and schema-validated request bodies
 
+MySQL connections with TLS enabled must use a DNS hostname whose certificate identity matches that name. TLS connections configured with an IP literal are rejected because the pinned `mysql2` driver skips IP identity verification; non-TLS IP connections remain supported.
+
 ---
 
 ## Architecture
@@ -119,6 +121,9 @@ JWT_EXPIRES_IN=7d
 # Email (optional — needed for scheduled reports and threshold alerts)
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=587
+# Optional private relay CA; added to the system trust roots.
+# For Docker Compose, place the PEM in ./docker/ca and use the container path.
+# SMTP_CA_FILE=/run/litabase-ca/smtp-relay-ca.pem
 SMTP_USER=your@email.com
 SMTP_PASS=your-app-password
 EMAIL_FROM=Litabase <your@email.com>
@@ -331,7 +336,8 @@ Dependabot opens weekly batched PRs for npm (backend + frontend) and GitHub Acti
 | `ALERT_MUTATION_RATE_LIMIT_MAX` | No | Alert create/update/delete requests per user per 15 min (default `20`) |
 | `METADATA_RATE_LIMIT_MAX` | No | Tables/columns calls per user per minute (default `120`) |
 | `SMTP_HOST` | No* | SMTP server for scheduled report emails |
-| `SMTP_PORT` | No | SMTP port (default `587`) |
+| `SMTP_PORT` | No | SMTP submission port (default `587`); relay must support STARTTLS and present a trusted certificate for `SMTP_HOST` |
+| `SMTP_CA_FILE` | No | Optional PEM CA certificate accessible to the backend; added to system roots for a private SMTP relay |
 | `SMTP_USER` | No* | SMTP username |
 | `SMTP_PASS` | No* | SMTP password |
 | `EMAIL_FROM` | No* | From address on report emails |

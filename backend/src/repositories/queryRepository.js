@@ -3,7 +3,7 @@ const db = require('../db');
 async function findAll(user) {
   const scoped = Boolean(user);
   const { rows } = await db.query(
-    `SELECT q.*, c.name AS connection_name, u.name AS created_by_name
+    `SELECT q.*, c.name AS connection_name, c.type AS connection_type, u.name AS created_by_name
      FROM queries q
      LEFT JOIN connections c ON c.id = q.connection_id
      LEFT JOIN users u ON u.id = q.created_by
@@ -15,7 +15,7 @@ async function findAll(user) {
 
 async function findById(id) {
   const { rows } = await db.query(
-    `SELECT q.*, c.name AS connection_name
+    `SELECT q.*, c.name AS connection_name, c.type AS connection_type
      FROM queries q
      LEFT JOIN connections c ON c.id = q.connection_id
      WHERE q.id = $1`,

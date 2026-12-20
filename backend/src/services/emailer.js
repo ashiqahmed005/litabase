@@ -1,13 +1,22 @@
 const nodemailer = require('nodemailer');
+const fs = require('node:fs');
+const tls = require('node:tls');
 
 let transporter;
 
 function getTransporter() {
   if (!transporter) {
+    const tlsOptions = { rejectUnauthorized: true };
+    if (process.env.SMTP_CA_FILE) {
+      // Extend the default trust store so private relay CAs do not disable public roots.
+      tlsOptions.ca = [...tls.rootCertificates, fs.readFileSync(process.env.SMTP_CA_FILE)];
+    }
     transporter = nodemailer.createTransport({
       host: process.env.SMTP_HOST,
       port: parseInt(process.env.SMTP_PORT) || 587,
       secure: false,
+      requireTLS: true,
+      tls: tlsOptions,
       auth: {
         user: process.env.SMTP_USER,
         pass: process.env.SMTP_PASS,
