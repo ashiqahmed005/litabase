@@ -1,5 +1,6 @@
 const db = require('../db');
 const { ForbiddenError } = require('../errors/AppError');
+const shareSnapshotExpression = require('./dashboardSnapshot');
 
 async function editDashboard(id, user, write) {
   const client = await db.pool.connect();
@@ -65,8 +66,7 @@ async function findWithWidgets(id, user) {
   const canDrillDown = user?.role === 'admin' || user?.role === 'editor';
   const [dashResult, widgetResult] = await Promise.all([
     db.query(`SELECT d.*,
-       md5(COALESCE((SELECT string_agg(w.id::text || ':' || w.query_id::text || ':' || COALESCE(w.revision_id::text,'NULL'), ',' ORDER BY w.id)
-         FROM widgets w WHERE w.dashboard_id=d.id),'')) AS share_snapshot
+       ${shareSnapshotExpression()} AS share_snapshot
        FROM dashboards d WHERE d.id = $1 ${access ? 'AND ' + access : ''}`, args),
     db.query(
       `SELECT w.*, q.name AS query_name${canDrillDown ? ', q.sql_text, q.connection_id, c.type AS connection_type' : ''}

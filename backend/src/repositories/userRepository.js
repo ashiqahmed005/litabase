@@ -1,4 +1,5 @@
 const db = require('../db');
+const shareSnapshotExpression = require('./dashboardSnapshot');
 const { ConflictError } = require('../errors/AppError');
 
 async function findByEmail(email) {
@@ -78,9 +79,7 @@ async function grant(userId, resource, id, enabled, client, dashboardSnapshot) {
       : ['connection_grants', 'connection_id'];
   if (!client) throw new TypeError('An administrative transaction client is required');
   if (resource === 'dashboard' || resource === 'delivery') {
-    const dashboard = await client.query(`SELECT d.id,
-      md5(COALESCE((SELECT string_agg(w.id::text || ':' || w.query_id::text || ':' || COALESCE(w.revision_id::text,'NULL'), ',' ORDER BY w.id)
-        FROM widgets w WHERE w.dashboard_id=d.id),'')) AS share_snapshot
+    const dashboard = await client.query(`SELECT ${shareSnapshotExpression()} AS share_snapshot
       FROM dashboards d WHERE d.id=$1 FOR UPDATE`, [id]);
     if (!dashboard.rowCount) throw Object.assign(new Error('Dashboard not found'), { statusCode: 404 });
     if (resource === 'dashboard' && enabled &&

@@ -62,8 +62,9 @@ describe('create()', () => {
 it('applies a dashboard grant on the supplied audit transaction client', async () => {
   await users.grant('viewer','dashboard','dashboard',true,client,'abc');
   expect(db.pool.connect).not.toHaveBeenCalled();
-  expect(client.query).toHaveBeenNthCalledWith(1,
-    expect.stringContaining('FOR UPDATE'), ['dashboard']);
+  expect(client.query).toHaveBeenNthCalledWith(1, expect.stringContaining("'chart_config', w.chart_config"), ['dashboard']);
+  expect(client.query.mock.calls[0][0]).toContain("'layout', d.layout");
+  expect(client.query.mock.calls[0][0]).toContain('FOR UPDATE');
   expect(client.query).toHaveBeenNthCalledWith(2,
     'INSERT INTO dashboard_grants(user_id,dashboard_id) VALUES($1,$2) ON CONFLICT DO NOTHING',
     ['viewer','dashboard']);
