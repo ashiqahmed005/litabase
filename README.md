@@ -24,6 +24,8 @@ A lightweight self-hosted BI dashboard inspired from metabase. Connect to your d
 - **Encrypted credentials** — connection passwords stored with AES-256-GCM
 - **Security hardening** — rate limiting, Helmet headers, strict CORS allowlist, and schema-validated request bodies
 
+MySQL connections with TLS enabled must use a DNS hostname whose certificate identity matches that name. TLS connections configured with an IP literal are rejected because the pinned `mysql2` driver skips IP identity verification; non-TLS IP connections remain supported.
+
 ---
 
 ## Architecture
