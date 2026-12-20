@@ -6,7 +6,9 @@ export function loadingEl() {
   wrap.className = 'empty-state';
   wrap.setAttribute('role', 'status');
   wrap.setAttribute('aria-live', 'polite');
-  wrap.appendChild(Object.assign(document.createElement('p'), { textContent: 'Loading...' }));
+  const message = document.createElement('p');
+  wrap.appendChild(message);
+  queueMicrotask(() => { message.textContent = 'Loading...'; });
   return wrap;
 }
 
@@ -20,7 +22,9 @@ export function emptyStateEl(icon, message) {
       className: 'empty-icon', textContent: icon,
     }));
   }
-  wrap.appendChild(Object.assign(document.createElement('p'), { textContent: message }));
+  const text = document.createElement('p');
+  wrap.appendChild(text);
+  queueMicrotask(() => { text.textContent = message; });
   return wrap;
 }
 
