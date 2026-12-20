@@ -1,58 +1,17 @@
-const net = require('net');
-
-function createSmtpSink({ rejectRecipient } = {}) {
-  const messages = [];
-  const sockets = new Set();
-  const server = net.createServer(socket => {
-    sockets.add(socket);
-    socket.on('close', () => sockets.delete(socket));
-    socket.write('220 local-test-sink ESMTP\r\n');
-    let buffer = '';
-    let data = null;
-
-    socket.on('data', chunk => {
-      buffer += chunk.toString('utf8');
-      let end;
-      while ((end = buffer.indexOf('\r\n')) !== -1) {
-        const line = buffer.slice(0, end);
-        buffer = buffer.slice(end + 2);
-        if (data !== null) {
-          if (line === '.') {
-            messages.push(data.join('\n'));
-            data = null;
-            socket.write('250 message accepted\r\n');
-          } else {
-            data.push(line.startsWith('..') ? line.slice(1) : line);
-          }
-          continue;
-        }
-
-        const command = line.split(' ')[0].toUpperCase();
-        if (command === 'EHLO' || command === 'HELO') socket.write('250-local-test-sink\r\n250 PIPELINING\r\n');
-        else if (command === 'MAIL') socket.write('250 sender accepted\r\n');
-        else if (command === 'RCPT' && rejectRecipient && line.toLowerCase().includes(rejectRecipient.toLowerCase())) {
-          socket.write('550 recipient rejected by test sink\r\n');
-        } else if (command === 'RCPT') socket.write('250 recipient accepted\r\n');
-        else if (command === 'DATA') {
-          data = [];
-          socket.write('354 end with dot\r\n');
-        } else if (command === 'RSET' || command === 'NOOP') socket.write('250 ok\r\n');
-        else if (command === 'QUIT') socket.end('221 bye\r\n');
-        else socket.write('250 ok\r\n');
-      }
-    });
-  });
-  return { server, messages, sockets };
-}
+const fs = require('node:fs');
+const { createSmtpSink, createTestCertificate } = require('../helpers/starttlsSmtpSink');
 
 let sink;
 let sendReport;
+let certificate;
 
 beforeAll(async () => {
-  sink = createSmtpSink();
+  certificate = createTestCertificate();
+  sink = createSmtpSink(certificate);
   await new Promise(resolve => sink.server.listen(0, '127.0.0.1', resolve));
   process.env.SMTP_HOST = '127.0.0.1';
   process.env.SMTP_PORT = String(sink.server.address().port);
+  process.env.SMTP_CA_FILE = certificate.certificate;
   delete process.env.SMTP_USER;
   delete process.env.SMTP_PASS;
   process.env.EMAIL_FROM = 'reports@example.test';
@@ -62,9 +21,11 @@ beforeAll(async () => {
 afterAll(async () => {
   for (const socket of sink.sockets) socket.destroy();
   await new Promise(resolve => sink.server.close(resolve));
+  delete process.env.SMTP_CA_FILE;
+  fs.rmSync(certificate.directory, { recursive: true, force: true });
 });
 
-test('Nodemailer 8 sends multiple recipients, escaped HTML and CSV over local SMTP', async () => {
+test('sends multiple recipients, escaped HTML and CSV over local STARTTLS SMTP', async () => {
   await sendReport({
     to: ['one@example.test', 'two@example.test'],
     subject: 'Local report',
@@ -81,9 +42,7 @@ test('Nodemailer 8 sends multiple recipients, escaped HTML and CSV over local SM
 });
 
 test('SMTP delivery failures reject to the caller', async () => {
-  await new Promise(resolve => sink.server.close(resolve));
-
-  const failing = createSmtpSink({ rejectRecipient: 'blocked@example.test' });
+  const failing = createSmtpSink({ ...certificate, rejectRecipient: 'blocked@example.test' });
   await new Promise(resolve => failing.server.listen(0, '127.0.0.1', resolve));
   process.env.SMTP_PORT = String(failing.server.address().port);
   jest.resetModules();
@@ -95,5 +54,38 @@ test('SMTP delivery failures reject to the caller', async () => {
   } finally {
     for (const socket of failing.sockets) socket.destroy();
     await new Promise(resolve => failing.server.close(resolve));
+  }
+});
+
+test('SMTP delivery fails closed when the relay does not advertise STARTTLS', async () => {
+  const plaintext = createSmtpSink({ advertiseStartTls: false });
+  await new Promise(resolve => plaintext.server.listen(0, '127.0.0.1', resolve));
+  process.env.SMTP_PORT = String(plaintext.server.address().port);
+  jest.resetModules();
+  const plaintextSendReport = require('../../src/services/emailer').sendReport;
+
+  try {
+    await expect(plaintextSendReport({ to: 'one@example.test', subject: 'No TLS', html: 'H' }))
+      .rejects.toThrow(/STARTTLS/);
+  } finally {
+    for (const socket of plaintext.sockets) socket.destroy();
+    await new Promise(resolve => plaintext.server.close(resolve));
+    process.env.SMTP_PORT = String(sink.server.address().port);
+  }
+});
+
+test('SMTP delivery rejects an untrusted relay certificate', async () => {
+  const untrusted = createTestCertificate();
+  process.env.SMTP_CA_FILE = untrusted.certificate;
+  process.env.SMTP_PORT = String(sink.server.address().port);
+  jest.resetModules();
+  const untrustedSendReport = require('../../src/services/emailer').sendReport;
+
+  try {
+    await expect(untrustedSendReport({ to: 'one@example.test', subject: 'Untrusted', html: 'H' }))
+      .rejects.toThrow(/certificate|self.signed|issuer/i);
+  } finally {
+    fs.rmSync(untrusted.directory, { recursive: true, force: true });
+    process.env.SMTP_CA_FILE = certificate.certificate;
   }
 });
