@@ -23,10 +23,15 @@ const queryGrant = (id, { requireOwner = false } = {}) => checkGrant(
    JOIN users u ON u.id=g.user_id
    WHERE g.user_id=$1 AND q.id=$2 ${requireOwner ? "AND (q.created_by=$1 OR u.role='admin')" : ''}`, id, true
 );
+const modelGrant = (id, { requireOwner = false } = {}) => checkGrant(
+  `SELECT 1 FROM data_models m JOIN connection_grants g ON g.connection_id=m.connection_id
+   JOIN users u ON u.id=g.user_id
+   WHERE g.user_id=$1 AND m.id=$2 ${requireOwner ? "AND (m.created_by=$1 OR u.role='admin')" : ''}`, id, true
+);
 const dashboardOwner = checkGrant(
   `SELECT 1 FROM dashboards WHERE created_by=$1 AND id=$2
    AND NOT EXISTS (SELECT 1 FROM dashboard_grants WHERE dashboard_id=$2)
    AND NOT EXISTS (SELECT 1 FROM schedules WHERE dashboard_id=$2)`, req => req.params.id
 );
 
-module.exports = { sourceGrant, queryGrant, dashboardOwner };
+module.exports = { sourceGrant, queryGrant, modelGrant, dashboardOwner };

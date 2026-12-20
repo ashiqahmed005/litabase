@@ -112,6 +112,38 @@ async function verify(port, password, cert) {
     await adhoc(viewer).expect(403);
     await adhoc(editor).expect(403);
     await grant('editor', 'connection', connection_id, true);
+    const modelRepository = require('../src/repositories/modelRepository');
+    const editorUser = (await api('get', 'auth/me', editor).expect(200)).body;
+    const dataModel = (await api('post', 'models', editor).send({
+      name: 'Scoped model', sql_text: 'SELECT 42 AS answer', connection_id, fields: ['answer'],
+    }).expect(201)).body;
+    assert.equal((await api('get', 'models/' + dataModel.id, editor).expect(200)).body.sql_text,
+      'SELECT 42 AS answer');
+    assert.equal((await api('get', 'models', editor).expect(200)).body.some(m => m.id === dataModel.id), true);
+    await grant('editor', 'connection', connection_id, false);
+    assert.equal(await modelRepository.findById(dataModel.id, editorUser.id), null,
+      'model lookup must re-check the live source grant');
+    assert.equal(await modelRepository.update(dataModel.id, editorUser.id, { sql_text: 'SELECT 99' }), null,
+      'model update must be bound to the live grant and ownership in its UPDATE');
+    assert.equal(await modelRepository.remove(dataModel.id, editorUser.id), false,
+      'model delete must be bound to the live grant and ownership in its DELETE');
+    assert.equal(await modelRepository.create({
+      name: 'Denied model', sql_text: 'SELECT 1', connection_id,
+      createdBy: editorUser.id,
+    }), undefined, 'model creation must re-check the live source grant in its INSERT');
+    assert.equal((await api('get', 'models', editor).expect(200)).body.some(m => m.id === dataModel.id), false);
+    await grant('editor', 'connection', connection_id, true);
+    await api('delete', 'models/' + dataModel.id, editor).expect(200);
+    const adminUser = (await api('get', 'auth/me', admin).expect(200)).body;
+    const adminModel = (await api('post', 'models', admin).send({
+      name: 'Admin recovery model', sql_text: 'SELECT 1', connection_id,
+    }).expect(201)).body;
+    await setAdminSource(false);
+    assert.equal(await modelRepository.findById(adminModel.id, adminUser.id), null);
+    await api('delete', 'models/' + adminModel.id, admin).expect(403);
+    await setAdminSource(true);
+    await api('delete', 'models/' + adminModel.id, admin).expect(200);
+
     assert.deepEqual((await adhoc(editor).expect(200)).body.rows, [[42]]);
     const sql = fs.readFileSync(path.join(__dirname, 'fixtures/orders-utc.sql'), 'utf8');
     const compare = token => api('post', 'queries/run', token).send({ connection_id, sql });

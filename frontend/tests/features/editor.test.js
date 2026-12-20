@@ -17,6 +17,12 @@ const mocks = vi.hoisted(() => ({
   schema: vi.fn(),
   columns: vi.fn(),
   history: vi.fn(),
+  modelGet: vi.fn(),
+  modelCreate: vi.fn(),
+  queryGet: vi.fn(),
+  modalOwns: vi.fn(element => element.isConnected),
+  modelSaved: vi.fn(),
+  clearEditorChart: vi.fn(),
   sql: vi.fn(config => ({ type: 'sql', config })),
 }));
 
@@ -65,12 +71,15 @@ vi.mock('../../js/core/router.js', () => ({ Router: {
   onEnter: (_page, fn) => { mocks.enter = fn; },
   navigate: mocks.navigate,
 } }));
-vi.mock('../../js/ui/modal.js', () => ({ Modal: { open: vi.fn(), close: vi.fn() } }));
+vi.mock('../../js/ui/modal.js', () => ({ Modal: { open: vi.fn(), close: vi.fn(), owns: mocks.modalOwns } }));
 vi.mock('../../js/ui/toast.js', () => ({ Toast: { error: vi.fn(), success: vi.fn() } }));
 vi.mock('../../js/ui/templates.js', () => ({ populateSelect: vi.fn() }));
 vi.mock('../../js/core/utils.js', () => ({ Utils: { exportCsv: vi.fn() } }));
-vi.mock('../../js/charts/charts.js', () => ({ Charts: { renderTable: mocks.renderTable, renderChart: mocks.renderChart } }));
-vi.mock('../../js/services/query.service.js', () => ({ QueryService: { run: mocks.run, get: vi.fn(), create: vi.fn(), history: mocks.history } }));
+vi.mock('../../js/charts/charts.js', () => ({ Charts: {
+  renderTable: mocks.renderTable, renderChart: mocks.renderChart, clearEditorChart: mocks.clearEditorChart,
+} }));
+vi.mock('../../js/services/query.service.js', () => ({ QueryService: { run: mocks.run, get: mocks.queryGet, create: vi.fn(), history: mocks.history } }));
+vi.mock('../../js/services/model.service.js', () => ({ ModelService: { get: mocks.modelGet, create: mocks.modelCreate } }));
 vi.mock('../../js/services/connection.service.js', () => ({ ConnectionService: {
   list: mocks.connections,
   tables: mocks.tables,
@@ -90,13 +99,14 @@ function mountEditorPage() {
     <textarea id="query-parameters-input"></textarea>
     <button id="run-query-btn">Run Query</button>
     <button id="save-query-btn">Save</button>
+    <button id="save-model-btn">Save as Model</button>
     <button id="query-history-toggle" aria-expanded="false"></button>
     <section id="query-history-panel" class="hidden"><p id="query-history-status"></p><button id="query-history-refresh">Refresh</button><ol id="query-history-list"></ol></section>
     <button id="export-csv-btn">Export</button>
     <select id="chart-type-select"><option value="table">Table</option></select>
     <select id="chart-x-col"></select><select id="chart-y-col"></select>
     <section id="results-section" class="hidden"><span id="results-count"></span><span id="exec-time"></span>
-      <div id="results-table-wrap"></div><div id="results-chart-wrap"></div><canvas id="results-chart"></canvas>
+      <div id="results-table-wrap"></div><div id="results-chart-wrap"><canvas id="results-chart"></canvas></div>
     </section>
     <div id="table-suggestions"></div>`;
   EditorFeature.init();
@@ -107,6 +117,12 @@ describe('EditorFeature SQL editing and execution', () => {
     document.body.innerHTML = '';
     mocks.run.mockReset().mockResolvedValue({ columns: ['id'], rows: [[1]], rowCount: 1 });
     mocks.history.mockReset().mockResolvedValue({ items: [] });
+    mocks.modelGet.mockReset();
+    mocks.modelCreate.mockReset();
+    mocks.queryGet.mockReset();
+    mocks.modalOwns.mockReset().mockImplementation(element => element.isConnected);
+    mocks.modelSaved.mockReset();
+    mocks.clearEditorChart.mockReset();
     mocks.loadConnections.mockReset().mockResolvedValue();
     mocks.connections.mockReset().mockResolvedValue([{ id: 'connection-1', type: 'postgres' }]);
     mocks.tables.mockReset().mockResolvedValue({ tables: [{ schema: 'public', name: 'orders', type: 'table' }] });
@@ -441,5 +457,209 @@ describe('EditorFeature SQL editing and execution', () => {
 
     await vi.waitFor(() => expect(EditorFeature.getSql()).toBe('SELECT 1;'));
     expect(document.getElementById('connection-select').value).toBe('connection-2');
+  });
+
+  it('opens a data model in the editor with its connection selected and clears stale results', async () => {
+    const connections = [
+      { id: 'connection-1', type: 'postgres' },
+      { id: 'connection-2', type: 'mysql' },
+    ];
+    mocks.connections.mockResolvedValue(connections);
+    mocks.loadConnections.mockResolvedValue(connections);
+    mocks.modelGet.mockResolvedValue({
+      id: 'model-1', name: 'Orders', sql_text: 'SELECT * FROM orders;', connection_id: 'connection-2',
+    });
+    await mocks.enter();
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    EditorFeature.setSql('SELECT 1;');
+    document.getElementById('run-query-btn').click();
+    await vi.waitFor(() => expect(mocks.renderTable).toHaveBeenCalled());
+    expect(document.getElementById('results-section').classList.contains('hidden')).toBe(false);
+
+    Events.emit('model:open', { id: 'model-1' });
+
+    await vi.waitFor(() => expect(EditorFeature.getSql()).toBe('SELECT * FROM orders;'));
+    expect(mocks.modelGet).toHaveBeenCalledWith('model-1');
+    expect(document.getElementById('connection-select').value).toBe('connection-2');
+    expect(document.getElementById('results-section').classList.contains('hidden')).toBe(true);
+    expect(document.getElementById('results-count').textContent).toBe('');
+    expect(document.getElementById('results-chart').parentElement.id).toBe('results-chart-wrap');
+    expect(mocks.clearEditorChart).toHaveBeenCalled();
+  });
+
+  it('ignores stale data model responses that resolve out of order', async () => {
+    let resolveFirst;
+    mocks.modelGet.mockImplementation(id => id === 'model-1'
+      ? new Promise(resolve => { resolveFirst = resolve; })
+      : Promise.resolve({ id: 'model-2', sql_text: 'SELECT 2;', connection_id: 'connection-1' }));
+    await mocks.enter();
+
+    Events.emit('model:open', { id: 'model-1' });
+    Events.emit('model:open', { id: 'model-2' });
+    await vi.waitFor(() => expect(EditorFeature.getSql()).toBe('SELECT 2;'));
+
+    resolveFirst({ id: 'model-1', sql_text: 'SELECT 1;', connection_id: 'connection-1' });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(EditorFeature.getSql()).toBe('SELECT 2;');
+  });
+
+  it('does not let a pending model replace a subsequently opened saved query', async () => {
+    let resolveModel;
+    mocks.modelGet.mockImplementation(() => new Promise(resolve => { resolveModel = resolve; }));
+    mocks.queryGet.mockResolvedValue({ sql_text: 'SELECT 9;', connection_id: 'connection-1' });
+    await mocks.enter();
+
+    Events.emit('model:open', { id: 'model-1' });
+    Events.emit('query:open', { id: 'query-1' });
+    await vi.waitFor(() => expect(EditorFeature.getSql()).toBe('SELECT 9;'));
+
+    resolveModel({ sql_text: 'SELECT 1;', connection_id: 'connection-1' });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(EditorFeature.getSql()).toBe('SELECT 9;');
+  });
+
+  it('does not let a pending model replace SQL opened directly in the editor', async () => {
+    let resolveModel;
+    mocks.modelGet.mockImplementation(() => new Promise(resolve => { resolveModel = resolve; }));
+    await mocks.enter();
+
+    Events.emit('model:open', { id: 'model-1' });
+    Events.emit('query:open-sql', { sql: 'SELECT 3;', connectionId: 'connection-1' });
+    await vi.waitFor(() => expect(EditorFeature.getSql()).toBe('SELECT 3;'));
+
+    resolveModel({ sql_text: 'SELECT 1;', connection_id: 'connection-1' });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(EditorFeature.getSql()).toBe('SELECT 3;');
+  });
+
+  it('does not let a pending model replace a subsequently opened table preview', async () => {
+    let resolveModel;
+    mocks.modelGet.mockImplementation(() => new Promise(resolve => { resolveModel = resolve; }));
+    await mocks.enter();
+
+    Events.emit('model:open', { id: 'model-1' });
+    Events.emit('connection:table-open', {
+      connection: { id: 'connection-1', type: 'sqlite' },
+      table: { schema: 'main', name: 'sample' },
+    });
+    await vi.waitFor(() => expect(EditorFeature.getSql()).toContain('FROM "sample"'));
+
+    resolveModel({ sql_text: 'SELECT 1;', connection_id: 'connection-1' });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(EditorFeature.getSql()).toContain('FROM "sample"');
+  });
+
+  it('aborts the prior query and prevents its result from returning after a model opens', async () => {
+    let resolveQuery;
+    let querySignal;
+    mocks.run.mockImplementation((_connection, _sql, signal) => {
+      querySignal = signal;
+      return new Promise(resolve => { resolveQuery = resolve; });
+    });
+    mocks.modelGet.mockResolvedValue({ sql_text: 'SELECT 2;', connection_id: 'connection-1' });
+    await mocks.enter();
+    EditorFeature.setSql('SELECT 1;');
+    document.getElementById('run-query-btn').click();
+    await vi.waitFor(() => expect(resolveQuery).toBeTypeOf('function'));
+
+    Events.emit('model:open', { id: 'model-1' });
+    await vi.waitFor(() => expect(EditorFeature.getSql()).toBe('SELECT 2;'));
+    expect(querySignal.aborted).toBe(true);
+
+    resolveQuery({ columns: ['old'], rows: [['old']], rowCount: 1 });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(mocks.renderTable).not.toHaveBeenCalled();
+    expect(document.getElementById('results-section').classList.contains('hidden')).toBe(true);
+  });
+
+  it('saves the current SQL as a data model with unique field names', async () => {
+    mocks.run.mockResolvedValue({ columns: ['month', 'revenue'], rows: [['2026-12', 100]], rowCount: 1 });
+    mocks.modelCreate.mockResolvedValue({ id: 'model-1' });
+    Modal.open.mockImplementation((_title, content) => document.body.appendChild(content));
+    await mocks.enter();
+    await new Promise(resolve => requestAnimationFrame(resolve));
+
+    EditorFeature.setSql('SELECT month, revenue FROM sales;');
+    document.getElementById('run-query-btn').click();
+    await vi.waitFor(() => expect(mocks.renderTable).toHaveBeenCalled());
+
+    document.getElementById('save-model-btn').click();
+    await vi.waitFor(() => expect(Modal.open).toHaveBeenCalledWith('Save as Data Model', expect.any(HTMLElement)));
+    expect(document.getElementById('save-model-fields').value).toBe('month, revenue');
+
+    document.getElementById('save-model-name').value = 'Monthly Revenue';
+    document.getElementById('save-model-desc').value = 'Revenue by month';
+    document.getElementById('save-model-fields').value = 'month, revenue, month';
+    document.getElementById('save-model-confirm-btn').click();
+
+    await vi.waitFor(() => expect(mocks.modelCreate).toHaveBeenCalledWith({
+      name: 'Monthly Revenue',
+      description: 'Revenue by month',
+      sql_text: 'SELECT month, revenue FROM sales;',
+      connection_id: 'connection-1',
+      fields: ['month', 'revenue'],
+    }));
+    expect(Modal.close).toHaveBeenCalled();
+  });
+
+  it('prevents duplicate data model submissions while the first save is pending', async () => {
+    let resolveCreate;
+    mocks.modelCreate.mockImplementation(() => new Promise(resolve => { resolveCreate = resolve; }));
+    Modal.open.mockImplementation((_title, content) => document.body.appendChild(content));
+    const off = Events.on('model:saved', mocks.modelSaved);
+    try {
+      await mocks.enter();
+      EditorFeature.setSql('SELECT 1;');
+      document.getElementById('save-model-btn').click();
+      const confirm = document.getElementById('save-model-confirm-btn');
+      document.getElementById('save-model-name').value = 'One Model';
+
+      confirm.click();
+      confirm.click();
+      expect(mocks.modelCreate).toHaveBeenCalledTimes(1);
+      expect(confirm.disabled).toBe(true);
+
+      resolveCreate({ id: 'model-1' });
+      await vi.waitFor(() => expect(mocks.modelSaved).toHaveBeenCalledWith({ id: 'model-1' }));
+      expect(Modal.close).toHaveBeenCalledTimes(1);
+    } finally { off(); }
+  });
+
+  it('leaves a replacement modal open when a dismissed model save finishes', async () => {
+    let resolveCreate;
+    mocks.modelCreate.mockImplementation(() => new Promise(resolve => { resolveCreate = resolve; }));
+    Modal.open.mockImplementation((_title, content) => document.body.appendChild(content));
+    const off = Events.on('model:saved', mocks.modelSaved);
+    try {
+      await mocks.enter();
+      EditorFeature.setSql('SELECT 1;');
+      document.getElementById('save-model-btn').click();
+      const originalConfirm = document.getElementById('save-model-confirm-btn');
+      document.getElementById('save-model-name').value = 'One Model';
+      originalConfirm.click();
+
+      originalConfirm.remove();
+      document.body.appendChild(document.createElement('dialog'));
+      resolveCreate({ id: 'model-1' });
+      await vi.waitFor(() => expect(mocks.modelSaved).toHaveBeenCalledWith({ id: 'model-1' }));
+      expect(Modal.close).not.toHaveBeenCalled();
+    } finally { off(); }
+  });
+
+  it('re-enables model save after a failed request so the user can retry', async () => {
+    mocks.modelCreate
+      .mockRejectedValueOnce(new Error('network unavailable'))
+      .mockResolvedValueOnce({ id: 'model-1' });
+    Modal.open.mockImplementation((_title, content) => document.body.appendChild(content));
+    await mocks.enter();
+    EditorFeature.setSql('SELECT 1;');
+    document.getElementById('save-model-btn').click();
+    document.getElementById('save-model-name').value = 'One Model';
+    const confirm = document.getElementById('save-model-confirm-btn');
+
+    confirm.click();
+    await vi.waitFor(() => expect(confirm.disabled).toBe(false));
+    confirm.click();
+    await vi.waitFor(() => expect(mocks.modelCreate).toHaveBeenCalledTimes(2));
   });
 });

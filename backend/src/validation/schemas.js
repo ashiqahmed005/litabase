@@ -97,6 +97,22 @@ const queryRunSaved = Joi.object({
   }),
 }).oxor('filters', 'parameters');
 
+// ── Data models ──────────────────────────────────────────────────────────────
+const modelFields = {
+  name,
+  description: shortText,
+  sql_text: Joi.string().min(1).max(100_000),
+  connection_id: uuid,
+  fields: Joi.array().items(Joi.string().trim().min(1).max(200)).max(100).unique(),
+};
+const modelCreate = Joi.object({
+  ...modelFields,
+  name: modelFields.name.required(),
+  sql_text: modelFields.sql_text.required(),
+  connection_id: modelFields.connection_id.required(),
+});
+const modelUpdate = Joi.object(modelFields).min(1);
+
 // ── Dashboards & widgets ──────────────────────────────────────────────────────
 const CHART_TYPES = ['table', 'bar', 'line', 'pie', 'scatter'];
 const WIDGET_SIZES = ['sm', 'md', 'lg'];
@@ -174,6 +190,7 @@ module.exports = {
   register, login, invite, grant,
   connectionCreate, connectionUpdate,
   queryCreate, queryUpdate, queryRun, queryRunSaved, dashboardFilter, dashboardFilters,
+  modelCreate, modelUpdate,
   dashboardCreate, dashboardUpdate, widgetAdd, widgetUpdate,
   scheduleCreate, scheduleUpdate, alertCreate, alertUpdate,
 };

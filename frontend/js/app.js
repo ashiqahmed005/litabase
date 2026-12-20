@@ -10,6 +10,7 @@ import { EditorFeature } from './features/editor.js';
 import { BuilderFeature } from './features/builder.js';
 import { ConnectionsFeature } from './features/connections.js';
 import { QueriesFeature } from './features/queries.js';
+import { ModelsFeature } from './features/models.js';
 import { SchedulesFeature } from './features/schedules.js';
 import { AlertsFeature } from './features/alerts.js';
 import { DashboardFeature } from './features/dashboard.js';
@@ -29,6 +30,7 @@ document.addEventListener('DOMContentLoaded', () => {
   BuilderFeature.init();
   ConnectionsFeature.init();
   QueriesFeature.init();
+  ModelsFeature.init();
   SchedulesFeature.init();
   AlertsFeature.init();
   DashboardFeature.init();

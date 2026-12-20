@@ -17,6 +17,7 @@ A lightweight self-hosted BI dashboard inspired from metabase. Connect to your d
 - **SQL editor** — write and run ad-hoc queries with live results
 - **Visual query builder** — assemble SELECTs with filters, aggregates, GROUP BY, and sorting without writing SQL; hand off to the editor to run
 - **Saved queries** — name, describe, and reuse queries across dashboards
+- **Data models** — save reusable SQL datasets with optional field lists, shared with authorized connection users and reopenable in the editor
 - **Dashboards** — drag-and-drop widget grid with bar, line, pie, scatter, and table charts
 - **Scheduled reports** — cron-based email delivery with HTML + CSV attachments
 - **Threshold alerts** — monitor a saved query revision and email the owner when a numeric condition first becomes true
@@ -53,7 +54,7 @@ litabase/
 │       ├── core/           Router, HTTP client, DOM builder (h()), store, sqlBuilder
 │       ├── ui/             Modal, Toast, state elements
 │       ├── components/     DashboardGrid, QueryList, …
-│       └── features/       auth · connections · editor · builder · dashboard · schedules · alerts · widgets
+│       └── features/       auth · connections · editor · builder · queries · models · dashboard · schedules · alerts · widgets
 │
 ├── docker-compose.yml       Base Compose config
 ├── docker-compose.dev.yml   Dev overrides (native node + hot-reload)
@@ -277,6 +278,11 @@ Authorization: Bearer <token>
 | PUT | `/api/queries/:id` | Admin/Editor | Update query |
 | DELETE | `/api/queries/:id` | Admin/Editor | Delete query |
 | POST | `/api/queries/:id/run` | Any | Run saved query |
+| GET | `/api/models` | Admin/Editor | List data models for currently granted connections |
+| GET | `/api/models/:id` | Admin/Editor | Get a data model for a currently granted connection |
+| POST | `/api/models` | Admin/Editor | Save a data model on a granted connection |
+| PUT | `/api/models/:id` | Admin/Editor | Update a data model you own (admins: any on granted connections) |
+| DELETE | `/api/models/:id` | Admin/Editor | Delete a data model you own (admins: any on granted connections) |
 | GET | `/api/dashboards` | Any | List dashboards |
 | GET | `/api/dashboards/:id` | Any | Dashboard + widgets |
 | POST | `/api/dashboards` | Admin/Editor | Create dashboard |
