@@ -179,6 +179,9 @@ test('accessibility: dashboard and Query Builder fit tablet width', async ({ pag
 test('accessibility: dashboard cards open with keyboard activation', async ({ page }) => {
   await signIn(page);
   const dashboard = page.getByRole('button', { name: 'Open dashboard Revenue' });
+  await expect(dashboard).toHaveAttribute('aria-describedby', /dashboard-1-description dashboard-1-metadata/);
+  await expect(page.locator('#dashboard-1-description')).toHaveText('Monthly sales by region');
+  await expect(page.locator('#dashboard-1-metadata')).toContainText('4 widgets');
   await dashboard.focus();
   await expect(dashboard).toBeFocused();
   await page.keyboard.press('Enter');
@@ -186,6 +189,14 @@ test('accessibility: dashboard cards open with keyboard activation', async ({ pa
   await expect(page.getByText('Revenue by region')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth))
     .toBeLessThanOrEqual(page.viewportSize().width);
+});
+
+test('accessibility: dashboard card padding activates its button', async ({ page }) => {
+  await signIn(page);
+  const card = page.locator('.dashboard-card').first();
+  const bounds = await card.boundingBox();
+  await page.mouse.click(bounds.x + 5, bounds.y + 5);
+  await expect(page.locator('#dashboard-title')).toHaveText('Revenue');
 });
 
 test('accessibility: admin access dialog is named and returns focus to its opener', async ({ page }) => {
