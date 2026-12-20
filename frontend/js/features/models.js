@@ -11,25 +11,37 @@ import { ModelList } from '../components/ModelList.js';
 import { ModelService } from '../services/model.service.js';
 
 const items$ = signal(null);
+const loadError$ = signal(null);
 let _allModels = [];
 let _fuse = null;
 let _list = null;
+let _listRequest = 0;
+let _hasLoadedModels = false;
 
 function _applySearch(term = document.getElementById('models-search').value.trim()) {
   items$.set(term && _fuse ? _fuse.search(term).map(result => result.item) : _allModels);
 }
 
 async function _loadPage() {
-  document.getElementById('models-search').value = '';
-  items$.set(null);
+  const request = ++_listRequest;
+  loadError$.set(null);
+  if (!_hasLoadedModels) items$.set(null);
   try {
-    _allModels = await ModelService.list();
-    _fuse = new Fuse(_allModels, {
+    const models = await ModelService.list();
+    if (request !== _listRequest) return;
+    _allModels = models;
+    _hasLoadedModels = true;
+    _fuse = new Fuse(models, {
       keys: ['name', 'description', 'connection_name'],
       threshold: 0.35,
     });
-    items$.set(_allModels);
-  } catch (err) { Toast.error(err.message); }
+    _applySearch();
+  } catch (err) {
+    if (request !== _listRequest) return;
+    loadError$.set('Could not load data models. Try again.');
+    if (items$.get() === null) items$.set([]);
+    Toast.error(err.message);
+  }
 }
 
 function _openInEditor(id) {
@@ -58,10 +70,12 @@ export const ModelsFeature = {
       _list?.destroy();
       _list = new ModelList({
         items$,
+        loadError$,
         currentUserId: user?.id,
         isAdmin: user?.role === 'admin',
         onOpen: id => _openInEditor(id),
         onDelete: id => _delete(id),
+        onRetry: _loadPage,
       });
       _list.mount(document.getElementById('models-list'));
       _loadPage();

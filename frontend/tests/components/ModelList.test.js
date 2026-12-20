@@ -62,4 +62,20 @@ describe('ModelList', () => {
     expect(document.body.textContent).toContain('No data models yet');
     list.destroy();
   });
+
+  it('shows a persistent retry action after a failed list request', () => {
+    const retry = vi.fn();
+    const list = new ModelList({
+      items$: signal([]),
+      loadError$: signal('Could not load data models. Try again.'),
+      onOpen: vi.fn(), onDelete: vi.fn(), onRetry: retry,
+    });
+    list.mount(document.getElementById('root'));
+
+    expect(document.querySelector('[role="alert"]').textContent).toContain('Could not load data models');
+    document.querySelector('button').click();
+    expect(retry).toHaveBeenCalledOnce();
+    expect(document.body.textContent).not.toContain('No data models yet');
+    list.destroy();
+  });
 });

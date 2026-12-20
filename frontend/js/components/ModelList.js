@@ -10,10 +10,24 @@ export class ModelList extends Component {
 
   render() {
     const items = this.props.items$.get();
+    const loadError = this.props.loadError$?.get();
     const ul = h('ul', { class: 'list', role: 'list' });
 
-    if (items === null) { ul.appendChild(loadingEl()); return ul; }
-    if (!items.length) { ul.appendChild(emptyStateEl('▤', 'No data models yet. Save one from the SQL Editor.')); return ul; }
+    if (items === null && !loadError) { ul.appendChild(loadingEl()); return ul; }
+    if (loadError) {
+      ul.appendChild(h('li', { class: 'list-item model-list-error' },
+        h('p', { role: 'alert' }, loadError),
+        h('button', {
+          type: 'button',
+          class: 'btn btn-sm btn-secondary',
+          onClick: () => this.props.onRetry?.(),
+        }, 'Retry'),
+      ));
+    }
+    if (!items?.length) {
+      if (!loadError) ul.appendChild(emptyStateEl('▤', 'No data models yet. Save one from the SQL Editor.'));
+      return ul;
+    }
 
     items.forEach(model => {
       const fieldCount = Array.isArray(model.fields) ? model.fields.length : 0;

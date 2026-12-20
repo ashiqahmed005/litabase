@@ -46,15 +46,23 @@ describe('findAll()', () => {
 });
 
 describe('findById()', () => {
-  it('returns the model joined with connection and creator names', async () => {
+  it('returns a model only when the caller still has its connection grant', async () => {
     db.query.mockResolvedValue({ rows: [model] });
-    expect(await repo.findById('model-1')).toEqual(model);
-    expect(db.query).toHaveBeenCalledWith(expect.stringContaining('LEFT JOIN connections'), ['model-1']);
+    expect(await repo.findById('model-1', 'editor-1')).toEqual(model);
+    const [sql, params] = db.query.mock.calls[0];
+    expect(sql).toContain('LEFT JOIN connections');
+    expect(sql).toContain('EXISTS (SELECT 1 FROM connection_grants');
+    expect(params).toEqual(['model-1', 'editor-1']);
   });
 
   it('returns null for an unknown id', async () => {
     db.query.mockResolvedValue({ rows: [] });
-    expect(await repo.findById('missing')).toBeNull();
+    expect(await repo.findById('missing', 'editor-1')).toBeNull();
+  });
+
+  it('fails closed without an authenticated user', async () => {
+    expect(await repo.findById('model-1')).toBeNull();
+    expect(db.query).not.toHaveBeenCalled();
   });
 });
 
@@ -71,7 +79,7 @@ describe('create()', () => {
     });
 
     expect(db.query).toHaveBeenCalledWith(
-      expect.stringContaining('INSERT INTO data_models'),
+      expect.stringContaining('WHERE EXISTS (SELECT 1 FROM connection_grants'),
       [model.name, model.description, model.sql_text, model.connection_id, '["month","revenue"]', 'editor-1']
     );
 
@@ -86,29 +94,34 @@ describe('create()', () => {
 });
 
 describe('update()', () => {
-  it('updates provided fields and preserves omitted fields', async () => {
+  it('updates provided fields only while ownership and grants still hold', async () => {
     db.query.mockResolvedValue({ rows: [model] });
-    await repo.update('model-1', { name: 'Updated', fields: ['month'] });
-    expect(db.query).toHaveBeenCalledWith(
-      expect.stringContaining('UPDATE data_models'),
-      ['Updated', null, null, null, '["month"]', 'model-1']
-    );
+    await repo.update('model-1', 'editor-1', { name: 'Updated', fields: ['month'] });
+    const [sql, params] = db.query.mock.calls[0];
+    expect(sql).toContain('UPDATE data_models AS m');
+    expect(sql).toContain('m.created_by = $7 OR u.role = \'admin\'');
+    expect(sql).toContain('destination_grant.connection_id = COALESCE($4, m.connection_id)');
+    expect(params).toEqual(['Updated', null, null, null, '["month"]', 'model-1', 'editor-1']);
 
-    await repo.update('model-1', { description: '' });
-    expect(db.query.mock.calls[1][1]).toEqual([null, '', null, null, null, 'model-1']);
+    await repo.update('model-1', 'editor-1', { description: '' });
+    expect(db.query.mock.calls[1][1]).toEqual([null, '', null, null, null, 'model-1', 'editor-1']);
   });
 
   it('returns null when the model does not exist', async () => {
     db.query.mockResolvedValue({ rows: [] });
-    expect(await repo.update('missing', { name: 'Updated' })).toBeNull();
+    expect(await repo.update('missing', 'editor-1', { name: 'Updated' })).toBeNull();
   });
 });
 
 describe('remove()', () => {
   it('deletes by id and reports whether a row was removed', async () => {
     db.query.mockResolvedValueOnce({ rowCount: 1 }).mockResolvedValueOnce({ rowCount: 0 });
-    expect(await repo.remove('model-1')).toBe(true);
-    expect(db.query).toHaveBeenCalledWith(expect.stringContaining('DELETE FROM data_models'), ['model-1']);
-    expect(await repo.remove('missing')).toBe(false);
+    expect(await repo.remove('model-1', 'editor-1')).toBe(true);
+    const [sql, params] = db.query.mock.calls[0];
+    expect(sql).toContain('DELETE FROM data_models AS m');
+    expect(sql).toContain('connection_grants');
+    expect(sql).toContain('m.created_by = $2 OR u.role = \'admin\'');
+    expect(params).toEqual(['model-1', 'editor-1']);
+    expect(await repo.remove('missing', 'editor-1')).toBe(false);
   });
 });

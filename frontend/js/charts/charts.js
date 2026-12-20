@@ -156,6 +156,10 @@ function _extractData(columns, rows, xCol, yCol) {
 // The editor owns one chart instance; re-running destroys the previous one.
 let _editorChart = null;
 
+export function clearEditorChart() {
+  if (_editorChart) { _editorChart.destroy(); _editorChart = null; }
+}
+
 function _displayValue(cell) {
   if (cell == null) return 'NULL';
   return String(cell);
@@ -303,7 +307,7 @@ export function renderTable(container, columns, rows, options = {}) {
 }
 
 export function renderChart(canvas, type, columns, rows, xCol, yCol, options = {}) {
-  if (_editorChart) { _editorChart.destroy(); _editorChart = null; }
+  clearEditorChart();
   const data = _extractData(columns, rows, xCol, yCol);
   if (!data) return;
   const onClick = options.onClick
@@ -336,4 +340,4 @@ export function renderWidgetChart(canvas, chartRef, type, columns, rows, xCol, y
     options.yLabel || yCol, onClick, options.numberFormat || 'number'));
 }
 
-export const Charts = { renderTable, renderChart, renderWidgetChart };
+export const Charts = { renderTable, renderChart, renderWidgetChart, clearEditorChart };

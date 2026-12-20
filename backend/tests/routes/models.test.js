@@ -59,6 +59,7 @@ it('lists and reads models only through current connection grants', async () => 
 
   db.query.mockResolvedValueOnce({ rows: [{ '?column?': 1 }] });
   await request(app).get('/api/models/' + modelId).set('Authorization', 'Bearer ' + token).expect(200);
+  expect(models.findById).toHaveBeenCalledWith(modelId, editorId);
 
   db.query.mockResolvedValueOnce({ rows: [] });
   await request(app).get('/api/models/' + modelId).set('Authorization', 'Bearer ' + token).expect(403);
@@ -74,10 +75,10 @@ it('only lets an owner or granted administrator update or delete a model', async
   db.query.mockResolvedValueOnce({ rows: [{ '?column?': 1 }] });
   await request(app).put('/api/models/' + modelId)
     .set('Authorization', 'Bearer ' + token).send({ name: 'Updated' }).expect(200);
-  expect(models.update).toHaveBeenCalledWith(modelId, expect.objectContaining({ name: 'Updated' }));
+  expect(models.update).toHaveBeenCalledWith(modelId, editorId, expect.objectContaining({ name: 'Updated' }));
 
   db.query.mockResolvedValueOnce({ rows: [{ '?column?': 1 }] });
   await request(app).delete('/api/models/' + modelId)
     .set('Authorization', 'Bearer ' + token).expect(200);
-  expect(models.remove).toHaveBeenCalledWith(modelId);
+  expect(models.remove).toHaveBeenCalledWith(modelId, editorId);
 });

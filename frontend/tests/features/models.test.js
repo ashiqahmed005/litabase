@@ -5,6 +5,9 @@ import { ModelsFeature } from '../../js/features/models.js';
 const mocks = vi.hoisted(() => ({
   enter: null,
   items$: null,
+  loadError: null,
+  itemSignal: null,
+  errorSignal: null,
   debounce: null,
   listMount: vi.fn(),
   listDestroy: vi.fn(),
@@ -15,15 +18,19 @@ const mocks = vi.hoisted(() => ({
   remove: vi.fn(),
 }));
 
-vi.mock('../../js/framework/signal.js', () => ({
-  signal: initial => {
+vi.mock('../../js/framework/signal.js', () => {
+  let signalCount = 0;
+  return { signal: initial => {
     let value = initial;
-    return {
+    const key = signalCount++ === 0 ? 'items$' : 'loadError';
+    const signal = {
       get: () => value,
-      set: next => { value = next; mocks.items$ = next; },
+      set: next => { value = next; mocks[key] = next; },
     };
-  },
-}));
+    mocks[signalCount === 1 ? 'itemSignal' : 'errorSignal'] = signal;
+    return signal;
+  } };
+});
 vi.mock('../../js/core/router.js', () => ({ Router: { onEnter: (_page, fn) => { mocks.enter = fn; } } }));
 vi.mock('../../js/core/store.js', () => ({ Store: { getUser: () => ({ id: 'editor-1', role: 'editor' }) } }));
 vi.mock('../../js/ui/toast.js', () => ({ Toast: { error: mocks.toastError, success: mocks.toastSuccess } }));
@@ -60,6 +67,9 @@ describe('ModelsFeature', () => {
   beforeEach(() => {
     document.body.innerHTML = '<input id="models-search"><div id="models-list"></div>';
     mocks.items$ = null;
+    mocks.loadError = null;
+    mocks.itemSignal.set(null);
+    mocks.errorSignal.set(null);
     mocks.enter = null;
     mocks.debounce = null;
     mocks.listMount.mockClear();
@@ -115,5 +125,49 @@ describe('ModelsFeature', () => {
     await onConfirm();
     expect(mocks.remove).toHaveBeenCalledWith('model-1');
     expect(mocks.toastSuccess).toHaveBeenCalledWith('Data model deleted');
+  });
+
+  it('ignores an older list response that resolves after a newer refresh', async () => {
+    let resolveOlder;
+    let resolveNewer;
+    mocks.list
+      .mockImplementationOnce(() => new Promise(resolve => { resolveOlder = resolve; }))
+      .mockImplementationOnce(() => new Promise(resolve => { resolveNewer = resolve; }));
+
+    const older = mocks.enter();
+    const newer = mocks.enter();
+    resolveNewer([models[1]]);
+    await newer;
+    resolveOlder([models[0]]);
+    await older;
+
+    expect(mocks.itemSignal.get()).toEqual([models[1]]);
+  });
+
+  it('applies the current search after a pending list request completes', async () => {
+    let resolveList;
+    mocks.list.mockImplementation(() => new Promise(resolve => { resolveList = resolve; }));
+    const loading = mocks.enter();
+    const input = document.getElementById('models-search');
+    input.value = 'revenue';
+    input.dispatchEvent(new Event('input'));
+    mocks.debounce();
+
+    resolveList(models);
+    await loading;
+    expect(mocks.itemSignal.get()).toEqual([models[0]]);
+  });
+
+  it('shows a persistent error and offers a retry after the first load fails', async () => {
+    mocks.list.mockRejectedValueOnce(new Error('offline'));
+    await mocks.enter();
+    expect(mocks.errorSignal.get()).toBe('Could not load data models. Try again.');
+    expect(mocks.itemSignal.get()).toEqual([]);
+
+    const { props } = mocks.listMount.mock.calls.at(-1)[0];
+    mocks.list.mockResolvedValueOnce(models);
+    await props.onRetry();
+    expect(mocks.errorSignal.get()).toBeNull();
+    expect(mocks.itemSignal.get()).toEqual(models);
   });
 });

@@ -407,7 +407,12 @@ function _initEditor() {
 
 let activeQuery = null;
 let _historyRequest = 0;
-let _modelOpenRequest = 0;
+let _editorOpenRequest = 0;
+
+function _beginEditorOpen() {
+  activeQuery?.abort();
+  return ++_editorOpenRequest;
+}
 
 function _historyItem(event) {
   const date = event.timestamp ? new Date(event.timestamp) : null;
@@ -539,7 +544,7 @@ function _clearResults() {
   _lastResult = null;
   document.getElementById('results-section')?.classList.add('hidden');
   document.getElementById('results-table-wrap')?.replaceChildren();
-  document.getElementById('results-chart-wrap')?.replaceChildren();
+  Charts.clearEditorChart();
   const count = document.getElementById('results-count');
   if (count) count.textContent = '';
   const execTime = document.getElementById('exec-time');
@@ -608,11 +613,16 @@ function _openSaveModelModal() {
   const connectionId = document.getElementById('connection-select').value;
   if (!connectionId) return Toast.error('Select a connection');
   Modal.open('Save as Data Model', _saveModelFormEl());
-  document.getElementById('save-model-confirm-btn').addEventListener('click', async () => {
+  const confirmButton = document.getElementById('save-model-confirm-btn');
+  let saveInFlight = false;
+  confirmButton.addEventListener('click', async () => {
+    if (saveInFlight) return;
     const name = document.getElementById('save-model-name').value.trim();
     if (!name) return Toast.error('Enter a name');
     const fields = [...new Set(document.getElementById('save-model-fields').value
       .split(',').map(value => value.trim()).filter(Boolean))];
+    saveInFlight = true;
+    confirmButton.disabled = true;
     try {
       const model = await ModelService.create({
         name,
@@ -622,9 +632,15 @@ function _openSaveModelModal() {
         fields,
       });
       Toast.success('Data model saved!');
-      Modal.close();
+      if (Modal.owns(confirmButton)) Modal.close();
       Events.emit('model:saved', model);
-    } catch(err) { Toast.error(err.message); }
+    } catch(err) {
+      Toast.error(err.message);
+      if (Modal.owns(confirmButton)) {
+        saveInFlight = false;
+        confirmButton.disabled = false;
+      }
+    }
   });
 }
 
@@ -656,12 +672,16 @@ export const EditorFeature = {
 
     // Open a saved query — emitted by QueriesFeature (no circular import needed).
     Events.on('query:open', async ({ id }) => {
+      const request = _beginEditorOpen();
       try {
         const q = await QueryService.get(id);
+        if (request !== _editorOpenRequest) return;
         Router.navigate('editor');
         // Wait for the next paint — CodeMirror requires its container to be
         // visible and laid out before accepting dispatch calls.
         requestAnimationFrame(() => {
+          if (request !== _editorOpenRequest) return;
+          activeQuery?.abort();
           _clearQueryParameters();
           EditorFeature.setSql(q.sql_text);
           const sel = document.getElementById('connection-select');
@@ -670,13 +690,18 @@ export const EditorFeature = {
             _refreshAutocompleteSchema(sel.value);
           }
         });
-      } catch(err) { Toast.error(err.message); }
+      } catch(err) {
+        if (request === _editorOpenRequest) Toast.error(err.message);
+      }
     });
 
     Events.on('query:open-sql', ({ sql, connectionId, run = false }) => {
+      const request = _beginEditorOpen();
       Router.navigate('editor');
       requestAnimationFrame(async () => {
         await _editorEntryPromise;
+        if (request !== _editorOpenRequest) return;
+        activeQuery?.abort();
         if (connectionId) {
           document.getElementById('connection-select').value = String(connectionId);
           _refreshAutocompleteSchema(String(connectionId));
@@ -688,14 +713,15 @@ export const EditorFeature = {
     });
 
     Events.on('model:open', async ({ id }) => {
-      const request = ++_modelOpenRequest;
+      const request = _beginEditorOpen();
       try {
         const model = await ModelService.get(id);
-        if (request !== _modelOpenRequest) return;
+        if (request !== _editorOpenRequest) return;
         Router.navigate('editor');
         requestAnimationFrame(async () => {
           await _editorEntryPromise;
-          if (request !== _modelOpenRequest) return;
+          if (request !== _editorOpenRequest) return;
+          activeQuery?.abort();
           _tableContext = null;
           _renderTableSuggestions();
           _clearQueryParameters();
@@ -708,16 +734,19 @@ export const EditorFeature = {
           }
         });
       } catch(err) {
-        if (request === _modelOpenRequest) Toast.error(err.message);
+        if (request === _editorOpenRequest) Toast.error(err.message);
       }
     });
 
     Events.on('connection:table-open', async ({ connection, table }) => {
+      const request = _beginEditorOpen();
       _tableContext = { connection, table };
       Router.navigate('editor');
       await _loadConnectionsIntoSelect();
+      if (request !== _editorOpenRequest) return;
 
       requestAnimationFrame(async () => {
+        if (request !== _editorOpenRequest) return;
         const sel = document.getElementById('connection-select');
         if (connection?.id) {
           sel.value = connection.id;
