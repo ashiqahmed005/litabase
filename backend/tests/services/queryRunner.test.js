@@ -4,12 +4,14 @@
 
 const mockPgCursor = {
   text: '',
+  offset: 0,
   _result: { fields: [] },
   read: jest.fn((count, callback) => {
     mockPgClient.execute(mockPgCursor.text).then(result => {
       const fields = result.fields || [];
-      const rows = result.rows.slice(0, count).map(row => Array.isArray(row)
+      const rows = result.rows.slice(mockPgCursor.offset, mockPgCursor.offset + count).map(row => Array.isArray(row)
         ? row : fields.map(field => row[field.name]));
+      mockPgCursor.offset += rows.length;
       callback(null, rows, { fields });
     }, callback);
   }),
@@ -18,6 +20,7 @@ const mockPgCursor = {
 jest.mock('pg-cursor', () => jest.fn(function Cursor(text, values) {
   mockPgCursor.text = text;
   mockPgCursor.values = values;
+  mockPgCursor.offset = 0;
   return mockPgCursor;
 }));
 
@@ -120,7 +123,7 @@ describe('runQuery — postgres', () => {
       fields: [{name:'id'}], rows: Array.from({length:5001}, (_, id) => ({id})),
     });
     const result = await runQuery(pgConn, 'SELECT id FROM large_table');
-    expect(mockPgCursor.read.mock.calls[0][0]).toBe(5001);
+    expect(mockPgCursor.read.mock.calls[0][0]).toBe(64);
     expect(mockPgCursor.close).toHaveBeenCalled();
     expect(result.rows).toHaveLength(5000);
     expect(result.rowCount).toBe(5000);
@@ -135,6 +138,16 @@ describe('runQuery — postgres', () => {
     expect(result.rows).toHaveLength(5000);
     expect(result.rowCount).toBe(5000);
     expect(result.truncated).toBeUndefined();
+    expect(mockPgCursor.close).toHaveBeenCalled();
+  });
+
+  it('marks PostgreSQL results truncated at the response-byte cap and closes the cursor', async () => {
+    mockPgClient.execute.mockResolvedValue({
+      fields: [{ name: 'payload' }],
+      rows: [{ payload: 'x'.repeat(8 * 1024 * 1024) }],
+    });
+    const result = await runQuery(pgConn, 'SELECT payload');
+    expect(result).toMatchObject({ columns: ['payload'], rows: [], rowCount: 0, truncated: true });
     expect(mockPgCursor.close).toHaveBeenCalled();
   });
 
@@ -248,6 +261,39 @@ describe('runQuery — mysql', () => {
     expect(mockMysqlConn.connection.stream.destroy).not.toHaveBeenCalled();
     expect(mockMysqlConn.end).toHaveBeenCalled();
   });
+
+  it('marks MySQL results truncated at the response-byte cap and destroys the stream', async () => {
+    mockMysqlConn.execute.mockResolvedValue([
+      [{ payload: 'x'.repeat(8 * 1024 * 1024) }], [{ name: 'payload' }],
+    ]);
+    const result = await runQuery(mysqlConn, 'SELECT payload');
+    expect(result).toMatchObject({ columns: ['payload'], rows: [], rowCount: 0, truncated: true });
+    expect(mockMysqlConn.connection.stream.destroy).toHaveBeenCalled();
+  });
+});
+
+describe('runQuery — concurrent result byte limits', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it('applies each driver byte budget independently under concurrent queries', async () => {
+    mockPgClient.execute.mockResolvedValue({
+      fields: [{ name: 'payload' }],
+      rows: [{ payload: 'p'.repeat(8 * 1024 * 1024) }],
+    });
+    mockMysqlConn.execute.mockResolvedValue([
+      [{ payload: 'm'.repeat(8 * 1024 * 1024) }], [{ name: 'payload' }],
+    ]);
+
+    const [postgres, mysql] = await Promise.all([
+      runQuery(pgConn, 'SELECT payload FROM pg_source'),
+      runQuery(mysqlConn, 'SELECT payload FROM mysql_source'),
+    ]);
+
+    expect(postgres).toMatchObject({ rows: [], rowCount: 0, truncated: true });
+    expect(mysql).toMatchObject({ rows: [], rowCount: 0, truncated: true });
+    expect(mockPgCursor.close).toHaveBeenCalled();
+    expect(mockMysqlConn.connection.stream.destroy).toHaveBeenCalled();
+  });
 });
 
 // ─── Unsupported type ────────────────────────────────────────────────────────
@@ -336,7 +382,7 @@ describe('listSchema', () => {
       ] },
     ], incomplete: false });
     expect(mockPgClient.execute.mock.calls[0][0]).toContain('information_schema.columns');
-    expect(mockPgCursor.read.mock.calls[0][0]).toBe(25001);
+    expect(mockPgCursor.read.mock.calls[0][0]).toBe(64);
   });
 
   it('groups MySQL metadata rows', async () => {
