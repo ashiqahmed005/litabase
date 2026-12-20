@@ -1,12 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const post = vi.hoisted(() => vi.fn());
-vi.mock('../../js/core/http.js', () => ({ Http: { post } }));
+const get = vi.hoisted(() => vi.fn());
+vi.mock('../../js/core/http.js', () => ({ Http: { get, post } }));
 
 import { QueryService } from '../../js/services/query.service.js';
 
 describe('QueryService parameter payloads', () => {
-  beforeEach(() => post.mockReset());
+  beforeEach(() => { get.mockReset(); post.mockReset(); });
+
+  it('requests the current user query history endpoint', () => {
+    QueryService.history();
+    expect(get).toHaveBeenCalledWith('/queries/history');
+  });
 
   it('preserves the existing ad-hoc run request when no parameters are provided', () => {
     const signal = new AbortController().signal;

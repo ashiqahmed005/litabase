@@ -3,7 +3,7 @@ jest.mock('../../src/repositories/connectionRepository');
 jest.mock('../../src/services/queryRunner');
 jest.mock('../../src/services/queryResultCache', () => jest.requireActual('../../src/services/queryResultCache'));
 jest.mock('../../src/repositories/publicationRepository', () => ({ resolve: jest.fn() }));
-jest.mock('../../src/repositories/adminRepository', () => ({ recordEvent: jest.fn() }));
+jest.mock('../../src/repositories/adminRepository', () => ({ recordEvent: jest.fn(), queryHistory: jest.fn() }));
 
 const queryRepo    = require('../../src/repositories/queryRepository');
 const connRepo     = require('../../src/repositories/connectionRepository');
@@ -18,6 +18,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   queryResultCache.clear();
   adminRepo.recordEvent.mockResolvedValue(undefined);
+  adminRepo.queryHistory.mockResolvedValue([]);
 });
 
 function makeRes() {
@@ -36,6 +37,44 @@ describe('list()', () => {
     const res = makeRes();
     await ctrl.list({}, res);
     expect(res.json).toHaveBeenCalledWith([q]);
+  });
+});
+
+describe('history()', () => {
+  it('returns only safe metadata for the authenticated actor history', async () => {
+    adminRepo.queryHistory.mockResolvedValue([{
+      id: '8', action: 'query.run.saved', happened_at: new Date('2026-12-20T08:30:00.000Z'),
+      detail: '{"outcome":"success","duration_ms":12,"row_count":0,"sql_text":"must not leak"}',
+    }, {
+      id: '7', action: 'query.run.adhoc', happened_at: new Date('2026-12-20T08:29:00.000Z'),
+      detail: '{"outcome":"failure","duration_ms":31,"error":"secret source details"}',
+    }]);
+    const res = makeRes();
+
+    await ctrl.history({ user: { id: 'u1' } }, res);
+
+    expect(adminRepo.queryHistory).toHaveBeenCalledWith('u1');
+    expect(res.json).toHaveBeenCalledWith({ items: [
+      { id: '8', type: 'saved', timestamp: expect.any(Date), outcome: 'success', durationMs: 12, rowCount: 0 },
+      { id: '7', type: 'ad-hoc', timestamp: expect.any(Date), outcome: 'failure', durationMs: 31, rowCount: null },
+    ] });
+    expect(JSON.stringify(res.json.mock.calls)).not.toMatch(/must not leak|secret source details|sql_text|error/);
+  });
+
+  it('handles malformed legacy audit details without returning their contents', async () => {
+    adminRepo.queryHistory.mockResolvedValue([{
+      id: '8', action: 'query.run.adhoc', happened_at: '2026-12-20T08:30:00.000Z',
+      detail: 'raw database error text',
+    }]);
+    const res = makeRes();
+
+    await ctrl.history({ user: { id: 'u1' } }, res);
+
+    expect(res.json).toHaveBeenCalledWith({ items: [{
+      id: '8', type: 'ad-hoc', timestamp: '2026-12-20T08:30:00.000Z',
+      outcome: 'failure', durationMs: null, rowCount: null,
+    }] });
+    expect(JSON.stringify(res.json.mock.calls)).not.toContain('raw database error text');
   });
 });
 

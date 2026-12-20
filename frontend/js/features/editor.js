@@ -373,6 +373,42 @@ function _initEditor() {
 }
 
 let activeQuery = null;
+let _historyRequest = 0;
+
+function _historyItem(event) {
+  const date = event.timestamp ? new Date(event.timestamp) : null;
+  const validDate = date && !Number.isNaN(date.getTime());
+  const details = [
+    event.durationMs == null ? null : `${event.durationMs} ms`,
+    event.rowCount == null ? null : `${event.rowCount} rows`,
+  ].filter(Boolean);
+  return h('li', { class: 'query-history-item' },
+    h('time', { datetime: validDate ? date.toISOString() : null }, validDate ? date.toLocaleString() : 'Time unavailable'),
+    h('span', {}, event.type === 'saved' ? 'Saved query' : 'Ad hoc'),
+    h('strong', { class: event.outcome === 'success' ? 'query-history-success' : 'query-history-failure' },
+      event.outcome === 'success' ? 'Succeeded' : 'Failed'),
+    details.length ? h('span', {}, details.join(' · ')) : null,
+  );
+}
+
+async function _loadQueryHistory() {
+  const status = document.getElementById('query-history-status');
+  const list = document.getElementById('query-history-list');
+  const request = ++_historyRequest;
+  status.textContent = 'Loading recent runs…';
+  list.replaceChildren();
+  try {
+    const response = await QueryService.history();
+    if (request !== _historyRequest) return;
+    const items = Array.isArray(response.items) ? response.items : [];
+    status.textContent = items.length ? `Showing ${items.length} of up to 50 recent runs.` : 'No query runs yet.';
+    list.replaceChildren(...items.map(_historyItem));
+  } catch {
+    if (request !== _historyRequest) return;
+    status.textContent = 'Could not load query history. Try again.';
+  }
+}
+
 async function _run() {
   const sqlText      = EditorFeature.getSql();
   const connectionId = document.getElementById('connection-select').value;
@@ -400,6 +436,9 @@ async function _run() {
     Toast.error(err.message);
     document.getElementById('results-section').classList.add('hidden');
   } finally {
+    if (!document.getElementById('query-history-panel').classList.contains('hidden')) {
+      _loadQueryHistory();
+    }
     if (current === activeQuery) {
       activeQuery = null;
       btn.textContent = 'Run Query';
@@ -618,6 +657,13 @@ export const EditorFeature = {
       else _run();
     });
     document.getElementById('save-query-btn').addEventListener('click', _openSaveModal);
+    document.getElementById('query-history-toggle').addEventListener('click', event => {
+      const panel = document.getElementById('query-history-panel');
+      const open = !panel.classList.toggle('hidden');
+      event.currentTarget.setAttribute('aria-expanded', String(open));
+      if (open) _loadQueryHistory();
+    });
+    document.getElementById('query-history-refresh').addEventListener('click', _loadQueryHistory);
     document.getElementById('export-csv-btn').addEventListener('click', () => {
       if (!_lastResult) return Toast.error('No data to export');
       Utils.exportCsv(_lastResult.columns, _lastResult.rows);

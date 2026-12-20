@@ -18,6 +18,7 @@ router.use(require('../services/execution').bindRequest);
 // /run must be declared before /:id to prevent Express matching "run" as an id param
 router.post('/run', author, queryRunLimiter, validate(schemas.queryRun), checkSource,    asyncHandler(ctrl.runAdHoc));
 
+router.get('/history', asyncHandler(ctrl.history));
 router.get('/', author, asyncHandler(ctrl.list));
 router.get('/:id', author, checkQuery, asyncHandler(ctrl.findOne));
 router.post('/',         requireRole('admin', 'editor'), validate(schemas.queryCreate), checkSource, asyncHandler(ctrl.create));

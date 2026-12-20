@@ -3,6 +3,7 @@ import { Http } from '../core/http.js';
 
 export const QueryService = {
   list:     ()             => Http.get('/queries'),
+  history:  ()             => Http.get('/queries/history'),
   get:      (id)           => Http.get(`/queries/${id}`),
   run:      (connId, sql, signal, parameters) => Http.post('/queries/run', {
     connection_id: connId, sql, ...(parameters === undefined ? {} : { parameters }),
