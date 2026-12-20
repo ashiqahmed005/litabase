@@ -199,6 +199,107 @@ describe('generateSelect()', () => {
     expect(sql).toContain('ORDER BY "sum_revenue" DESC');
   });
 
+  it('compiles a calculated metric from selected numeric aggregates and allows sorting by it', () => {
+    const result = generateSelect({
+      connectionType: 'postgres', tableName: 'orders',
+      columns: [
+        { name: 'status', normalized_type: 'string' },
+        { name: 'revenue', normalized_type: 'number' },
+        { name: 'cost', normalized_type: 'number' },
+      ],
+      state: {
+        selectedColumns: ['status'],
+        aggregates: [
+          { fn: 'SUM', col: 'revenue', metricRef: 'agg_1' },
+          { fn: 'SUM', col: 'cost', metricRef: 'agg_2' },
+        ],
+        calculatedMetrics: [{ alias: 'margin_rate', expression: '(agg_1 - agg_2) / agg_1' }],
+        orderBy: [{ col: 'margin_rate', dir: 'desc' }],
+        limit: '10',
+      },
+    });
+    expect(result.errors).toEqual([]);
+    expect(result.sql).toContain('AS "margin_rate"');
+    expect(result.sql).toContain('CASE WHEN (SUM("revenue")) = 0 THEN NULL');
+    expect(result.sql).toContain('ORDER BY "margin_rate" DESC');
+    expect(result.sql).toContain('GROUP BY "status"');
+  });
+
+  it('quotes calculated metric aliases per source dialect', () => {
+    const state = {
+      aggregates: [{ fn: 'COUNT', col: '*', metricRef: 'agg_1' }],
+      calculatedMetrics: [{ alias: 'TotalCount', expression: 'agg_1 * 2' }],
+      orderBy: [{ col: 'TotalCount', dir: 'asc' }], limit: '10',
+    };
+    const mysql = generateSelect({ connectionType: 'mysql', tableName: 'orders', columns: [], state }).sql;
+    const sqlite = generateSelect({ connectionType: 'sqlite', tableName: 'orders', columns: [], state }).sql;
+    const clickhouse = generateSelect({ connectionType: 'clickhouse', tableName: 'orders', columns: [], state }).sql;
+    expect(mysql).toContain('AS `TotalCount`');
+    expect(mysql).toContain('ORDER BY `TotalCount` ASC');
+    expect(sqlite).toContain('AS "TotalCount"');
+    expect(clickhouse).toContain('AS "TotalCount"');
+  });
+
+  it('uses qualified joined aggregate expressions inside a calculated metric', () => {
+    const result = generateSelect({
+      connectionType: 'sqlite', tableName: 'orders',
+      columns: [{ name: 'id' }, { name: 'amount', normalized_type: 'number' }],
+      state: {
+        join: {
+          type: 'LEFT', tableName: 'items', leftColumn: 'base:id', rightColumn: 'joined:order_id',
+          columns: [{ name: 'order_id' }, { name: 'price', normalized_type: 'number' }],
+        },
+        aggregates: [
+          { fn: 'SUM', col: 'base:amount', metricRef: 'agg_1' },
+          { fn: 'SUM', col: 'joined:price', metricRef: 'agg_2' },
+        ],
+        calculatedMetrics: [{ alias: 'average_ratio', expression: 'agg_1 / agg_2' }],
+        limit: '5',
+      },
+    });
+    expect(result.errors).toEqual([]);
+    expect(result.sql).toContain('SUM("base"."amount")');
+    expect(result.sql).toContain('SUM("joined"."price")');
+    expect(result.sql).toContain('AS "average_ratio"');
+  });
+
+  it.each([
+    [{ alias: 'bad-name', expression: 'agg_1' }, 'alias of 1–63'],
+    [{ alias: 'sum_amount', expression: 'agg_1' }, 'alias conflicts'],
+    [{ alias: 'margin', expression: 'agg_9 / agg_1' }, 'Unknown aggregate reference: agg_9.'],
+    [{ alias: 'margin', expression: 'agg_1 / agg_2' }, 'not numeric'],
+    [{ alias: 'margin', expression: 'agg_1; DROP TABLE orders' }, 'Use aggregate references'],
+    [{ alias: 'margin', expression: 'agg_1' }, 'alias conflicts'],
+  ])('blocks invalid calculated metrics before query execution: %j', (metric, message) => {
+    const result = generateSelect({
+      connectionType: 'postgres', tableName: 'orders',
+      columns: [
+        { name: 'sum_amount', normalized_type: 'number' },
+        { name: 'amount', normalized_type: 'number' },
+        { name: 'description', normalized_type: 'string' },
+      ],
+      state: {
+        selectedColumns: metric.alias === 'margin' && metric.expression === 'agg_1' ? ['margin'] : [],
+        aggregates: [
+          { fn: 'SUM', col: 'amount', metricRef: 'agg_1' },
+          { fn: 'MAX', col: 'description', metricRef: 'agg_2' },
+        ],
+        calculatedMetrics: [metric], limit: '10',
+      },
+    });
+    expect(result.sql).toBe('');
+    expect(result.errors.some(error => error.includes(message))).toBe(true);
+  });
+
+  it('rejects calculated metrics when no aggregate is available', () => {
+    const result = generateSelect({
+      connectionType: 'postgres', tableName: 'orders', columns: COLS,
+      state: { calculatedMetrics: [{ alias: 'metric', expression: '1 + 2' }], limit: '10' },
+    });
+    expect(result.sql).toBe('');
+    expect(result.errors).toContain('Calculated metric metric: add an aggregate first.');
+  });
+
   it('qualifies joined column sorts while leaving aggregate aliases unqualified', () => {
     const { sql } = generateSelect({
       connectionType: 'postgres', tableName: 'orders', columns: COLS,

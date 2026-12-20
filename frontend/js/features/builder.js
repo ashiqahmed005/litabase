@@ -15,6 +15,7 @@ let _connections = [];
 let _tables = [];
 let _columns = [];
 let _tableContext = null; // { connection, table }
+let _nextAggregateRef = 1;
 
 const _state = {
   columns: new Set(),      // selected column names; empty = *
@@ -22,6 +23,7 @@ const _state = {
   conjunction: 'AND',
   filters: [],             // { col, op, value }
   aggregates: [],          // { fn, col }  — col may be '*'
+  calculatedMetrics: [],   // { alias, expression } over stable aggregate references
   having: [],              // { fn, col, op, value }
   join: null,              // one optional join
   groupBy: new Set(),      // column names
@@ -73,6 +75,19 @@ function _aggregateSortAlias(aggregate) {
     return { ...current, col: column === '*' ? '*' : { name: column } };
   }));
   return aliases[index];
+}
+
+function _ensureAggregateRef(aggregate) {
+  const used = new Set(_state.aggregates.filter(item => item !== aggregate).map(item => item.metricRef));
+  if (!/^agg_[1-9]\d*$/.test(aggregate.metricRef || '') || used.has(aggregate.metricRef)) {
+    while (used.has(`agg_${_nextAggregateRef}`)) _nextAggregateRef += 1;
+    aggregate.metricRef = `agg_${_nextAggregateRef++}`;
+  }
+  return aggregate.metricRef;
+}
+
+function _refreshSortRows() {
+  if (_state.orderBy.length) _els.resetSortRows?.();
 }
 
 function _isJoinedColumn(column) {
@@ -127,6 +142,7 @@ function _generate() {
       conjunction: _state.conjunction,
       filters: _state.filters,
       aggregates: _state.aggregates,
+      calculatedMetrics: _state.calculatedMetrics,
       having: _state.having,
       join: _state.join,
       groupBy: [..._state.groupBy],
@@ -450,12 +466,15 @@ function _renderGroupCard() {
   const box = _els.groupBox;
   box.replaceChildren();
   if (!_tableContext) return;
+  if (!_state.aggregates.length) _state.aggregates.push({ fn: 'COUNT', col: '*' });
 
   const rowsBox = h('div', { class: 'builder-rows' });
   const havingRefreshers = new Set();
   const refreshHaving = () => havingRefreshers.forEach(refresh => refresh());
+  let refreshMetricReferences = () => {};
   const addAggRow = (a = { fn: 'COUNT', col: (_state.join && _columns[0]?.name ? `base:${_columns[0].name}` : _columns[0]?.name) || '*' }) => {
     if (!_state.aggregates.includes(a)) _state.aggregates.push(a);
+    _ensureAggregateRef(a);
     const colSel = h('select', { class: 'select select-sm' });
     const rebuildCols = () => {
       _columnOptions(colSel, { includeAll: a.fn === 'COUNT' });
@@ -472,6 +491,8 @@ function _renderGroupCard() {
       _updateAggregateReferences(fromFn, fromCol, a.fn, a.col);
       _retargetAggregateSortAliases(previousAliases);
       refreshHaving();
+      refreshMetricReferences();
+      _refreshSortRows();
       _updatePreview();
     });
     const fnSel = h('select', { class: 'select select-sm' },
@@ -487,6 +508,8 @@ function _renderGroupCard() {
       _updateAggregateReferences(fromFn, fromCol, a.fn, a.col);
       _retargetAggregateSortAliases(previousAliases);
       refreshHaving();
+      refreshMetricReferences();
+      _refreshSortRows();
       _updatePreview();
     });
 
@@ -498,7 +521,7 @@ function _renderGroupCard() {
           const previousAliases = _captureAggregateSortAliases();
           _state.aggregates = _state.aggregates.filter(x => x !== a);
           _retargetAggregateSortAliases(previousAliases);
-          row.remove(); refreshHaving(); _updatePreview();
+          row.remove(); refreshHaving(); refreshMetricReferences(); _refreshSortRows(); _updatePreview();
         },
       }, '✕'),
     );
@@ -521,8 +544,9 @@ function _renderGroupCard() {
   box.appendChild(rowsBox);
   box.appendChild(h('button', {
     type: 'button', class: 'btn btn-sm btn-secondary',
-    onClick: () => { addAggRow(); refreshHaving(); _updatePreview(); },
+    onClick: () => { addAggRow(); refreshHaving(); refreshMetricReferences(); _refreshSortRows(); _updatePreview(); },
   }, '+ Add aggregate'));
+  _state.aggregates.forEach(addAggRow);
   const havingRows = h('div', { class: 'builder-rows' });
   const addHaving = (existingFilter = null) => {
     const aggregate = _state.aggregates[0];
@@ -565,11 +589,74 @@ function _renderGroupCard() {
   box.appendChild(havingRows);
   box.appendChild(h('button', { type: 'button', class: 'btn btn-sm btn-secondary', onClick: () => addHaving() }, '+ Add HAVING filter'));
   _state.having.forEach(addHaving);
-  _state.aggregates.forEach(addAggRow);
+  const metricRows = h('div', { class: 'builder-rows' });
+  const metricReferences = h('div', { class: 'builder-metric-references' });
+  refreshMetricReferences = () => {
+    const references = _state.aggregates.map(aggregate => {
+      const column = typeof aggregate.col === 'string'
+        ? aggregate.col.replace(/^(base|joined):/, '')
+        : aggregate.col?.name || '*';
+      return `${_ensureAggregateRef(aggregate)} = ${aggregate.fn}(${column})`;
+    });
+    metricReferences.replaceChildren(h('span', { class: 'builder-hint' },
+      references.length ? `Formula references: ${references.join(' · ')}` : 'Add an aggregate to use in a formula.'));
+  };
+  const nextMetricAlias = () => {
+    let number = 1;
+    while (_state.calculatedMetrics.some(metric => String(metric.alias).toLowerCase() === `metric_${number}`)) number += 1;
+    return `metric_${number}`;
+  };
+  const addMetricRow = (existingMetric = null) => {
+    const metric = existingMetric || { alias: nextMetricAlias(), expression: '' };
+    if (!existingMetric) _state.calculatedMetrics.push(metric);
+    const nameInput = h('input', {
+      class: 'form-input', 'aria-label': 'Calculated metric name', placeholder: 'metric_name',
+      maxlength: '63', autocomplete: 'off',
+    });
+    nameInput.value = metric.alias || '';
+    nameInput.addEventListener('input', () => {
+      const previousAlias = metric.alias;
+      metric.alias = nameInput.value.trim();
+      if (previousAlias !== metric.alias) {
+        _state.orderBy.forEach(order => { if (order.col === previousAlias) order.col = metric.alias; });
+        _refreshSortRows();
+      }
+      _updatePreview();
+    });
+    const expressionInput = h('input', {
+      class: 'form-input builder-value-input builder-metric-formula',
+      'aria-label': 'Calculated metric formula', placeholder: 'agg_1 / agg_2', autocomplete: 'off', spellcheck: 'false',
+    });
+    expressionInput.value = metric.expression || '';
+    expressionInput.addEventListener('input', () => { metric.expression = expressionInput.value; _updatePreview(); });
+    const row = h('div', { class: 'builder-row builder-metric-row' },
+      nameInput,
+      expressionInput,
+      h('button', {
+        type: 'button', class: 'builder-row-remove', 'aria-label': 'Remove calculated metric',
+        onClick: () => {
+          _state.calculatedMetrics = _state.calculatedMetrics.filter(item => item !== metric);
+          _state.orderBy = _state.orderBy.filter(order => order.col !== metric.alias);
+          row.remove(); _refreshSortRows(); _updatePreview();
+        },
+      }, '✕'),
+    );
+    metricRows.appendChild(row);
+  };
+  box.appendChild(h('div', { class: 'builder-subtitle' }, 'Calculated metrics'));
+  box.appendChild(metricRows);
+  box.appendChild(h('button', {
+    type: 'button', class: 'btn btn-sm btn-secondary',
+    onClick: () => { addMetricRow(); refreshMetricReferences(); _refreshSortRows(); _updatePreview(); },
+  }, '+ Add calculated metric'));
+  box.appendChild(h('div', { class: 'builder-hint' },
+    'Use aggregate references with +, -, *, /, and parentheses. The generated query SQL can be saved and reused on dashboards.'));
+  box.appendChild(metricReferences);
+  _state.calculatedMetrics.forEach(addMetricRow);
+  refreshMetricReferences();
   box.appendChild(h('div', { class: 'builder-subtitle' }, 'Group by (blank = group by selected columns when aggregating)'));
   box.appendChild(groupChips);
 
-  if (!_state.aggregates.length) addAggRow({ fn: 'COUNT', col: '*' });
   return box;
 }
 
@@ -589,6 +676,9 @@ function _renderSortCard() {
       _state.aggregates.forEach(a => {
         const alias = _aggregateSortAlias(a);
         colSel.appendChild(h('option', { value: alias }, `↩ ${alias}`));
+      });
+      _state.calculatedMetrics.forEach(metric => {
+        if (metric.alias) colSel.appendChild(h('option', { value: metric.alias }, `↩ ${metric.alias}`));
       });
       colSel.value = order.col;
     };
@@ -638,27 +728,31 @@ function _resetTableDependentState() {
   _state.groupBy.clear();
   _state.filters = [];
   _state.aggregates = [];
+  _state.calculatedMetrics = [];
   _state.having = [];
   _state.join = null;
   _state.orderBy = [];
+  _nextAggregateRef = 1;
 }
 
 function _updatePreview() {
-  const { sql, notes } = _generate();
+  const { sql, notes, errors = [] } = _generate();
   const pre = _els.preview;
   if (!pre) return;
   pre.replaceChildren();
   notes.forEach(n => pre.appendChild(h('div', { class: 'builder-note' }, n)));
+  errors.forEach(error => pre.appendChild(h('div', { class: 'builder-error', role: 'alert' }, error)));
   if (sql) pre.appendChild(h('code', {}, sql));
+  else if (errors.length) pre.appendChild(h('span', { class: 'builder-hint' }, 'Fix the calculated metric errors to enable Run and Copy.'));
   else pre.appendChild(h('span', { class: 'builder-hint' }, 'Configure the query to see SQL.'));
-  document.getElementById('builder-run-btn').disabled = !sql;
-  document.getElementById('builder-copy-btn').disabled = !sql;
+  document.getElementById('builder-run-btn').disabled = !sql || errors.length > 0;
+  document.getElementById('builder-copy-btn').disabled = !sql || errors.length > 0;
 }
 
 // ── Actions ───────────────────────────────────────────────────────────────────
 function _runInEditor() {
-  const { sql } = _generate();
-  if (!sql || !_tableContext) return;
+  const { sql, errors = [] } = _generate();
+  if (!sql || errors.length || !_tableContext) return;
   Events.emit('query:open-sql', {
     sql,
     connectionId: _tableContext.connection.id,
@@ -667,8 +761,8 @@ function _runInEditor() {
 }
 
 async function _copySql() {
-  const { sql } = _generate();
-  if (!sql) return;
+  const { sql, errors = [] } = _generate();
+  if (!sql || errors.length) return;
   try { await navigator.clipboard.writeText(sql); Toast.success('SQL copied'); }
   catch { Toast.error('Could not copy to clipboard'); }
 }

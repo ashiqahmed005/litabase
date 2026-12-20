@@ -2,6 +2,7 @@
 // Dialect-aware SELECT generation for the visual query builder.
 // No DOM/service imports — pure functions so it is unit-testable.
 // Quoting rules mirror the ones used across the frontend (editor.js).
+import { collectMetricReferences, compileMetricExpression, parseMetricExpression } from './metricExpression.js';
 
 export function quoteIdentifier(type, name) {
   if (type === 'mysql') return `\`${String(name).replace(/`/g, '``')}\``;
@@ -123,6 +124,7 @@ function _columnName(column) {
 export function generateSelect({ connectionType, schema, tableName, columns = [], state }) {
   const type = connectionType || 'postgres';
   const notes = [];
+  const errors = [];
   const known = new Set(columns.map(c => c.name));
   const requestedJoin = state.join?.tableName ? state.join : null;
   const join = requestedJoin?.leftColumn && requestedJoin?.rightColumn ? requestedJoin : null;
@@ -143,7 +145,7 @@ export function generateSelect({ connectionType, schema, tableName, columns = []
   };
 
   const table = { schema, name: tableName };
-  if (!tableName) return { sql: '', notes: ['Pick a connection and table to start building.'] };
+  if (!tableName) return { sql: '', notes: ['Pick a connection and table to start building.'], errors };
 
   const selectedColumns = state.selectedColumns || [];
   const selectCols = selectedColumns.length
@@ -152,8 +154,13 @@ export function generateSelect({ connectionType, schema, tableName, columns = []
 
   const validAggregates = (state.aggregates || [])
     .filter(a => {
+      const fn = String(a.fn || '').toUpperCase();
+      if (!['COUNT', 'SUM', 'AVG', 'MIN', 'MAX'].includes(fn)) {
+        notes.push(`-- skipped unsupported aggregate ${a.fn}`);
+        return false;
+      }
       if (a.col === '*') {
-        if (a.fn !== 'COUNT') { notes.push(`-- skipped ${a.fn}(*) — only COUNT supports all rows`); return false; }
+        if (fn !== 'COUNT') { notes.push(`-- skipped ${fn}(*) — only COUNT supports all rows`); return false; }
         return true;
       }
       const col = columnName(a.col);
@@ -165,22 +172,73 @@ export function generateSelect({ connectionType, schema, tableName, columns = []
     ...aggregate,
     col: aggregate.col === '*' ? '*' : { name: columnName(aggregate.col) },
   })));
-  const usedAliases = new Set(aggregateAliases);
+  const aggregateExpressions = new Map();
+  const numericAggregateRefs = new Set();
   const aggSelects = validAggregates.map((a, index) => {
       const inner = a.col === '*' ? '*' : columnRef(a.col);
       const alias = aggregateAliases[index];
-      return `${a.fn}(${inner}) AS ${quoteIdentifier(type, alias)}`;
+      const fn = String(a.fn).toUpperCase();
+      const expression = `${fn}(${inner})`;
+      const reference = a.metricRef || `agg_${index + 1}`;
+      aggregateExpressions.set(reference, expression);
+      const field = a.col === '*' ? null
+        : (columnSource(a.col) === 'joined' ? (join?.columns || []) : columns)
+          .find(column => column.name === columnName(a.col));
+      if (fn === 'COUNT' || field?.normalized_type === 'number') numericAggregateRefs.add(reference);
+      return `${expression} AS ${quoteIdentifier(type, alias)}`;
     });
 
   const groupCols = (state.groupBy && state.groupBy.length)
     ? state.groupBy
     : ((state.aggregates || []).length ? selectedColumns : []);
 
+  const metricDefinitions = state.calculatedMetrics || [];
+  if (metricDefinitions.length > 8) errors.push('Add no more than 8 calculated metrics to one query.');
+  const outputNames = new Set([
+    ...aggregateAliases,
+    ...groupCols.map(column => columnName(column)),
+  ].map(name => String(name).toLowerCase()));
+  const metricAliases = new Set();
+  const metricAliasNames = new Set();
+  const calculatedMetricSelects = [];
+  metricDefinitions.forEach((metric, index) => {
+    const alias = String(metric.alias || '').trim();
+    const formula = String(metric.expression || '');
+    if (!/^[A-Za-z_][A-Za-z0-9_]{0,62}$/.test(alias)) {
+      errors.push(`Calculated metric ${index + 1}: use an alias of 1–63 letters, digits, or underscores, starting with a letter or underscore.`);
+      return;
+    }
+    const foldedAlias = alias.toLowerCase();
+    if (outputNames.has(foldedAlias) || metricAliases.has(foldedAlias)) {
+      errors.push(`Calculated metric ${alias}: alias conflicts with another result column.`);
+      return;
+    }
+    if (!validAggregates.length) {
+      errors.push(`Calculated metric ${alias}: add an aggregate first.`);
+      return;
+    }
+    try {
+      const expression = parseMetricExpression(formula, aggregateExpressions.keys());
+      const references = collectMetricReferences(expression);
+      if (!references.size) throw new Error('Formula must use at least one selected aggregate.');
+      const nonNumeric = [...references].filter(reference => !numericAggregateRefs.has(reference));
+      if (nonNumeric.length) throw new Error(`Only numeric aggregates can be used (${nonNumeric.join(', ')} are not numeric).`);
+      const sqlExpression = compileMetricExpression(expression, aggregateExpressions, type);
+      calculatedMetricSelects.push(`${sqlExpression} AS ${quoteIdentifier(type, alias)}`);
+      metricAliases.add(foldedAlias);
+      metricAliasNames.add(alias);
+    } catch (error) {
+      errors.push(`Calculated metric ${alias}: ${error.message}`);
+    }
+  });
+  if (errors.length) return { sql: '', notes, errors };
+
   const isGrouped = aggSelects.length > 0 || groupCols.length > 0;
 
   const selectItems = [
     ...(isGrouped ? groupCols.map(columnRef) : selectCols),
     ...aggSelects,
+    ...calculatedMetricSelects,
   ];
   if (!selectItems.length) {
     notes.push('-- add columns or an aggregate — nothing to select yet');
@@ -246,6 +304,7 @@ export function generateSelect({ connectionType, schema, tableName, columns = []
   }).filter(Boolean);
   if (havingConditions.length) lines.push(`HAVING ${havingConditions.join(`\n  ${state.havingConjunction === 'OR' ? 'OR' : 'AND'} `)}`);
 
+  const usedAliases = new Set([...aggregateAliases, ...metricAliasNames]);
   const orderItems = (state.orderBy || [])
     .filter(o => (columns.length ? known.has(columnName(o.col)) || usedAliases.has(o.col) || join : true))
     .map(o => `${usedAliases.has(o.col) ? quoteIdentifier(type, o.col) : columnRef(o.col)} ${o.dir === 'desc' ? 'DESC' : 'ASC'}`);
@@ -255,5 +314,5 @@ export function generateSelect({ connectionType, schema, tableName, columns = []
   if (Number.isFinite(limit) && limit > 0) lines.push(`LIMIT ${limit}`);
   else notes.push('-- no LIMIT set — the query may return a lot of rows');
 
-  return { sql: lines.join('\n') + ';', notes };
+  return { sql: lines.join('\n') + ';', notes, errors };
 }
