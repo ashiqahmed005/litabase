@@ -55,6 +55,25 @@ describe('findWithWidgets()', () => {
     // Both dashboard and widget queries are fired
     expect(db.query).toHaveBeenCalledTimes(2);
   });
+
+  it('includes drill-down SQL and connection metadata for an authorized editor', async () => {
+    db.query.mockResolvedValueOnce({ rows: [dash] }).mockResolvedValueOnce({ rows: [widget] });
+
+    await repo.findWithWidgets('d1', { id: 'editor-1', role: 'editor' });
+
+    expect(db.query.mock.calls[1][0]).toContain('q.sql_text, q.connection_id, c.type AS connection_type');
+    expect(db.query.mock.calls[1][1]).toEqual(['d1', 'editor-1']);
+  });
+
+  it('does not expose drill-down SQL or connection metadata to viewers', async () => {
+    db.query.mockResolvedValueOnce({ rows: [dash] }).mockResolvedValueOnce({ rows: [widget] });
+
+    await repo.findWithWidgets('d1', { id: 'viewer-1', role: 'viewer' });
+
+    expect(db.query.mock.calls[1][0]).not.toContain(', q.sql_text');
+    expect(db.query.mock.calls[1][0]).not.toContain('c.type AS connection_type');
+    expect(db.query.mock.calls[1][1]).toEqual(['d1', 'viewer-1']);
+  });
 });
 
 describe('create()', () => {

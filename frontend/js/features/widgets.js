@@ -5,7 +5,6 @@ import { normalizeDashboardFilters } from '../core/dashboardFilters.js';
 import { reviewRevision } from './publication.js';
 import { signal } from '../framework/signal.js';
 import { Store } from '../core/store.js';
-import { Router } from '../core/router.js';
 import { Events } from '../framework/events.js';
 import { Modal } from '../ui/modal.js';
 import { Toast } from '../ui/toast.js';
@@ -86,19 +85,57 @@ function _quoteIdentifier(name, type) {
 
 function _sqlLiteral(value) {
   if (value === null || value === undefined) return 'NULL';
-  const s = String(value);
-  if (/^-?\d+(\.\d+)?$/.test(s.trim())) return s.trim();
-  return `'${s.replace(/'/g, "''")}'`;
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  if (typeof value === 'boolean') return value ? 'TRUE' : 'FALSE';
+  return `'${String(value).replace(/'/g, "''")}'`;
 }
 
-function _drilldownSql(baseSql, xCol, label, dialect = 'postgres') {
+function _dashboardFilterCondition(filter, dialect) {
+  const column = _quoteIdentifier(filter.column, dialect);
+  const values = filter.values || [];
+  const nonNullValues = values.filter(value => value !== null && value !== undefined);
+  const hasNull = nonNullValues.length !== values.length;
+  const literals = nonNullValues.map(_sqlLiteral);
+  const membership = negative => {
+    if (!literals.length) return hasNull ? `${column} IS ${negative ? 'NOT ' : ''}NULL` : null;
+    const comparison = `${column} ${negative ? 'NOT IN' : 'IN'} (${literals.join(', ')})`;
+    if (!hasNull) return comparison;
+    return negative
+      ? `(${comparison} AND ${column} IS NOT NULL)`
+      : `(${comparison} OR ${column} IS NULL)`;
+  };
+
+  switch (filter.op) {
+    case 'eq':
+      if (values.length > 1) return membership(false);
+      return hasNull ? `${column} IS NULL` : `${column} = ${literals[0]}`;
+    case 'ne':
+      if (values.length > 1) return membership(true);
+      return hasNull ? `${column} IS NOT NULL` : `${column} <> ${literals[0]}`;
+    case 'gt': return `${column} > ${literals[0]}`;
+    case 'ge': return `${column} >= ${literals[0]}`;
+    case 'lt': return `${column} < ${literals[0]}`;
+    case 'le': return `${column} <= ${literals[0]}`;
+    case 'like': return `${column} LIKE ${_sqlLiteral(`%${String(values[0] ?? '')}%`)}`;
+    case 'nlike': return `${column} NOT LIKE ${_sqlLiteral(`%${String(values[0] ?? '')}%`)}`;
+    case 'in': return membership(false);
+    case 'notin': return membership(true);
+    default: return null;
+  }
+}
+
+function _drilldownSql(baseSql, xCol, label, dialect = 'postgres', dashboardFilters = []) {
   const base = String(baseSql || '').replace(/;\s*$/, '').trim();
   if (!base) return null;
-  const quotedCol = _quoteIdentifier(xCol, dialect);
-  return `SELECT *\nFROM (\n${base.split('\n').map(l => '  ' + l).join('\n')}\n) AS drilldown_source\nWHERE ${quotedCol} = ${_sqlLiteral(label)}\nLIMIT 200;`;
+  const conditions = [`${_quoteIdentifier(xCol, dialect)} = ${_sqlLiteral(label)}`];
+  for (const filter of normalizeDashboardFilters(dashboardFilters)) {
+    const condition = _dashboardFilterCondition(filter, dialect);
+    if (condition) conditions.push(condition);
+  }
+  return `SELECT *\nFROM (\n${base.split('\n').map(l => '  ' + l).join('\n')}\n) AS drilldown_source\nWHERE ${conditions.join(' AND ')}\nLIMIT 200;`;
 }
 
-async function _openWidgetDrilldown(widget, point) {
+async function _openWidgetDrilldown(widget, point, dashboardFilters = []) {
   const query = widget;
 
   const detail = h('div', { class: 'drilldown-detail' },
@@ -107,7 +144,7 @@ async function _openWidgetDrilldown(widget, point) {
     h('div', { class: 'drilldown-row' }, h('strong', {}, 'Metric: '), `${point.yCol} = ${point.value}`),
   );
   const dialect = query.connection_type || 'postgres';
-  const filterSql = _drilldownSql(query.sql_text, point.xCol, point.label, dialect);
+  const filterSql = _drilldownSql(query.sql_text, point.xCol, point.label, dialect, dashboardFilters);
   const wrap = h('div', { class: 'form' },
     detail,
     h('p', { class: 'form-hint' }, 'Open this value in the SQL editor as a filtered query.'),
@@ -115,14 +152,11 @@ async function _openWidgetDrilldown(widget, point) {
       h('button', { type: 'button', class: 'btn btn-secondary', 'data-dismiss': 'modal' }, 'Close'),
       h('button', {
         type: 'button', class: 'btn btn-primary',
-        disabled: !filterSql,
+        ...(filterSql ? {} : { disabled: true }),
         onClick: async () => {
           if (!filterSql) return;
           Modal.close();
-          Router.navigate('editor');
-          requestAnimationFrame(() => {
-            Events.emit('query:open-sql', { sql: filterSql, connectionId: query.connection_id });
-          });
+          Events.emit('query:open-sql', { sql: filterSql, connectionId: query.connection_id });
         },
       }, 'Open in Editor'),
     ),
@@ -186,7 +220,8 @@ async function _loadWidgetData(widget, chartsMap) {
     }
   };
   try {
-    const result = await enqueueWidget(() => stale() ? null : QueryService.runSaved(widget.query_id, widget.id, Store.getDashboardFilters()));
+    const dashboardFilters = normalizeDashboardFilters(Store.getDashboardFilters());
+    const result = await enqueueWidget(() => stale() ? null : QueryService.runSaved(widget.query_id, widget.id, dashboardFilters));
     if (stale() || !result) return;
     if (!widget.chart_type || widget.chart_type === 'table') {
       container.className = 'widget-content widget-table-wrap';
@@ -205,7 +240,7 @@ async function _loadWidgetData(widget, chartsMap) {
         canvas, chartRef, widget.chart_type, result.columns, result.rows,
         cfg.x_column || result.columns[0],
         yCol,
-        Store.getUser()?.role === 'viewer' ? {} : { onClick: (point) => _openWidgetDrilldown(widget, point) },
+        Store.getUser()?.role === 'viewer' ? {} : { onClick: (point) => _openWidgetDrilldown(widget, point, dashboardFilters) },
       );
       applyHeight();
       const yIdx = result.columns.indexOf(yCol);

@@ -23,6 +23,8 @@ import { h } from '../core/dom.js';
 let _editor     = null;
 let _lastResult = null;
 let _tableContext = null;
+let _connectionTypes = new Map();
+let _editorEntryPromise = Promise.resolve();
 const _columnCache = new Map();
 const _sqlLanguage = new Compartment();
 let _schemaRequest = 0;
@@ -35,6 +37,12 @@ const SQL_DIALECTS = {
   sqlite: SQLite,
   clickhouse: PostgreSQL,
 };
+
+async function _loadConnectionsIntoSelect() {
+  const connections = await ConnectionsFeature.loadIntoSelect();
+  _connectionTypes = new Map((connections || []).map(connection => [String(connection.id), connection.type]));
+  return connections;
+}
 
 function _queryParameters() {
   const input = document.getElementById('query-parameters-input')?.value.trim();
@@ -452,9 +460,7 @@ function _sqlLiteral(value) {
   if (value === null || value === undefined) return 'NULL';
   if (typeof value === 'number' && Number.isFinite(value)) return String(value);
   if (typeof value === 'boolean') return value ? 'TRUE' : 'FALSE';
-  const s = String(value);
-  if (/^-?\d+(\.\d+)?$/.test(s.trim())) return s.trim();
-  return `'${s.replace(/'/g, "''")}'`;
+  return `'${String(value).replace(/'/g, "''")}'`;
 }
 
 function _baseSql() {
@@ -469,9 +475,9 @@ function _openDrilldown({ label, value, xCol, yCol }) {
   );
   const base = _baseSql();
   const selectedConnId = document.getElementById('connection-select')?.value;
-  const dialect = (_tableContext?.connection?.id && String(_tableContext.connection.id) === String(selectedConnId))
-    ? _tableContext.connection.type
-    : 'postgres';
+  const dialect = _connectionTypes.get(String(selectedConnId)) ||
+    ((_tableContext?.connection?.id && String(_tableContext.connection.id) === String(selectedConnId))
+      ? _tableContext.connection.type : 'postgres');
   const quotedCol = _quoteIdentifier(xCol, dialect);
   const filterSql = base
     ? `SELECT *\nFROM (\n${base.split('\n').map(l => '  ' + l).join('\n')}\n) AS drilldown_source\nWHERE ${quotedCol} = ${_sqlLiteral(label)}\nLIMIT 200;`
@@ -573,11 +579,13 @@ export const EditorFeature = {
   },
 
   init() {
-    Router.onEnter('editor', async () => {
-      await ConnectionsFeature.loadIntoSelect();
-      _initEditor();
-      _refreshAutocompleteSchema(document.getElementById('connection-select').value);
-      _renderTableSuggestions();
+    Router.onEnter('editor', () => {
+      _editorEntryPromise = _loadConnectionsIntoSelect().then(() => {
+        _initEditor();
+        _refreshAutocompleteSchema(document.getElementById('connection-select').value);
+        _renderTableSuggestions();
+      });
+      return _editorEntryPromise;
     });
 
     document.getElementById('connection-select').addEventListener('change', event => {
@@ -606,8 +614,7 @@ export const EditorFeature = {
     Events.on('query:open-sql', ({ sql, connectionId, run = false }) => {
       Router.navigate('editor');
       requestAnimationFrame(async () => {
-        await ConnectionsFeature.loadIntoSelect();
-        _initEditor();
+        await _editorEntryPromise;
         if (connectionId) {
           document.getElementById('connection-select').value = String(connectionId);
           _refreshAutocompleteSchema(String(connectionId));
@@ -621,7 +628,7 @@ export const EditorFeature = {
     Events.on('connection:table-open', async ({ connection, table }) => {
       _tableContext = { connection, table };
       Router.navigate('editor');
-      await ConnectionsFeature.loadIntoSelect();
+      await _loadConnectionsIntoSelect();
 
       requestAnimationFrame(async () => {
         const sel = document.getElementById('connection-select');
@@ -644,12 +651,12 @@ export const EditorFeature = {
     // Refresh connection select when a connection is added or removed.
     Events.on('connection:saved', async () => {
       _columnCache.clear();
-      await ConnectionsFeature.loadIntoSelect();
+      await _loadConnectionsIntoSelect();
       _refreshAutocompleteSchema(document.getElementById('connection-select').value);
     });
     Events.on('connection:deleted', async () => {
       _columnCache.clear();
-      await ConnectionsFeature.loadIntoSelect();
+      await _loadConnectionsIntoSelect();
       _refreshAutocompleteSchema(document.getElementById('connection-select').value);
     });
 
