@@ -62,17 +62,18 @@ describe('connector registry', () => {
 
   it('preserves and binds required methods inherited from connector classes', () => {
     class ClassConnector {
+      #marker = 'instance context';
+
       constructor() {
-        this.marker = 'instance context';
         this.readOnly = true;
         this.requiresHostLogin = false;
         this.tablesSql = 'SELECT name FROM tables';
         this.schemaSql = 'SELECT name, column_name FROM columns';
       }
 
-      run() { return this.marker; }
-      listColumns() { return this.marker; }
-      quoteIdentifier() { return this.marker; }
+      run() { return this.#marker; }
+      listColumns() { return this.#marker; }
+      quoteIdentifier() { return this.#marker; }
     }
 
     const definition = new ClassConnector();
