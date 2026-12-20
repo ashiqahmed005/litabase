@@ -9,6 +9,10 @@ const mocks = vi.hoisted(() => ({
   unsubscribe: null,
   runSaved: vi.fn(),
   renderWidgetChart: vi.fn(),
+  listQueries: vi.fn(),
+  addWidget: vi.fn(),
+  updateWidget: vi.fn(),
+  getDashboard: vi.fn(),
 }));
 
 vi.mock('../../js/components/WidgetGrid.js', () => ({
@@ -32,11 +36,22 @@ vi.mock('../../js/components/WidgetGrid.js', () => ({
   },
 }));
 vi.mock('../../js/charts/charts.js', () => ({ Charts: { renderWidgetChart: mocks.renderWidgetChart, renderTable: vi.fn() } }));
-vi.mock('../../js/services/query.service.js', () => ({ QueryService: { runSaved: mocks.runSaved } }));
-vi.mock('../../js/services/dashboard.service.js', () => ({ DashboardService: { updateWidget: vi.fn() } }));
+vi.mock('../../js/services/query.service.js', () => ({ QueryService: { runSaved: mocks.runSaved, list: mocks.listQueries } }));
+vi.mock('../../js/services/dashboard.service.js', () => ({ DashboardService: {
+  addWidget: mocks.addWidget, updateWidget: mocks.updateWidget, get: mocks.getDashboard,
+} }));
 vi.mock('../../js/ui/modal.js', () => ({ Modal: { open: vi.fn(), close: vi.fn() } }));
 vi.mock('../../js/ui/toast.js', () => ({ Toast: { error: vi.fn(), success: vi.fn() } }));
-vi.mock('../../js/ui/templates.js', () => ({ populateSelect: vi.fn() }));
+vi.mock('../../js/ui/templates.js', () => ({
+  populateSelect: (select, items, valueFor, labelFor) => {
+    select.replaceChildren(...items.map(item => {
+      const option = document.createElement('option');
+      option.value = valueFor(item);
+      option.textContent = labelFor(item);
+      return option;
+    }));
+  },
+}));
 vi.mock('../../js/features/publication.js', () => ({ reviewRevision: vi.fn() }));
 
 const widget = {
@@ -58,9 +73,14 @@ describe('WidgetsFeature drill-down', () => {
     Store.setUser({ id: 'editor-1', role: 'editor' });
     Store.setDashboardFilters([]);
     mocks.runSaved.mockReset().mockResolvedValue({ columns: ['region', 'revenue'], rows: [['001', 10]], rowCount: 1 });
+    mocks.listQueries.mockReset().mockResolvedValue([{ id: 'query-1', name: 'Revenue by region' }]);
+    mocks.addWidget.mockReset().mockResolvedValue({});
+    mocks.updateWidget.mockReset().mockResolvedValue({});
+    mocks.getDashboard.mockReset().mockResolvedValue({ widgets: [widget] });
     mocks.renderWidgetChart.mockReset();
     mocks.gridProps = null;
     Modal.open.mockReset();
+    Modal.open.mockImplementation((_title, content) => document.body.appendChild(content));
     Modal.close.mockReset();
     emitSpy.mockClear();
   });
@@ -105,7 +125,56 @@ describe('WidgetsFeature drill-down', () => {
     Store.setUser({ id: 'viewer-1', role: 'viewer' });
     WidgetsFeature.render([widget]);
     await vi.waitFor(() => expect(mocks.renderWidgetChart).toHaveBeenCalled());
-    expect(mocks.renderWidgetChart.mock.calls.at(-1).at(-1)).toEqual({});
+    expect(mocks.renderWidgetChart.mock.calls.at(-1).at(-1)).toMatchObject({
+      xLabel: 'region', yLabel: 'revenue', numberFormat: 'number',
+    });
+    expect(mocks.renderWidgetChart.mock.calls.at(-1).at(-1).onClick).toBeUndefined();
     expect(Modal.open).not.toHaveBeenCalled();
+  });
+
+  it('persists chart labels and number format when an editor updates a widget', async () => {
+    WidgetsFeature.render([widget]);
+    await mocks.gridProps.onEdit(widget);
+    const [, content] = Modal.open.mock.calls.at(-1);
+    expect(content.querySelector('#widget-x-label').value).toBe('');
+    expect(content.querySelector('#widget-number-format').value).toBe('number');
+
+    content.querySelector('#widget-x-label').value = 'Sales region';
+    content.querySelector('#widget-y-label').value = 'Gross revenue';
+    content.querySelector('#widget-number-format').value = 'compact';
+    content.querySelector('#widget-save-btn').click();
+
+    await vi.waitFor(() => expect(mocks.updateWidget).toHaveBeenCalledWith(
+      'dashboard-1', 'widget-1', expect.objectContaining({
+        chart_config: expect.objectContaining({
+          x_column: 'region', y_column: 'revenue', x_label: 'Sales region',
+          y_label: 'Gross revenue', number_format: 'compact',
+        }),
+      }),
+    ));
+  });
+
+  it('saves chart label and format settings when creating a widget', async () => {
+    document.body.insertAdjacentHTML('beforeend', '<button id="add-widget-btn"></button><select id="dashboard-density"></select>');
+    WidgetsFeature.init();
+    document.getElementById('add-widget-btn').click();
+    await vi.waitFor(() => expect(Modal.open).toHaveBeenCalled());
+
+    const [, content] = Modal.open.mock.calls.at(-1);
+    content.querySelector('#widget-chart-type').value = 'line';
+    content.querySelector('#widget-chart-type').dispatchEvent(new Event('change'));
+    await vi.waitFor(() => expect(mocks.runSaved).toHaveBeenCalled());
+    content.querySelector('#widget-x-label').value = 'Calendar month';
+    content.querySelector('#widget-y-label').value = 'Order total';
+    content.querySelector('#widget-number-format').value = 'compact';
+    content.querySelector('#widget-save-btn').click();
+
+    await vi.waitFor(() => expect(mocks.addWidget).toHaveBeenCalledWith('dashboard-1', expect.objectContaining({
+      chart_type: 'line',
+      chart_config: expect.objectContaining({
+        x_column: 'region', y_column: 'revenue', x_label: 'Calendar month',
+        y_label: 'Order total', number_format: 'compact',
+      }),
+    })));
   });
 });
