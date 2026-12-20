@@ -107,6 +107,104 @@ test.beforeEach(async ({ page }) => {
   await page.goto('/');
 });
 
+async function signIn(page) {
+  await page.locator('#login-email').fill(user.email);
+  await page.locator('#login-password').fill('visual-test');
+  await page.locator('#login-form button[type=submit]').click();
+  await expect(page.getByText('Returning customers')).toBeVisible();
+}
+
+test('accessibility: sidebar state, hidden navigation focus and mobile close paths', async ({ page }) => {
+  await signIn(page);
+  const toggle = page.getByRole('button', { name: 'Toggle navigation' });
+  const sidebar = page.locator('#sidebar');
+  await expect(toggle).toHaveAttribute('aria-controls', 'sidebar');
+
+  if (page.viewportSize().width <= 760) {
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(sidebar).toHaveJSProperty('inert', true);
+    await toggle.focus();
+    await page.keyboard.press('Tab');
+    expect(await page.evaluate(() => document.activeElement.closest('#sidebar'))).toBeNull();
+
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(sidebar).toHaveJSProperty('inert', false);
+    await page.keyboard.press('Tab');
+    expect(await page.evaluate(() => document.activeElement.closest('#sidebar'))).not.toBeNull();
+    await page.keyboard.press('Escape');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(toggle).toBeFocused();
+
+    await toggle.click();
+    await page.locator('#sidebar-backdrop').click({ position: { x: 350, y: 120 } });
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(toggle).toBeFocused();
+
+    await toggle.click();
+    await page.getByRole('button', { name: 'Query Builder' }).click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(toggle).toBeFocused();
+  } else {
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(sidebar).toHaveJSProperty('inert', false);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(sidebar).toHaveJSProperty('inert', true);
+    await toggle.click();
+    await expect(sidebar).toHaveJSProperty('inert', false);
+  }
+
+  await toggle.focus();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  await expect(toggle).toBeFocused();
+  expect(await toggle.evaluate(el => getComputedStyle(el).outlineWidth)).toBe('2px');
+});
+
+test('accessibility: dashboard and Query Builder fit tablet width', async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await signIn(page);
+  const width = await page.evaluate(() => document.documentElement.scrollWidth);
+  expect(width).toBeLessThanOrEqual(768);
+
+  await page.getByRole('button', { name: 'Query Builder' }).click();
+  await expect(page.locator('#builder-table')).toBeEnabled();
+  await page.locator('#builder-connection').focus();
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#builder-table')).toBeFocused();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(768);
+});
+
+test('accessibility: dashboard cards open with keyboard activation', async ({ page }) => {
+  await signIn(page);
+  const dashboard = page.getByRole('button', { name: 'Open dashboard Revenue' });
+  await dashboard.focus();
+  await expect(dashboard).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#dashboard-title')).toHaveText('Revenue');
+  await expect(page.getByText('Revenue by region')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth))
+    .toBeLessThanOrEqual(page.viewportSize().width);
+});
+
+test('accessibility: admin access dialog is named and returns focus to its opener', async ({ page }) => {
+  await signIn(page);
+  const toggle = page.getByRole('button', { name: 'Toggle navigation' });
+  if (page.viewportSize().width <= 760) await toggle.click();
+  await page.getByRole('button', { name: 'Administration' }).click();
+
+  const accessButton = page.locator('.admin-row').filter({ hasText: 'Jamie Chen' })
+    .getByRole('button', { name: 'Access' });
+  await accessButton.click();
+  const dialog = page.getByRole('dialog', { name: 'Access for jamie@example.test' });
+  await expect(dialog).toBeVisible();
+  expect(await page.evaluate(() => document.getElementById('modal').contains(document.activeElement))).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(dialog).not.toBeVisible();
+  await expect(accessButton).toBeFocused();
+});
+
 async function capture(page, name) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize().width);
   await expect(page).toHaveScreenshot(name + '.png', { animations: 'disabled', fullPage: true });
@@ -209,7 +307,7 @@ test('dashboard detail renders its widget data', async ({ page }) => {
   await page.locator('#login-form button[type=submit]').click();
   await expect(page.getByText('Returning customers')).toBeVisible();
 
-  await page.getByRole('listitem').filter({ hasText: 'Revenue' }).click();
+  await page.getByRole('button', { name: 'Open dashboard Revenue' }).click();
   await expect(page.locator('#dashboard-title')).toHaveText('Revenue');
   await expect(page.getByText('Revenue by region')).toBeVisible();
   await expect(page.getByText('North')).toBeVisible();

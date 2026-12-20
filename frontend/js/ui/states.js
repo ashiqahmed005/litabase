@@ -4,6 +4,8 @@
 export function loadingEl() {
   const wrap = document.createElement('div');
   wrap.className = 'empty-state';
+  wrap.setAttribute('role', 'status');
+  wrap.setAttribute('aria-live', 'polite');
   wrap.appendChild(Object.assign(document.createElement('p'), { textContent: 'Loading...' }));
   return wrap;
 }
@@ -11,6 +13,8 @@ export function loadingEl() {
 export function emptyStateEl(icon, message) {
   const wrap = document.createElement('div');
   wrap.className = 'empty-state';
+  wrap.setAttribute('role', 'status');
+  wrap.setAttribute('aria-live', 'polite');
   if (icon) {
     wrap.appendChild(Object.assign(document.createElement('div'), {
       className: 'empty-icon', textContent: icon,
@@ -23,6 +27,7 @@ export function emptyStateEl(icon, message) {
 export function errorStateEl(message) {
   const wrap = document.createElement('div');
   wrap.className = 'empty-state';
+  wrap.setAttribute('role', 'alert');
   const p = Object.assign(document.createElement('p'), { textContent: message });
   p.style.color = 'var(--danger)';
   wrap.appendChild(p);
