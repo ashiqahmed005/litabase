@@ -21,6 +21,7 @@ const responses = {
       schema: 'sales', name: 'orders', type: 'table', columns: [
         { name: 'order_id', data_type: 'integer', normalized_type: 'number', nullable: false, is_primary_key: true },
         { name: 'amount', data_type: 'numeric', normalized_type: 'number', nullable: true, is_primary_key: false },
+      { name: 'sum_amount', data_type: 'numeric', normalized_type: 'number', nullable: true, is_primary_key: false },
       ],
     }],
   },
@@ -28,6 +29,7 @@ const responses = {
     schema: 'sales', table: 'orders', columns: [
       { name: 'order_id', data_type: 'integer', nullable: false, is_primary_key: true },
       { name: 'amount', data_type: 'numeric', nullable: true, is_primary_key: false },
+      { name: 'sum_amount', data_type: 'numeric', nullable: true, is_primary_key: false },
     ],
   },
   'GET /api/queries': [
@@ -84,6 +86,7 @@ test.beforeEach(async ({ page }) => {
       json = { schema: 'sales', table: 'line_items', columns: [
         { name: 'order_id', data_type: 'integer', nullable: false, is_primary_key: false },
         { name: 'sku', data_type: 'text', nullable: false, is_primary_key: false },
+        { name: 'price', data_type: 'numeric', nullable: false, is_primary_key: false },
       ] };
     }
     if (request.method() === 'GET' && pathname === `/api/connections/${connectionId}/columns`
@@ -276,6 +279,55 @@ test('query builder renders source metadata and generated SQL', async ({ page })
   await expect(page.locator('.builder-sql')).not.toContainText('"base".');
   await expect(groupCard.locator('.builder-rows').first().locator('.builder-row')).toHaveCount(2);
   await expect(page.getByRole('textbox', { name: 'HAVING value' })).toHaveValue('2');
+});
+
+test('query builder keeps HAVING and aggregate sorts attached through edits and join changes', async ({ page }) => {
+  await page.locator('#login-email').fill(user.email);
+  await page.locator('#login-password').fill('visual-test');
+  await page.locator('#login-form button[type=submit]').click();
+  await expect(page.getByText('Returning customers')).toBeVisible();
+  if (page.viewportSize().width < 700) await page.locator('#sidebar-toggle').click();
+  await page.getByRole('button', { name: 'Query Builder' }).click();
+  await page.locator('#builder-table').selectOption({ label: 'sales.orders' });
+
+  const groupCard = page.locator('.builder-card').filter({ hasText: 'Group & Aggregate' });
+  const aggregates = groupCard.locator('.builder-rows').first();
+  const firstAggregate = aggregates.locator('.builder-row').first();
+  await firstAggregate.locator('select').first().selectOption('SUM');
+  await firstAggregate.locator('select').nth(1).selectOption('amount');
+  await groupCard.getByRole('button', { name: '+ Add HAVING filter' }).click();
+  const having = groupCard.locator('.builder-rows').nth(1).locator('.builder-row').first();
+  await having.locator('select').first().selectOption('SUM::amount');
+  await having.getByRole('textbox', { name: 'HAVING value' }).fill('100');
+
+  await page.locator('.builder-card').filter({ hasText: '4 · Sort & Limit' })
+    .getByRole('button', { name: '+ Add sort' }).click();
+  const sortRows = page.locator('.builder-card').filter({ hasText: '4 · Sort & Limit' }).locator('.builder-row');
+  const aggregateSort = sortRows.nth(1);
+  await aggregateSort.locator('select').first().selectOption('sum_amount');
+  await aggregateSort.locator('select').nth(1).selectOption('desc');
+
+  await firstAggregate.locator('select').first().selectOption('AVG');
+  await expect(page.locator('.builder-sql')).toContainText('HAVING AVG("amount") > 100');
+  await expect(page.locator('.builder-sql')).toContainText('"avg_amount" DESC');
+  await firstAggregate.locator('select').first().selectOption('SUM');
+  await expect(page.locator('.builder-sql')).toContainText('HAVING SUM("amount") > 100');
+  await expect(page.locator('.builder-sql')).toContainText('"sum_amount" DESC');
+
+  await page.getByRole('combobox', { name: 'Join table' }).selectOption({ label: 'sales.line_items' });
+  await expect(page.locator('.builder-sql')).toContainText('"sum_amount" DESC');
+  await expect(page.locator('.builder-sql')).not.toContainText('ORDER BY "base"."sum_amount"');
+
+  await groupCard.getByRole('button', { name: '+ Add aggregate' }).click();
+  const joinedAggregate = aggregates.locator('.builder-row').last();
+  await joinedAggregate.locator('select').first().selectOption('SUM');
+  await joinedAggregate.locator('select').nth(1).selectOption('joined:price');
+  await page.locator('.builder-card').filter({ hasText: '4 · Sort & Limit' })
+    .getByRole('button', { name: '+ Add sort' }).click();
+  const joinedSort = sortRows.last();
+  await joinedSort.locator('select').first().selectOption('sum_price');
+  await page.getByRole('combobox', { name: 'Join table' }).selectOption({ label: 'sales.products' });
+  await expect(page.locator('.builder-sql')).not.toContainText('sum_price');
 });
 
 test('schedules page renders delivery details', async ({ page }) => {

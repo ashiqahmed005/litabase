@@ -70,6 +70,27 @@ function _aggregateSortAlias(aggregate) {
   return aggAlias(aggregate.fn, column === '*' ? '*' : { name: column });
 }
 
+function _isJoinedColumn(column) {
+  return typeof column === 'string' && column.startsWith('joined:');
+}
+
+function _updateHavingReferences(aggregate, nextFn, nextCol = aggregate.col) {
+  _state.having.forEach(filter => {
+    if (filter.fn === aggregate.fn && String(filter.col) === String(aggregate.col)) {
+      filter.fn = nextFn;
+      filter.col = nextCol;
+    }
+  });
+}
+
+function _updateAggregateSortReferences(aggregate, nextFn, nextCol = aggregate.col) {
+  const oldAlias = _aggregateSortAlias(aggregate);
+  const nextAlias = _aggregateSortAlias({ fn: nextFn, col: nextCol });
+  _state.orderBy.forEach(order => {
+    if (order.col === oldAlias) order.col = nextAlias;
+  });
+}
+
 function _chip(label, checked, onChange) {
   const input = h('input', { type: 'checkbox', class: 'builder-chip-input' });
   input.checked = checked;
@@ -235,13 +256,16 @@ function _renderJoinCard() {
     if (requestId !== joinRequestId || _tableContext !== activeSource || sourceContext !== activeSource || candidates[Number(tableSelect.value)] !== joinedTable) return;
     const oldJoined = _state.join?.tableName;
     if (oldJoined && (oldJoined !== joinedTable.name || _state.join?.schema !== joinedTable.schema)) {
-      const isOldJoined = value => String(value).startsWith('joined:');
+      const isOldJoined = value => _isJoinedColumn(value);
+      const removedAggregateAliases = new Set(_state.aggregates
+        .filter(aggregate => isOldJoined(aggregate.col))
+        .map(_aggregateSortAlias));
       _state.columns = new Set([..._state.columns].filter(value => !isOldJoined(value)));
       _state.groupBy = new Set([..._state.groupBy].filter(value => !isOldJoined(value)));
       _state.filters = _state.filters.filter(value => !isOldJoined(value.col));
       _state.aggregates = _state.aggregates.filter(value => value.col === '*' || !isOldJoined(value.col));
       _state.having = _state.having.filter(value => value.col === '*' || !isOldJoined(value.col));
-      _state.orderBy = _state.orderBy.filter(value => !isOldJoined(value.col));
+      _state.orderBy = _state.orderBy.filter(value => !isOldJoined(value.col) && !removedAggregateAliases.has(value.col));
     }
     leftSelect.replaceChildren();
     rightSelect.replaceChildren();
@@ -263,10 +287,13 @@ function _renderJoinCard() {
     }));
     _state.columns = new Set([..._state.columns].map(column => _columns.some(item => item.name === column) ? `base:${column}` : column));
     _state.groupBy = new Set([..._state.groupBy].map(column => _columns.some(item => item.name === column) ? `base:${column}` : column));
-    _state.orderBy = _state.orderBy.map(order => ({
-      ...order,
-      col: _columns.some(column => column.name === order.col) ? `base:${order.col}` : order.col,
-    }));
+    _state.orderBy = _state.orderBy.map(order => {
+      const isAggregateAlias = _state.aggregates.some(aggregate => _aggregateSortAlias(aggregate) === order.col);
+      return {
+        ...order,
+        col: !isAggregateAlias && _columns.some(column => column.name === order.col) ? `base:${order.col}` : order.col,
+      };
+    });
     _renderColumnsCard();
     _renderGroupCard();
     _els.resetFilterRows();
@@ -425,11 +452,26 @@ function _renderGroupCard() {
       colSel.value = a.col;
     };
     rebuildCols();
-    colSel.addEventListener('change', () => { a.col = colSel.value; refreshHaving(); _updatePreview(); });
+    colSel.addEventListener('change', () => {
+      const nextCol = colSel.value;
+      _updateHavingReferences(a, a.fn, nextCol);
+      _updateAggregateSortReferences(a, a.fn, nextCol);
+      a.col = nextCol;
+      refreshHaving();
+      _updatePreview();
+    });
     const fnSel = h('select', { class: 'select select-sm' },
       AGG_FNS.map(fn => h('option', { value: fn }, fn)));
     fnSel.value = a.fn;
-    fnSel.addEventListener('change', () => { a.fn = fnSel.value; rebuildCols(); refreshHaving(); _updatePreview(); });
+    fnSel.addEventListener('change', () => {
+      const nextFn = fnSel.value;
+      _updateHavingReferences(a, nextFn);
+      _updateAggregateSortReferences(a, nextFn);
+      a.fn = nextFn;
+      rebuildCols();
+      refreshHaving();
+      _updatePreview();
+    });
 
     const row = h('div', { class: 'builder-row' },
       fnSel, colSel,
@@ -466,16 +508,13 @@ function _renderGroupCard() {
     if (!existingFilter) _state.having.push(filter);
     const aggregateSelect = h('select', { class: 'select select-sm', 'aria-label': 'HAVING aggregate' });
     const rebuildAggregates = () => {
-      aggregateSelect.replaceChildren(..._state.aggregates.map(a => {
+      const matches = _state.aggregates.some(a => a.fn === filter.fn && String(a.col) === String(filter.col));
+      aggregateSelect.replaceChildren(...(matches ? [] : [h('option', { value: '' }, 'Choose aggregate')]), ..._state.aggregates.map(a => {
         const col = typeof a.col === 'string' ? a.col.replace(/^(base|joined):/, '') : a.col;
         const value = `${a.fn}::${a.col}`;
         return h('option', { value }, `${a.fn}(${col})`);
       }));
-      if (!_state.aggregates.some(a => a.fn === filter.fn && String(a.col) === String(filter.col))) {
-        filter.fn = _state.aggregates[0]?.fn || filter.fn;
-        filter.col = _state.aggregates[0]?.col || filter.col;
-      }
-      aggregateSelect.value = `${filter.fn}::${filter.col}`;
+      aggregateSelect.value = matches ? `${filter.fn}::${filter.col}` : '';
     };
     rebuildAggregates();
     havingRefreshers.add(rebuildAggregates);
