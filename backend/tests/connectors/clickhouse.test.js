@@ -43,8 +43,8 @@ describe('ClickHouse connector', () => {
       url: 'http://localhost:8123',
       database: 'analytics',
       clickhouse_settings: expect.objectContaining({
-        readonly: 1, max_execution_time: 30, max_result_rows: 5001,
-        max_result_bytes: 8 * 1024 * 1024,
+        readonly: 1, max_execution_time: 30,
+        max_result_bytes: 8 * 1024 * 1024, result_overflow_mode: 'throw',
       }),
     }));
     expect(mockClickhouse.query).toHaveBeenCalledWith(expect.objectContaining({
@@ -73,6 +73,15 @@ describe('ClickHouse connector', () => {
 
     expect(mockClickhouse.query.mock.calls[0][0].query)
       .toBe("SELECT {litabase_p0: String} AS value, '?' AS literal, `col?` FROM t -- ?\n/* ? */");
+  });
+
+  it('does not bind question marks inside ClickHouse hash comments', async () => {
+    mockClickhouse.query.mockResolvedValue(result([{ value: 7 }], [{ name: 'value' }]));
+
+    await runQuery(connection, 'SELECT ? AS value # why?', { values: [7] });
+
+    expect(mockClickhouse.query.mock.calls[0][0].query)
+      .toBe('SELECT {litabase_p0: UInt64} AS value # why?');
   });
 
   it('rejects mismatched or unsupported parameter values before querying', async () => {

@@ -3,18 +3,19 @@ const { createClient } = require('@clickhouse/client');
 
 process.env.ENCRYPTION_KEY ||= '12345678901234567890123456789012';
 const { encrypt } = require('../../src/services/crypto');
-const { runQuery, listTables, listColumns } = require('../../src/services/queryRunner');
+const { runQuery, listTables, listColumns, listSchema } = require('../../src/services/queryRunner');
 
 const testUrl = process.env.CLICKHOUSE_TEST_URL;
 const describeIntegration = testUrl ? describe : describe.skip;
 
 describeIntegration('ClickHouse source integration', () => {
-  const endpoint = new URL(testUrl);
+  const endpointUrl = testUrl || 'http://127.0.0.1:8123';
+  const endpoint = new URL(endpointUrl);
   const database = process.env.CLICKHOUSE_TEST_DATABASE || 'default';
   const username = process.env.CLICKHOUSE_TEST_USER || 'default';
   const password = process.env.CLICKHOUSE_TEST_PASSWORD || '';
   const table = `litabase_connector_${process.pid}_${crypto.randomBytes(4).toString('hex')}`;
-  const admin = createClient({ url: testUrl, username, password, database });
+  const admin = createClient({ url: endpointUrl, username, password, database });
   const connection = {
     type: 'clickhouse',
     host: endpoint.hostname,
@@ -26,7 +27,7 @@ describeIntegration('ClickHouse source integration', () => {
   };
 
   beforeAll(async () => {
-    await admin.command({ query: `CREATE TABLE ${table} (id UInt64, label String) ENGINE = Memory` });
+    await admin.command({ query: `CREATE TABLE ${table} (id UInt64, label Nullable(String)) ENGINE = MergeTree ORDER BY id` });
     await admin.insert({
       table,
       values: [{ id: 1, label: 'north' }, { id: 2, label: 'south' }],
@@ -49,6 +50,12 @@ describeIntegration('ClickHouse source integration', () => {
       expect.objectContaining({ name: 'id', normalized_type: 'number' }),
       expect.objectContaining({ name: 'label', normalized_type: 'string' }),
     ]));
+    const schema = await listSchema(connection);
+    const discovered = schema.tables.find(item => item.name === table);
+    expect(discovered.columns).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'id', nullable: false, is_primary_key: true }),
+      expect.objectContaining({ name: 'label', nullable: true, is_primary_key: false }),
+    ]));
   });
 
   it('rejects writes even when the configured test user can write', async () => {
@@ -67,11 +74,9 @@ describeIntegration('ClickHouse source integration', () => {
     clearTimeout(timer);
   });
 
-  it('caps serialized result bytes and marks the response truncated', async () => {
-    const output = await runQuery(connection,
-      "SELECT repeat('x', 100000) AS payload FROM numbers(100)");
-    expect(output.rowCount).toBeLessThan(100);
-    expect(output.truncated).toBe(true);
-    expect(Buffer.byteLength(JSON.stringify(output))).toBeLessThanOrEqual(8 * 1024 * 1024 + 512);
+  it('fails explicitly when the server byte cap is exceeded', async () => {
+    await expect(runQuery(connection,
+      'SELECT arrayMap(x -> toUInt64((x + number) % 2), range(10000)) AS values FROM numbers(200)'))
+      .rejects.toMatchObject({ statusCode: 413, message: expect.stringMatching(/result.*byte limit/i) });
   });
 });

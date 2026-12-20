@@ -144,10 +144,10 @@ const SCHEMA_SQL = {
     SELECT c.database AS schema, c.table AS name,
       if(t.engine = 'View', 'view', 'table') AS type,
       c.name AS column_name, c.type AS data_type, c.type AS udt_name,
-      c.is_in_primary_key AS is_primary_key,
+      startsWith(c.type, 'Nullable(') AS nullable,
       nullIf(c.default_expression, '') AS column_default,
       c.position AS ordinal_position,
-      startsWith(c.type, 'Nullable(') AS nullable
+      c.is_in_primary_key AS is_primary_key
     FROM system.columns c
     INNER JOIN system.tables t
       ON t.database = c.database AND t.name = c.table
@@ -622,7 +622,10 @@ function bindClickhouseValues(sqlText, values) {
       }
       continue;
     }
-    if (ch === '-' && next === '-') {
+    if (ch === '#') {
+      query += ch;
+      lineComment = true;
+    } else if (ch === '-' && next === '-') {
       query += ch + next;
       i++;
       lineComment = true;
@@ -685,9 +688,8 @@ async function runClickhouse(connection, sqlText, signal, values, maxRows) {
     clickhouse_settings: {
       readonly: 1,
       max_execution_time: MAX_QUERY_TIMEOUT_MS / 1000,
-      max_result_rows: maxRows + 1,
       max_result_bytes: MAX_RESULT_BYTES,
-      result_overflow_mode: 'break',
+      result_overflow_mode: 'throw',
       cancel_http_readonly_queries_on_client_close: 1,
     },
   });
@@ -702,9 +704,8 @@ async function runClickhouse(connection, sqlText, signal, values, maxRows) {
       clickhouse_settings: {
         readonly: 1,
         max_execution_time: MAX_QUERY_TIMEOUT_MS / 1000,
-        max_result_rows: maxRows + 1,
         max_result_bytes: MAX_RESULT_BYTES,
-        result_overflow_mode: 'break',
+        result_overflow_mode: 'throw',
         cancel_http_readonly_queries_on_client_close: 1,
       },
     });
@@ -743,6 +744,9 @@ async function runClickhouse(connection, sqlText, signal, values, maxRows) {
   } catch (error) {
     if (error?.type === 'READONLY' || error?.code === '164') {
       throw new ForbiddenError('ClickHouse source rejected a write or unsafe setting');
+    }
+    if (error?.type === 'TOO_MANY_ROWS_OR_BYTES' || error?.code === '396') {
+      throw new AppError('ClickHouse result exceeded the 8 MiB result byte limit', 413);
     }
     throw error;
   } finally {
