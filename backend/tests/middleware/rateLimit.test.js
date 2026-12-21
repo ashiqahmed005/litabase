@@ -1,5 +1,6 @@
 const express = require('express');
 const request = require('supertest');
+const { ipKeyGenerator } = require('express-rate-limit');
 const { makeLimiter } = require('../../src/middleware/rateLimit');
 
 process.env.NODE_ENV = 'development'; // instances from the factory must NOT skip
@@ -29,7 +30,7 @@ describe('makeLimiter()', () => {
     const limiter = makeLimiter({
       windowMs: 60_000,
       max: 1,
-      keyGenerator: (req) => req.user?.id || req.ip,
+      keyGenerator: (req) => req.user?.id || ipKeyGenerator(req.ip),
     });
     const app = express();
     app.use((req, _res, next) => { req.user = { id: req.get('x-user') }; next(); });

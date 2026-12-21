@@ -224,17 +224,43 @@ Services started:
 | `backend` | Node.js API on port 3000 (internal) |
 | `frontend` | Nginx serving `frontend/dist/`, proxying `/api` to backend |
 
-The nginx config is at `docker/nginx.conf`. Mount TLS certificates or put a reverse proxy (Caddy, Traefik) in front for HTTPS.
+The bundled Nginx config at `docker/nginx.conf` listens for plain HTTP on port
+80; it does not terminate TLS. Production Compose publishes that port on all
+host interfaces, so restrict it to trusted clients. For a reverse proxy on the
+same host, use Docker Compose 2.24.4 or newer and the included
+[`docker-compose.proxy.example.yml`](docker-compose.proxy.example.yml) override.
+Its `!override` replaces the base port mapping so the frontend is reachable
+only from the local proxy on port 8080:
+
+```yaml
+services:
+  frontend:
+    ports: !override
+      - "127.0.0.1:8080:80"
+```
+
+Start the stack with
+`docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.proxy.example.yml up -d`.
+For a remote proxy, allow port 80 only from that proxy at the firewall. Public
+clients must use the separately configured HTTPS proxy.
+
+This change removes the unused `443:443` mapping because bundled Nginx does
+not listen for TLS. If you have replaced its config with one that does listen
+on 443, preserve that mapping in a Compose override before recreating the
+frontend, or complete the HTTPS proxy migration first. See the
+[internal Docker bundle guide](docker/release/README.md) for the separately
+packaged self-hosted release, including its limitations, backup and recovery
+instructions.
 
 Keep the backend port private so public traffic reaches it through Nginx. Nginx replaces `X-Forwarded-For` with its view of the client address. If another proxy sits in front of Nginx, configure Nginx's [real IP module](https://nginx.org/en/docs/http/ngx_http_realip_module.html) to accept client addresses only from that proxy, and have that proxy sanitize the header. Otherwise, clients behind it share a rate limit bucket.
 
 ### Docker image (GHCR)
 
-CI publishes the backend image to GitHub Container Registry on every push to `main` and on version tags:
+CI publishes the backend image to GitHub Container Registry on every push to `main` and on version tags. For a Git tag `v1.2.3`, the published semver tag is `1.2.3`:
 
 ```bash
-docker pull ghcr.io/your-org/litabase/backend:main
-docker pull ghcr.io/your-org/litabase/backend:v1.2.3
+docker pull ghcr.io/ashiqahmed005/litabase/backend:main
+docker pull ghcr.io/ashiqahmed005/litabase/backend:1.2.3
 ```
 
 ---
@@ -252,58 +278,9 @@ docker pull ghcr.io/your-org/litabase/backend:v1.2.3
 
 ## API reference
 
-All endpoints (except `/api/auth/register` and `/api/auth/login`) require:
-
-```
-Authorization: Bearer <token>
-```
-
-| Method | Path | Role | Description |
-|---|---|---|---|
-| POST | `/api/auth/register` | — | First admin or invited user |
-| POST | `/api/auth/invitations` | Admin | Issue invitation |
-| PUT | `/api/auth/grants` | Admin | Grant or revoke access |
-| POST | `/api/auth/login` | — | Log in, receive JWT |
-| GET | `/api/auth/me` | Any | Current user profile |
-| GET | `/api/connections` | Admin/Editor | List connections |
-| POST | `/api/connections` | Admin | Create connection |
-| POST | `/api/connections/:id/test` | Admin/Editor | Test connectivity |
-| PUT | `/api/connections/:id` | Admin | Update connection |
-| DELETE | `/api/connections/:id` | Admin | Delete connection |
-| GET | `/api/queries` | Admin/Editor | List saved queries |
-| GET | `/api/queries/history` | Any | Current user's latest 50 saved/ad-hoc run outcomes (metadata only) |
-| GET | `/api/queries/:id` | Admin/Editor | Get query |
-| POST | `/api/queries/run` | Admin/Editor | Run ad-hoc SQL |
-| POST | `/api/queries` | Admin/Editor | Save a query |
-| PUT | `/api/queries/:id` | Admin/Editor | Update query |
-| DELETE | `/api/queries/:id` | Admin/Editor | Delete query |
-| POST | `/api/queries/:id/run` | Any | Run saved query |
-| GET | `/api/models` | Admin/Editor | List data models for currently granted connections |
-| GET | `/api/models/:id` | Admin/Editor | Get a data model for a currently granted connection |
-| POST | `/api/models` | Admin/Editor | Save a data model on a granted connection |
-| PUT | `/api/models/:id` | Admin/Editor | Update a data model you own (admins: any on granted connections) |
-| DELETE | `/api/models/:id` | Admin/Editor | Delete a data model you own (admins: any on granted connections) |
-| GET | `/api/dashboards` | Any | List dashboards |
-| GET | `/api/dashboards/:id` | Any | Dashboard + widgets |
-| POST | `/api/dashboards` | Admin/Editor | Create dashboard |
-| PUT | `/api/dashboards/:id` | Admin/Editor | Update dashboard |
-| DELETE | `/api/dashboards/:id` | Admin/Editor | Delete dashboard |
-| POST | `/api/dashboards/:id/widgets` | Admin/Editor | Add widget |
-| PUT | `/api/dashboards/:id/widgets/:wid` | Admin/Editor | Update widget |
-| DELETE | `/api/dashboards/:id/widgets/:wid` | Admin/Editor | Remove widget |
-| GET | `/api/schedules` | Admin/Editor | List authorized schedules |
-| POST | `/api/schedules` | Admin/Editor | Create schedule |
-| PUT | `/api/schedules/:id` | Admin/Editor | Update schedule |
-| DELETE | `/api/schedules/:id` | Admin/Editor | Delete schedule |
-| POST | `/api/schedules/:id/run` | Admin/Editor | Trigger manually |
-| GET | `/api/alerts` | Admin/Editor | List alerts (editors see their own) |
-| POST | `/api/alerts` | Admin/Editor | Create an alert on an authorized saved query |
-| PUT | `/api/alerts/:id` | Admin/Editor | Update or pause an alert you own (admins can manage all) |
-| DELETE | `/api/alerts/:id` | Admin/Editor | Delete an alert you own (admins can manage all) |
-| GET | `/api/health` | — | Compatibility health check |
-| GET | `/api/health/live` | — | Process liveness |
-| GET | `/api/health/ready` | — | Metadata database readiness |
-| GET | `/api/admin/diagnostics` | Admin | Redacted runtime and migration status |
+The [API reference](API.md) documents authentication, all registered endpoints,
+role and grant requirements, request examples, query filters, and common errors.
+All API routes are served below `/api`.
 
 ---
 
@@ -314,6 +291,15 @@ Authorization: Bearer <token>
 | **CI** | Push / PR → `main` | Backend tests + coverage · Frontend tests + coverage + build |
 | **Docker** | Push → `main` or `v*.*.*` tag | Build backend image, push to GHCR |
 | **Release** | Push `v*.*.*` tag | Create GitHub release with auto-generated notes |
+
+To rehearse a fresh production Compose installation, run
+`sh backend/tests/clean-install.sh` with Git, Node.js, OpenSSL, Docker, and
+Docker Compose available. It archives the committed `HEAD` revision (pass a
+commit SHA as an argument to check another revision; uncommitted edits are not
+included), builds an isolated stack, checks the frontend through Nginx and the
+health endpoint, claims the first admin through the API, then removes only its
+temporary Compose project and volumes. This checks API onboarding; it does not
+perform a browser walkthrough.
 
 Dependabot opens weekly batched PRs for npm (backend + frontend) and GitHub Actions version updates.
 
