@@ -3,7 +3,7 @@
 // so the controller test-suite (which calls controllers directly and mounts no
 // middleware) stays unaffected; dedicated middleware tests exercise the factory
 // itself with tiny limits.
-const rateLimit = require('express-rate-limit');
+const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 
 const SKIP_IN_TEST = () => process.env.NODE_ENV === 'test';
 
@@ -33,14 +33,14 @@ const authLimiter = makeLimiter({
 const queryRunLimiter = makeLimiter({
   windowMs: 60 * 1000,
   max: parseInt(process.env.QUERY_RATE_LIMIT_MAX, 10) || 60,
-  keyGenerator: (req) => req.user?.id || rateLimit.ipKeyGenerator(req.ip),
+  keyGenerator: (req) => req.user?.id || ipKeyGenerator(req.ip),
   message: 'Query rate limit exceeded, please slow down.',
 });
 
 const alertMutationLimiter = makeLimiter({
   windowMs: 15 * 60 * 1000,
   max: parseInt(process.env.ALERT_MUTATION_RATE_LIMIT_MAX, 10) || 20,
-  keyGenerator: (req) => req.user?.id || rateLimit.ipKeyGenerator(req.ip),
+  keyGenerator: (req) => req.user?.id || ipKeyGenerator(req.ip),
   message: 'Alert management rate limit exceeded, please slow down.',
 });
 
@@ -48,7 +48,7 @@ const alertMutationLimiter = makeLimiter({
 const metadataLimiter = makeLimiter({
   windowMs: 60 * 1000,
   max: parseInt(process.env.METADATA_RATE_LIMIT_MAX, 10) || 120,
-  keyGenerator: (req) => req.user?.id || rateLimit.ipKeyGenerator(req.ip),
+  keyGenerator: (req) => req.user?.id || ipKeyGenerator(req.ip),
   message: 'Metadata request limit exceeded, please slow down.',
 });
 
