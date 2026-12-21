@@ -309,7 +309,7 @@ function _delete(widgetId) {
 }
 
 async function _openWidgetModal(widget = null) {
-  let queries = [];
+  let queries;
   try { queries = await QueryService.list(); } catch (error) { return Toast.error(error.message); }
   if (!queries.length) return Toast.error('Save a query first before adding widgets');
 

@@ -32,8 +32,8 @@ async function request(method, path, body, signal) {
     }
     return data;
   } catch (err) {
-    if (signal?.aborted) throw new Error('Query cancelled');
-    if (err.name === 'AbortError') throw new Error('Request timed out — check your connection and try again.');
+    if (signal?.aborted) throw new Error('Query cancelled', { cause: err });
+    if (err.name === 'AbortError') throw new Error('Request timed out — check your connection and try again.', { cause: err });
     throw err;
   } finally {
     signal?.removeEventListener('abort', abort);

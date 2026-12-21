@@ -1,6 +1,6 @@
 import globals from 'globals';
 import js from '@eslint/js';
-import importPlugin from 'eslint-plugin-import';
+import importPlugin from 'eslint-plugin-import-x';
 
 export default [
   js.configs.recommended,
@@ -18,7 +18,7 @@ export default [
       'no-console':        'warn',
     },
     settings: {
-      'import/resolver': { node: { extensions: ['.js'] } },
+      'import-x/resolver': { node: { extensions: ['.js'] } },
     },
   },
 ];
