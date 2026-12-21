@@ -119,13 +119,21 @@ async function signIn(page) {
 
 test('accessibility: sidebar state, hidden navigation focus and mobile close paths', async ({ page }) => {
   await signIn(page);
-  const toggle = page.getByRole('button', { name: 'Toggle navigation' });
+  const toggle = page.locator('#sidebar-toggle');
   const sidebar = page.locator('#sidebar');
+  const closeButton = page.getByRole('button', { name: 'Close navigation' });
+  const header = page.locator('#header');
+  const mainContent = page.locator('.main-content');
+  const firstNavItem = closeButton;
+  const lastNavItem = page.locator('#sidebar .nav-item:not(.hidden)').last();
   await expect(toggle).toHaveAttribute('aria-controls', 'sidebar');
+  await expect(page.getByRole('main')).toHaveCount(1);
 
   if (page.viewportSize().width <= 760) {
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     await expect(sidebar).toHaveJSProperty('inert', true);
+    await expect(header).toHaveJSProperty('inert', false);
+    await expect(mainContent).toHaveJSProperty('inert', false);
     await toggle.focus();
     await page.keyboard.press('Tab');
     expect(await page.evaluate(() => document.activeElement.closest('#sidebar'))).toBeNull();
@@ -133,24 +141,74 @@ test('accessibility: sidebar state, hidden navigation focus and mobile close pat
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-expanded', 'true');
     await expect(sidebar).toHaveJSProperty('inert', false);
+    await expect(sidebar).toHaveAttribute('role', 'dialog');
+    await expect(sidebar).toHaveAttribute('aria-modal', 'true');
+    await expect(closeButton).toBeVisible();
+    await expect(header).toHaveJSProperty('inert', true);
+    await expect(mainContent).toHaveJSProperty('inert', true);
+    await expect(header).toHaveAttribute('aria-hidden', 'true');
+    await expect(mainContent).toHaveAttribute('aria-hidden', 'true');
+    await expect(page.getByRole('main')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Toggle navigation' })).toHaveCount(0);
+    await expect(firstNavItem).toBeFocused();
+
+    await page.keyboard.press('Shift+Tab');
+    await expect(lastNavItem).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(firstNavItem).toBeFocused();
     await page.keyboard.press('Tab');
     expect(await page.evaluate(() => document.activeElement.closest('#sidebar'))).not.toBeNull();
     await page.keyboard.press('Escape');
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     await expect(toggle).toBeFocused();
+    await expect(sidebar).toHaveJSProperty('inert', true);
+    await expect(header).toHaveJSProperty('inert', false);
+    await expect(mainContent).toHaveJSProperty('inert', false);
+    await expect(header).not.toHaveAttribute('aria-hidden', 'true');
+    await expect(mainContent).not.toHaveAttribute('aria-hidden', 'true');
+    await expect(sidebar).not.toHaveAttribute('aria-modal', 'true');
+    await expect(page.getByRole('main')).toHaveCount(1);
 
     await toggle.click();
     await page.locator('#sidebar-backdrop').click({ position: { x: 350, y: 120 } });
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     await expect(toggle).toBeFocused();
+    await expect(sidebar).toHaveJSProperty('inert', true);
+    await expect(header).toHaveJSProperty('inert', false);
+    await expect(mainContent).toHaveJSProperty('inert', false);
 
     await toggle.click();
     await page.getByRole('button', { name: 'Query Builder' }).click();
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     await expect(toggle).toBeFocused();
+    await expect(sidebar).toHaveJSProperty('inert', true);
+    await expect(header).toHaveJSProperty('inert', false);
+    await expect(mainContent).toHaveJSProperty('inert', false);
+
+    await toggle.click();
+    await expect(closeButton).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(toggle).toBeFocused();
+    await expect(sidebar).toHaveJSProperty('inert', true);
+
+    await toggle.click();
+    await expect(closeButton).toBeFocused();
+    await closeButton.tap();
+    await expect(toggle).toBeFocused();
+    await expect(sidebar).toHaveJSProperty('inert', true);
+
+    await toggle.click();
+    await expect(closeButton).toBeFocused();
+    await page.setViewportSize({ width: 800, height: 900 });
+    await expect(closeButton).toBeHidden();
+    await expect(toggle).toBeFocused();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(toggle).toBeFocused();
+    await expect(sidebar).toHaveJSProperty('inert', true);
   } else {
     await expect(toggle).toHaveAttribute('aria-expanded', 'true');
     await expect(sidebar).toHaveJSProperty('inert', false);
+    await expect(closeButton).toBeHidden();
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     await expect(sidebar).toHaveJSProperty('inert', true);

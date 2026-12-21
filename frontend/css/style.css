@@ -124,6 +124,7 @@ input, select, textarea { font-family: var(--font); }
   overflow: hidden; z-index: 40;
 }
 .sidebar.collapsed { width: 0; min-width: 0; border-right-color: transparent; }
+.sidebar-close { display: none; }
 .sidebar-nav { list-style: none; padding: 12px 10px; flex: 1; overflow-y: auto; overflow-x: hidden; }
 .sidebar-nav li { margin-bottom: 2px; }
 .nav-item {
@@ -473,8 +474,15 @@ body.widget-resizing { user-select: none; cursor: nwse-resize; }
     transform: translateX(-100%);
     box-shadow: var(--shadow); border-right: 1px solid var(--border);
   }
-  .sidebar.mobile-open { transform: translateX(0); }
+  .sidebar.mobile-open { transform: translateX(0); overscroll-behavior: contain; }
   .sidebar.collapsed { width: min(280px, 86vw); min-width: 0; border-right-color: var(--border); }
+  .sidebar-close {
+    display: grid; place-items: center; align-self: flex-end;
+    width: 40px; height: 40px; margin: 8px 10px 0;
+    border: 1px solid var(--border); border-radius: var(--radius-sm);
+    background: var(--surface); color: var(--text); font-size: 24px; line-height: 1;
+  }
+  .sidebar-close:hover { background: var(--surface-2); }
   .sidebar-backdrop {
     display: block; position: fixed; inset: var(--header-h) 0 0 0;
     background: rgba(2,6,14,.45); z-index: 35;
