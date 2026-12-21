@@ -1,9 +1,11 @@
 # Litabase API reference
 
 Litabase serves its JSON API below `/api`. For local development the default
-origin is `http://localhost:3000`; when using the production Compose setup,
-send requests through the Nginx origin on port 80 or through your configured
-HTTPS reverse proxy.
+origin is `http://localhost:3000`. The production Compose Nginx listener uses
+plain HTTP on port 80 and should be reachable only from trusted local paths or
+the separately configured HTTPS reverse proxy. Public clients must use that
+HTTPS origin so passwords, invitation codes, and bearer tokens are encrypted
+in transit.
 
 ## Authentication and access
 
@@ -92,8 +94,8 @@ curl --fail-with-body "$API/queries/run" \
 
 Query results contain `columns`, `rows`, and `rowCount`; `executionMs` is
 included for completed query runs. A result may include `truncated: true` when
-the configured row or response-size limit is reached. Saved query responses
-also set `X-Query-Cache` to `HIT` or `MISS`.
+the configured row or response-size limit is reached. Only `POST /api/queries/:id/run`
+responses include `X-Query-Cache` (`HIT` or `MISS`).
 
 Example saved-query request body:
 
@@ -123,8 +125,9 @@ filter body is mutually exclusive with `parameters`:
 Filter operators are `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `like`, `nlike`,
 `in`, and `notin`. At most eight filters are accepted. `values` may be a
 single value or an array of up to 20 values; arrays are useful with `in` and
-`notin`. Filters that do not match a query result column are skipped so
-unrelated widgets can still run.
+`notin`. The `gt`, `ge`, `lt`, `le`, `like`, and `nlike` operators require
+exactly one non-null value. Filters that do not match a query result column
+are skipped so unrelated widgets can still run.
 
 ### Models, dashboards, and delivery
 
@@ -138,11 +141,11 @@ unrelated widgets can still run.
 | GET | `/api/dashboards` | Any | List dashboards available to the user |
 | GET | `/api/dashboards/:id` | Any | Read an authorized dashboard and its widgets |
 | POST | `/api/dashboards` | Admin/Editor | Create a dashboard |
-| PUT | `/api/dashboards/:id` | Admin/Editor | Update a dashboard you own (admins can manage any) |
-| DELETE | `/api/dashboards/:id` | Admin/Editor | Delete a dashboard you own (admins can manage any) |
-| POST | `/api/dashboards/:id/widgets` | Admin/Editor | Add a widget to a dashboard you own (admins can manage any) |
-| PUT | `/api/dashboards/:id/widgets/:widgetId` | Admin/Editor | Update a widget on a dashboard you own (admins can manage any) |
-| DELETE | `/api/dashboards/:id/widgets/:widgetId` | Admin/Editor | Remove a widget from a dashboard you own (admins can manage any) |
+| PUT | `/api/dashboards/:id` | Admin/Editor | Update a dashboard you own if it has no dashboard/delivery grants or schedules (admins can manage any) |
+| DELETE | `/api/dashboards/:id` | Admin/Editor | Delete a dashboard you own if it has no dashboard/delivery grants or schedules (admins can manage any) |
+| POST | `/api/dashboards/:id/widgets` | Admin/Editor | Add a widget to an editable dashboard (admins can manage any) |
+| PUT | `/api/dashboards/:id/widgets/:widgetId` | Admin/Editor | Update a widget on an editable dashboard (admins can manage any) |
+| DELETE | `/api/dashboards/:id/widgets/:widgetId` | Admin/Editor | Remove a widget from an editable dashboard (admins can manage any) |
 | GET | `/api/dashboards/:id/widgets/:widgetId/revisions` | Admin | List revisions available to publish |
 | PUT | `/api/dashboards/:id/widgets/:widgetId/revisions` | Admin | Publish a query revision using `revision` and `expected` UUIDs |
 | GET | `/api/schedules` | Admin/Editor | List schedules for authorized dashboards |
@@ -151,7 +154,7 @@ unrelated widgets can still run.
 | DELETE | `/api/schedules/:id` | Admin/Editor | Delete an authorized schedule |
 | POST | `/api/schedules/:id/run` | Admin/Editor | Trigger an authorized schedule manually |
 | GET | `/api/alerts` | Admin/Editor | List alerts (editors see their own) |
-| POST | `/api/alerts` | Admin/Editor | Create an alert on a saved query you own |
+| POST | `/api/alerts` | Admin/Editor | Create an alert on a saved query you own (admins can use any query on a granted connection) |
 | PUT | `/api/alerts/:id` | Admin/Editor | Update an alert you own (admins can manage all) |
 | DELETE | `/api/alerts/:id` | Admin/Editor | Delete an alert you own (admins can manage all) |
 
@@ -175,5 +178,8 @@ not returned to clients.
 
 Login and registration are limited to 20 requests per 15 minutes by default;
 query runs to 60 per user per minute; connection metadata operations to 120
-per user per minute. See the [environment variable reference](README.md#environment-variable-reference)
-to configure these limits.
+per user per minute; alert mutations to 20 per user per 15 minutes. The
+corresponding settings are `AUTH_RATE_LIMIT_MAX`, `QUERY_RATE_LIMIT_MAX`,
+`METADATA_RATE_LIMIT_MAX`, and `ALERT_MUTATION_RATE_LIMIT_MAX`. See the
+[environment variable reference](README.md#environment-variable-reference) to
+configure these limits.

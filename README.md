@@ -225,8 +225,16 @@ Services started:
 | `frontend` | Nginx serving `frontend/dist/`, proxying `/api` to backend |
 
 The bundled Nginx config at `docker/nginx.conf` listens for plain HTTP on port
-80; it does not terminate TLS. Place a separately configured HTTPS reverse
-proxy in front of Litabase for public deployments. See the
+80; it does not terminate TLS. Production Compose publishes that port on all
+host interfaces, so restrict it to trusted clients. For a reverse proxy on the
+same host, use an override that binds the frontend to loopback, such as
+`127.0.0.1:8080:80`; for a remote proxy, allow port 80 only from that proxy at
+the firewall. Public clients must use the separately configured HTTPS proxy.
+
+This change removes the unused `443:443` mapping because bundled Nginx does
+not listen for TLS. If you have replaced its config with one that does listen
+on 443, preserve that mapping in a Compose override before recreating the
+frontend, or complete the HTTPS proxy migration first. See the
 [internal Docker bundle guide](docker/release/README.md) for the separately
 packaged self-hosted release, including its limitations, backup and recovery
 instructions.
@@ -235,11 +243,11 @@ Keep the backend port private so public traffic reaches it through Nginx. Nginx 
 
 ### Docker image (GHCR)
 
-CI publishes the backend image to GitHub Container Registry on every push to `main` and on version tags:
+CI publishes the backend image to GitHub Container Registry on every push to `main` and on version tags. For a Git tag `v1.2.3`, the published semver tag is `1.2.3`:
 
 ```bash
 docker pull ghcr.io/ashiqahmed005/litabase/backend:main
-docker pull ghcr.io/ashiqahmed005/litabase/backend:v1.2.3
+docker pull ghcr.io/ashiqahmed005/litabase/backend:1.2.3
 ```
 
 ---
