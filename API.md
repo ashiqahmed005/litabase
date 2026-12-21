@@ -1,0 +1,179 @@
+# Litabase API reference
+
+Litabase serves its JSON API below `/api`. For local development the default
+origin is `http://localhost:3000`; when using the production Compose setup,
+send requests through the Nginx origin on port 80 or through your configured
+HTTPS reverse proxy.
+
+## Authentication and access
+
+`POST /api/auth/register` and `POST /api/auth/login` are public. Registration
+requires the bootstrap code for the first administrator or a valid invitation
+code for another account. Successful registration and login return a JWT in
+the `token` field. Send it on every other endpoint:
+
+```http
+Authorization: Bearer <token>
+```
+
+Roles are `admin`, `editor`, and `viewer`. A role alone does not grant access
+to every connection or dashboard: administrators grant resource access, and
+the API checks those grants on requests. Editors generally manage their own
+queries, models, dashboards, schedules, and alerts. Administrators can manage
+accounts and shared resources. Viewers can read granted dashboards and run
+queries published to their dashboard widgets.
+
+Connections support `postgres`, `mysql`, `sqlite`, and `clickhouse`.
+
+Example login:
+
+```sh
+API=http://localhost:3000/api
+curl --fail-with-body "$API/auth/login" \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"analyst@example.com","password":"replace-with-password"}'
+```
+
+Copy the returned `token` into the `TOKEN` shell variable before running the
+authenticated examples below.
+
+## Endpoints
+
+`Any` means any authenticated user. All listed role requirements also require
+the relevant resource grant where applicable.
+
+### Setup and accounts
+
+| Method | Path | Access | Purpose |
+|---|---|---|---|
+| GET | `/api/setup` | Admin | Read setup status |
+| POST | `/api/setup/source` | Admin | Connect the sample or an authorized source during setup |
+| POST | `/api/setup/finish` | Admin | Save the starter dashboard selection |
+| POST | `/api/auth/register` | Public | Register the first admin or consume an invitation |
+| POST | `/api/auth/login` | Public | Log in and receive a JWT |
+| GET | `/api/auth/me` | Any | Read the current user |
+| POST | `/api/auth/invitations` | Admin | Issue a one-use invitation |
+| PUT | `/api/auth/grants` | Admin | Grant or revoke connection, dashboard, or delivery access |
+| GET | `/api/admin` | Admin | Read account and access overview |
+| GET | `/api/admin/diagnostics` | Admin | Read redacted runtime and migration diagnostics |
+| PUT | `/api/admin/users/:id` | Admin | Change a role, suspend, or resume an account |
+| DELETE | `/api/admin/users/:id` | Admin | Remove an account |
+| POST | `/api/admin/invitations/revoke` | Admin | Revoke an invitation by email |
+
+### Connections and query execution
+
+| Method | Path | Access | Purpose |
+|---|---|---|---|
+| GET | `/api/connections` | Admin/Editor | List connections available to the user |
+| POST | `/api/connections` | Admin | Create a connection |
+| POST | `/api/connections/:id/test` | Admin/Editor | Test an authorized connection |
+| GET | `/api/connections/:id/tables` | Admin/Editor | List source tables |
+| GET | `/api/connections/:id/columns?table=...&schema=...` | Admin/Editor | List columns for a table |
+| GET | `/api/connections/:id/schema` | Admin/Editor | Read source schema metadata |
+| PUT | `/api/connections/:id` | Admin | Update a connection |
+| DELETE | `/api/connections/:id` | Admin | Delete a connection with no dependent saved queries or models |
+| POST | `/api/queries/run` | Admin/Editor | Run ad-hoc SQL on an authorized connection |
+| GET | `/api/queries/history` | Any | Read the current user's latest 50 run outcomes (metadata only) |
+| GET | `/api/queries` | Admin/Editor | List saved queries |
+| GET | `/api/queries/:id` | Admin/Editor | Read an authorized saved query |
+| POST | `/api/queries` | Admin/Editor | Save a query |
+| PUT | `/api/queries/:id` | Admin/Editor | Update a query you own (admins can manage queries on granted connections) |
+| DELETE | `/api/queries/:id` | Admin/Editor | Delete an owned query (admins can manage queries on granted connections) |
+| POST | `/api/queries/:id/run` | Any | Run an authorized saved query; viewers need a published dashboard widget |
+
+Example ad-hoc PostgreSQL query with a bound parameter:
+
+```sh
+curl --fail-with-body "$API/queries/run" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"connection_id":"<connection-uuid>","sql":"SELECT region, total FROM orders WHERE region = $1","parameters":["North"]}'
+```
+
+Query results contain `columns`, `rows`, and `rowCount`; `executionMs` is
+included for completed query runs. A result may include `truncated: true` when
+the configured row or response-size limit is reached. Saved query responses
+also set `X-Query-Cache` to `HIT` or `MISS`.
+
+Example saved-query request body:
+
+```json
+{
+  "name": "Orders by region",
+  "sql_text": "SELECT region, total FROM orders WHERE region = $1",
+  "connection_id": "<connection-uuid>"
+}
+```
+
+Send it to `POST /api/queries`. `description` is optional. The SQL text is
+stored as provided and runs against the selected authorized connection.
+
+Dashboard filters are submitted to a saved query run with its widget ID. The
+filter body is mutually exclusive with `parameters`:
+
+```json
+{
+  "widget_id": "<widget-uuid>",
+  "filters": [
+    {"column": "region", "op": "eq", "values": "North"}
+  ]
+}
+```
+
+Filter operators are `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `like`, `nlike`,
+`in`, and `notin`. At most eight filters are accepted. `values` may be a
+single value or an array of up to 20 values; arrays are useful with `in` and
+`notin`. Filters that do not match a query result column are skipped so
+unrelated widgets can still run.
+
+### Models, dashboards, and delivery
+
+| Method | Path | Access | Purpose |
+|---|---|---|---|
+| GET | `/api/models` | Admin/Editor | List models on granted connections |
+| GET | `/api/models/:id` | Admin/Editor | Read a model on a granted connection |
+| POST | `/api/models` | Admin/Editor | Create a model on a granted connection |
+| PUT | `/api/models/:id` | Admin/Editor | Update a model you own (admins can manage any model on granted connections) |
+| DELETE | `/api/models/:id` | Admin/Editor | Delete a model you own (admins can manage any model on granted connections) |
+| GET | `/api/dashboards` | Any | List dashboards available to the user |
+| GET | `/api/dashboards/:id` | Any | Read an authorized dashboard and its widgets |
+| POST | `/api/dashboards` | Admin/Editor | Create a dashboard |
+| PUT | `/api/dashboards/:id` | Admin/Editor | Update a dashboard you own (admins can manage any) |
+| DELETE | `/api/dashboards/:id` | Admin/Editor | Delete a dashboard you own (admins can manage any) |
+| POST | `/api/dashboards/:id/widgets` | Admin/Editor | Add a widget to a dashboard you own (admins can manage any) |
+| PUT | `/api/dashboards/:id/widgets/:widgetId` | Admin/Editor | Update a widget on a dashboard you own (admins can manage any) |
+| DELETE | `/api/dashboards/:id/widgets/:widgetId` | Admin/Editor | Remove a widget from a dashboard you own (admins can manage any) |
+| GET | `/api/dashboards/:id/widgets/:widgetId/revisions` | Admin | List revisions available to publish |
+| PUT | `/api/dashboards/:id/widgets/:widgetId/revisions` | Admin | Publish a query revision using `revision` and `expected` UUIDs |
+| GET | `/api/schedules` | Admin/Editor | List schedules for authorized dashboards |
+| POST | `/api/schedules` | Admin/Editor | Create a schedule for an authorized dashboard |
+| PUT | `/api/schedules/:id` | Admin/Editor | Update an owned or administrated schedule |
+| DELETE | `/api/schedules/:id` | Admin/Editor | Delete an authorized schedule |
+| POST | `/api/schedules/:id/run` | Admin/Editor | Trigger an authorized schedule manually |
+| GET | `/api/alerts` | Admin/Editor | List alerts (editors see their own) |
+| POST | `/api/alerts` | Admin/Editor | Create an alert on a saved query you own |
+| PUT | `/api/alerts/:id` | Admin/Editor | Update an alert you own (admins can manage all) |
+| DELETE | `/api/alerts/:id` | Admin/Editor | Delete an alert you own (admins can manage all) |
+
+### Health
+
+| Method | Path | Access | Purpose |
+|---|---|---|---|
+| GET | `/api/health` | Public | Compatibility health check |
+| GET | `/api/health/live` | Public | Process liveness |
+| GET | `/api/health/ready` | Public | Metadata database readiness; does not test analytics sources |
+
+## Request and error behavior
+
+Write endpoints accept JSON. Invalid request bodies return `400`; unknown
+properties are stripped during validation. Authentication failures return
+`401`, missing role or resource access returns `403`, missing resources return
+`404`, and conflicting changes return `409`. Rate-limited endpoints return
+`429`. Application errors use a JSON object with an `error` message. Internal
+errors return a generic `500` message; database details and credentials are
+not returned to clients.
+
+Login and registration are limited to 20 requests per 15 minutes by default;
+query runs to 60 per user per minute; connection metadata operations to 120
+per user per minute. See the [environment variable reference](README.md#environment-variable-reference)
+to configure these limits.
