@@ -18,7 +18,7 @@ export default [
       'no-console':        'warn',
     },
     settings: {
-      'import/resolver': { node: { extensions: ['.js'] } },
+      'import-x/resolver': { node: { extensions: ['.js'] } },
     },
   },
 ];
