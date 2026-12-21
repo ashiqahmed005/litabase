@@ -6,13 +6,6 @@ const scheduleRepo = require('../../src/repositories/scheduleRepository');
 const { sendReport } = require('../../src/services/emailer');
 const { startSchedule, stopSchedule } = require('../../src/services/scheduler');
 
-const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-async function waitForReports(count, timeout = 2500) {
-  const deadline = Date.now() + timeout;
-  while (sendReport.mock.calls.length < count && Date.now() < deadline) await wait(20);
-  expect(sendReport.mock.calls.length).toBeGreaterThanOrEqual(count);
-}
-
 beforeEach(() => {
   jest.clearAllMocks();
   // E3 replaces the owner-only check with a live delivery-grant check.
@@ -29,9 +22,11 @@ beforeEach(() => {
 
 afterEach(() => {
   stopSchedule('real-cron');
+  jest.useRealTimers();
 });
 
-test('node-cron ticks in real time, stops, restarts, and replaces duplicate registrations', async () => {
+test('node-cron starts, stops, restarts, and replaces duplicate registrations under a controlled clock', async () => {
+  jest.useFakeTimers({ now: new Date('2026-01-01T00:00:00.000Z') });
   const schedule = {
     id: 'real-cron',
     name: 'Real cron integration',
@@ -43,14 +38,16 @@ test('node-cron ticks in real time, stops, restarts, and replaces duplicate regi
 
   startSchedule(schedule);
   startSchedule(schedule); // Replacing a duplicate must stop its prior task.
-  await waitForReports(1);
+  await jest.advanceTimersByTimeAsync(1000);
+  expect(sendReport).toHaveBeenCalledTimes(1);
 
   stopSchedule(schedule.id);
-  await wait(1100);
+  await jest.advanceTimersByTimeAsync(2000);
   expect(sendReport).toHaveBeenCalledTimes(1);
 
   startSchedule(schedule);
-  await waitForReports(2);
+  await jest.advanceTimersByTimeAsync(1000);
+  expect(sendReport).toHaveBeenCalledTimes(2);
 
   const claims = scheduleRepo.claimScheduledRun.mock.calls;
   expect(claims.length).toBeGreaterThanOrEqual(2);
