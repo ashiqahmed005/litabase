@@ -2,6 +2,7 @@
 !docker/nginx.conf
 !frontend/package*.json
 !frontend/index.html
+!frontend/embed.html
 !frontend/vite.config.js
 !frontend/css/**
 !frontend/js/**
