@@ -227,9 +227,22 @@ Services started:
 The bundled Nginx config at `docker/nginx.conf` listens for plain HTTP on port
 80; it does not terminate TLS. Production Compose publishes that port on all
 host interfaces, so restrict it to trusted clients. For a reverse proxy on the
-same host, use an override that binds the frontend to loopback, such as
-`127.0.0.1:8080:80`; for a remote proxy, allow port 80 only from that proxy at
-the firewall. Public clients must use the separately configured HTTPS proxy.
+same host, use Docker Compose 2.24.4 or newer and the included
+[`docker-compose.proxy.example.yml`](docker-compose.proxy.example.yml) override.
+Its `!override` replaces the base port mapping so the frontend is reachable
+only from the local proxy on port 8080:
+
+```yaml
+services:
+  frontend:
+    ports: !override
+      - "127.0.0.1:8080:80"
+```
+
+Start the stack with
+`docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.proxy.example.yml up -d`.
+For a remote proxy, allow port 80 only from that proxy at the firewall. Public
+clients must use the separately configured HTTPS proxy.
 
 This change removes the unused `443:443` mapping because bundled Nginx does
 not listen for TLS. If you have replaced its config with one that does listen
