@@ -4,8 +4,9 @@ import { Router } from '../core/router.js';
 import { Store } from '../core/store.js';
 import { Modal } from '../ui/modal.js';
 import { Toast } from '../ui/toast.js';
+import { manageDashboardEmbeds } from './embeds.js';
 
-const views = ['Members', 'Invitations', 'Audit log', 'System diagnostics'];
+const views = ['Members', 'Invitations', 'Embeds', 'Audit log', 'System diagnostics'];
 let selected = 'Members';
 let snapshot;
 let generation = 0;
@@ -274,6 +275,11 @@ function render() {
     summary = 'Pending invitations · Only active codes appear here.';
     items = invites.map(i => row(i.email, i.role + ' · Expires ' + new Date(i.expires_at).toLocaleString(),
       button('Revoke', () => change(() => Http.post('/admin/invitations/revoke', { email:i.email })), 'danger')));
+  } else if (selected === 'Embeds') {
+    const dashboards = snapshot.resources.filter(item => item.resource === 'dashboard');
+    summary = 'Create and revoke short-lived read-only links for published dashboard widgets.';
+    items = dashboards.map(dashboard => row(dashboard.name, 'Dashboard embed links',
+      button('Manage embeds', () => manageDashboardEmbeds(dashboard), 'primary')));
   } else {
     summary = 'Latest 100 administrative changes · Times shown in your local timezone.';
     items = events.map(e => row(e.action + ' · ' + (e.actor_email || e.actor),

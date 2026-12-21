@@ -18,7 +18,8 @@ function bindRequest(req, res, next) {
   res.once('close', () => {
     if (!res.writableFinished) controller.abort(new AppError('Query cancelled', 499));
   });
-  return scope.run({ user: req.user.id, signal: controller.signal }, next);
+  const ownerId = req.user?.id || req.embedGrant?.id || 'anonymous';
+  return scope.run({ user: ownerId, signal: controller.signal }, next);
 }
 
 async function execute(work, options = {}) {

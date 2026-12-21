@@ -21,7 +21,7 @@ app.use(helmet({
       fontSrc:    ["'self'"],
       connectSrc: ["'self'"],
       objectSrc:  ["'none'"],
-      frameAncestors: ["'self'"],
+      frameAncestors: ["'none'"],
     },
   },
   crossOriginEmbedderPolicy: false,
@@ -62,6 +62,7 @@ app.use('/api/connections', require('./routes/connections'));
 app.use('/api/queries',     require('./routes/queries'));
 app.use('/api/models',      require('./routes/models'));
 app.use('/api/dashboards',  require('./routes/dashboards'));
+app.use('/api/embed', require('./routes/embed'));
 app.use('/api/schedules',   require('./routes/schedules'));
 app.use('/api/alerts',      require('./routes/alerts'));
 

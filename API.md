@@ -61,6 +61,9 @@ the relevant resource grant where applicable.
 | PUT | `/api/admin/users/:id` | Admin | Change a role, suspend, or resume an account |
 | DELETE | `/api/admin/users/:id` | Admin | Remove an account |
 | POST | `/api/admin/invitations/revoke` | Admin | Revoke an invitation by email |
+| GET | `/api/dashboards/:id/embed-grants` | Admin | Inspect dashboard embed grants; token values are never returned |
+| POST | `/api/dashboards/:id/embed-grants` | Admin | Create a revocable, expiring read-only dashboard capability |
+| DELETE | `/api/dashboards/:id/embed-grants/:grantId` | Admin | Disable a dashboard embed capability immediately |
 
 ### Connections and query execution
 
@@ -157,6 +160,36 @@ are skipped so unrelated widgets can still run.
 | POST | `/api/alerts` | Admin/Editor | Create an alert on a saved query you own (admins can use any query on a granted connection) |
 | PUT | `/api/alerts/:id` | Admin/Editor | Update an alert you own (admins can manage all) |
 | DELETE | `/api/alerts/:id` | Admin/Editor | Delete an alert you own (admins can manage all) |
+
+### Signed dashboard embeds
+
+Embedding is disabled unless `EMBED_ALLOWED_ORIGINS` contains one or more exact
+HTTPS parent origins. Administrators can create grants for one dashboard with
+`POST /api/dashboards/:id/embed-grants` and a JSON body such as
+`{"parent_origin":"https://portal.example.com","expires_in_seconds":3600}`.
+The lifetime must be between 300 seconds and 24 hours. The response includes a
+signed capability token once. Keep it private. Later `GET` requests list grant
+metadata only; they never return the token. `DELETE` revokes a grant
+immediately.
+
+Open the embed with `/embed/<grant-uuid>/<dashboard-uuid>#<token>`. The browser removes the
+fragment from the address bar before requesting data, then sends the token only
+in the `Authorization: Embed <token>` header. It is not placed in query
+parameters or local storage.
+
+| Method | Path | Access | Purpose |
+|---|---|---|---|
+| GET | `/api/embed/grants/:grantId/dashboards/:dashboardId` | Embed capability | Read dashboard title, description, and safe widget display settings |
+| POST | `/api/embed/grants/:grantId/dashboards/:dashboardId/widgets/:widgetId/run` | Embed capability | Run that dashboard widget's pinned revision and return result columns/rows |
+
+The capability is scoped to one dashboard and its pinned widget revisions, and
+the embed shell's per-grant CSP allows only that grant's configured parent
+origin. Editors cannot change an actively embedded dashboard until its grants
+expire or are revoked; administrators retain management access. The embed API
+has no dashboard enumeration, saved-query, connection,
+ad-hoc SQL, or mutation endpoints. Normal application pages reject framing. A
+custom reverse proxy must apply the same per-grant `frame-ancestors` policy
+and deny framing for normal routes.
 
 ### Health
 

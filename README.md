@@ -196,6 +196,9 @@ export JWT_SECRET=<64-char-random-string>
 export ENCRYPTION_KEY=$(openssl rand -hex 32)
 export BOOTSTRAP_TOKEN=$(openssl rand -hex 32)
 export FRONTEND_URL=https://your-domain.example.com
+# Optional: exact HTTPS parent origins that may frame signed dashboards.
+# Leave unset to keep embed routes non-frameable.
+# export EMBED_ALLOWED_ORIGINS="https://reports.example.com https://portal.example.com"
 export SMTP_HOST=smtp.example.com
 export SMTP_USER=reports@example.com
 export SMTP_PASS=<smtp-password>
@@ -243,6 +246,14 @@ Start the stack with
 `docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.proxy.example.yml up -d`.
 For a remote proxy, allow port 80 only from that proxy at the firewall. Public
 clients must use the separately configured HTTPS proxy.
+
+To enable signed embeds, set `EMBED_ALLOWED_ORIGINS` to exact HTTPS origins,
+for example `https://portal.example.com https://reports.example.com`. The
+bundled Nginx applies those origins only to `/embed/`; normal application pages
+remain non-frameable. With the variable unset, no embed grant can be issued
+and `/embed/` requests fail closed. If you replace the bundled Nginx config or
+use another reverse proxy, configure the same per-grant frame policy there and
+keep other application routes non-frameable.
 
 This change removes the unused `443:443` mapping because bundled Nginx does
 not listen for TLS. If you have replaced its config with one that does listen
@@ -321,6 +332,9 @@ Dependabot opens weekly batched PRs for npm (backend + frontend) and GitHub Acti
 | `QUERY_RATE_LIMIT_MAX` | No | Query runs per user per minute (default `60`) |
 | `ALERT_MUTATION_RATE_LIMIT_MAX` | No | Alert create/update/delete requests per user per 15 min (default `20`) |
 | `METADATA_RATE_LIMIT_MAX` | No | Tables/columns calls per user per minute (default `120`) |
+| `EMBED_ALLOWED_ORIGINS` | No | Space-separated HTTPS origins allowed to frame signed dashboard embeds. Unset means embedding remains non-frameable. |
+| `EMBED_QUERY_RATE_LIMIT_MAX` | No | Embedded widget query requests per capability per minute (default `60`) |
+| `EMBED_ACCESS_RATE_LIMIT_MAX` | No | Embedded dashboard API requests per client IP per minute (default `120`) |
 | `SMTP_HOST` | No* | SMTP server for scheduled report emails |
 | `SMTP_PORT` | No | SMTP submission port (default `587`); relay must support STARTTLS and present a trusted certificate for `SMTP_HOST` |
 | `SMTP_CA_FILE` | No | Optional PEM CA certificate accessible to the backend; added to system roots for a private SMTP relay |

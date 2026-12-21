@@ -37,6 +37,20 @@ const queryRunLimiter = makeLimiter({
   message: 'Query rate limit exceeded, please slow down.',
 });
 
+const embedRunLimiter = makeLimiter({
+  windowMs: 60 * 1000,
+  max: parseInt(process.env.EMBED_QUERY_RATE_LIMIT_MAX, 10) || 60,
+  keyGenerator: req => req.embedGrant?.id || rateLimit.ipKeyGenerator(req.ip),
+  message: 'Embedded query rate limit exceeded, please slow down.',
+});
+
+const embedAccessLimiter = makeLimiter({
+  windowMs: 60 * 1000,
+  max: parseInt(process.env.EMBED_ACCESS_RATE_LIMIT_MAX, 10) || 120,
+  keyGenerator: req => rateLimit.ipKeyGenerator(req.ip),
+  message: 'Embedded dashboard request limit exceeded, please slow down.',
+});
+
 const alertMutationLimiter = makeLimiter({
   windowMs: 15 * 60 * 1000,
   max: parseInt(process.env.ALERT_MUTATION_RATE_LIMIT_MAX, 10) || 20,
@@ -52,4 +66,7 @@ const metadataLimiter = makeLimiter({
   message: 'Metadata request limit exceeded, please slow down.',
 });
 
-module.exports = { makeLimiter, authLimiter, queryRunLimiter, alertMutationLimiter, metadataLimiter };
+module.exports = {
+  makeLimiter, authLimiter, queryRunLimiter, embedRunLimiter, embedAccessLimiter,
+  alertMutationLimiter, metadataLimiter,
+};

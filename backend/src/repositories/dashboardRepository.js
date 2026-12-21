@@ -11,7 +11,9 @@ async function editDashboard(id, user, write) {
     if (user.role !== 'admin') {
       const shared = await client.query(`SELECT 1 FROM dashboard_grants WHERE dashboard_id=$1
         UNION ALL SELECT 1 FROM schedules WHERE dashboard_id=$1
-        UNION ALL SELECT 1 FROM delivery_grants WHERE dashboard_id=$1 LIMIT 1`, [id]);
+        UNION ALL SELECT 1 FROM delivery_grants WHERE dashboard_id=$1
+        UNION ALL SELECT 1 FROM dashboard_embed_grants
+          WHERE dashboard_id=$1 AND revoked_at IS NULL AND expires_at>NOW() LIMIT 1`, [id]);
       if (shared.rowCount) throw new ForbiddenError();
     }
     const result = await write(client);
@@ -53,6 +55,31 @@ async function findAll(user) {
 
 async function findById(id) {
   const { rows } = await db.query('SELECT * FROM dashboards WHERE id = $1', [id]);
+  return rows[0] ?? null;
+}
+
+async function findEmbeddedDashboard(id) {
+  const { rows } = await db.query(
+    'SELECT id,name,description FROM dashboards WHERE id=$1', [id]
+  );
+  if (!rows[0]) return null;
+  const widgets = await db.query(
+    `SELECT w.id,w.title,w.chart_type,w.chart_config,w.position
+     FROM widgets w JOIN query_revisions r ON r.id=w.revision_id AND r.query_id=w.query_id
+     WHERE w.dashboard_id=$1 ORDER BY w.created_at,w.id`, [id]
+  );
+  return { ...rows[0], widgets: widgets.rows };
+}
+
+async function findEmbeddedWidget(dashboardId, widgetId) {
+  const { rows } = await db.query(
+    `SELECT w.id AS widget_id,r.sql_text,c.id AS connection_id,c.type,c.host,c.port,
+       c.database_name,c.username,c.password_encrypted,c.ssl_enabled
+     FROM widgets w
+     JOIN query_revisions r ON r.id=w.revision_id AND r.query_id=w.query_id
+     JOIN connections c ON c.id=r.connection_id
+     WHERE w.dashboard_id=$1 AND w.id=$2`, [dashboardId, widgetId]
+  );
   return rows[0] ?? null;
 }
 
@@ -151,4 +178,7 @@ async function removeWidget(dashboardId, widgetId, client = db) {
   await client.query('DELETE FROM widgets WHERE id = $1 AND dashboard_id = $2', [widgetId, dashboardId]);
 }
 
-module.exports = { editDashboard, findAll, findById, findWithWidgets, create, update, remove, addWidget, updateWidget, removeWidget };
+module.exports = {
+  editDashboard, findAll, findById, findWithWidgets, findEmbeddedDashboard,
+  findEmbeddedWidget, create, update, remove, addWidget, updateWidget, removeWidget,
+};

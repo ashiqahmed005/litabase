@@ -4,11 +4,14 @@ const asyncHandler = require('../middleware/asyncHandler');
 const { validate, validateId } = require('../middleware/validate');
 const schemas      = require('../validation/schemas');
 const ctrl         = require('../controllers/dashboardController');
+const embedGrants  = require('../controllers/embedGrantController');
+const Joi = require('joi');
 
 const { queryGrant, dashboardOwner } = require('../middleware/access');
 const checkWidget = queryGrant(req => req.body.query_id);
 router.param('id', validateId);
 router.param('widgetId', validateId);
+router.param('grantId', validateId);
 router.use(authenticate);
 
 router.get('/',                          asyncHandler(ctrl.list));
@@ -20,11 +23,19 @@ router.post('/:id/widgets',              requireRole('admin', 'editor'), dashboa
 router.put('/:id/widgets/:widgetId',     requireRole('admin', 'editor'), dashboardOwner, validate(schemas.widgetUpdate), checkWidget, asyncHandler(ctrl.updateWidget));
 router.delete('/:id/widgets/:widgetId',  requireRole('admin', 'editor'), dashboardOwner, asyncHandler(ctrl.removeWidget));
 
+const embedGrantPath = '/:id/embed-grants';
+router.get(embedGrantPath, requireRole('admin'), asyncHandler(embedGrants.list));
+router.post(embedGrantPath, requireRole('admin'),
+  validate(Joi.object({
+    parent_origin: Joi.string().min(1).max(255).required(),
+    expires_in_seconds: Joi.number().integer().min(300).max(86400).optional(),
+  }).required()), asyncHandler(embedGrants.create));
+router.delete(embedGrantPath + '/:grantId', requireRole('admin'), asyncHandler(embedGrants.revoke));
+
 
 const admin = require('../repositories/adminRepository');
 const publication = require('../repositories/publicationRepository');
 const { ConflictError } = require('../errors/AppError');
-const Joi = require('joi');
 const revision = Joi.string().uuid().required();
 const publicationPath = '/:id/widgets/:widgetId/revisions';
 router.get(publicationPath, requireRole('admin'), asyncHandler(async (req, res) => {
