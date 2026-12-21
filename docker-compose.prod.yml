@@ -26,6 +26,7 @@ services:
       METADATA_TLS: ${METADATA_TLS:-${DATABASE_URL:+verify}}
       BUNDLED_METADATA: internal
       BOOTSTRAP_TOKEN: ${BOOTSTRAP_TOKEN:-}
+      EMBED_ALLOWED_ORIGINS: ${EMBED_ALLOWED_ORIGINS:-}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health/ready').then(r=>process.exit(r.ok?0:1))"]
       interval: 10s
@@ -37,7 +38,7 @@ services:
     restart: always
     volumes:
       - ./frontend/dist:/usr/share/nginx/html:ro
-      - ./docker/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./docker/nginx.conf:/etc/nginx/templates/default.conf.template:ro
     ports:
       - "80:80"
     depends_on:

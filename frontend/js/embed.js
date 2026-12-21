@@ -1,0 +1,104 @@
+import { Charts } from './charts/charts.js';
+import { h } from './core/dom.js';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const CHART_TYPES = new Set(['bar', 'line', 'pie', 'scatter']);
+
+async function request(path, token, fetchImpl) {
+  const response = await fetchImpl('/api/embed/' + path, {
+    method: path.includes('/run') ? 'POST' : 'GET',
+    headers: { Authorization: 'Embed ' + token },
+    cache: 'no-store',
+    credentials: 'omit',
+    referrerPolicy: 'no-referrer',
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || 'Unable to load this embedded dashboard.');
+  return data;
+}
+
+function renderWidget(widget, result, root) {
+  const content = h('div', { class: 'embed-widget-content' });
+  const type = widget.chart_type;
+  if (!CHART_TYPES.has(type)) {
+    content.className = 'embed-widget-content widget-table-wrap';
+    Charts.renderTable(content, result.columns, result.rows);
+  } else {
+    content.className = 'embed-widget-content widget-chart-wrap';
+    const canvas = document.createElement('canvas');
+    const config = widget.chart_config || {};
+    const xColumn = config.x_column || result.columns[0];
+    const yColumn = config.y_column || result.columns[1];
+    Charts.renderWidgetChart(canvas, { instance: null }, type, result.columns, result.rows,
+      xColumn, yColumn, {
+        xLabel: config.x_label || xColumn,
+        yLabel: config.y_label || yColumn,
+        numberFormat: config.number_format === 'compact' ? 'compact' : 'number',
+      });
+    content.replaceChildren(canvas);
+  }
+  if (result.truncated) content.append(h('p', { class: 'embed-widget-note', role: 'status' },
+    'The source limited this result; only the returned rows are shown.'));
+  root.replaceChildren(content);
+}
+
+async function loadWidgets(widgets, resourcePath, token, root, fetchImpl) {
+  let next = 0;
+  async function worker() {
+    while (next < widgets.length) {
+      const index = next++;
+      const widget = widgets[index];
+      const card = root.children[index];
+      const content = card.querySelector('.embed-widget-content');
+      try {
+        const result = await request(`${resourcePath}/widgets/${widget.id}/run`, token, fetchImpl);
+        renderWidget(widget, result, content);
+      } catch (error) {
+        content.replaceChildren(h('p', { class: 'embed-widget-error', role: 'alert' }, error.message));
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(2, widgets.length) }, worker));
+}
+
+export async function startEmbeddedDashboard({
+  documentRef = document,
+  locationRef = window.location,
+  historyRef = window.history,
+  fetchImpl = window.fetch.bind(window),
+} = {}) {
+  const root = documentRef.getElementById('embed-root');
+  if (!root) return;
+  const token = locationRef.hash.startsWith('#') ? locationRef.hash.slice(1) : '';
+  historyRef.replaceState(null, '', locationRef.pathname + locationRef.search);
+  const match = /^\/embed\/([0-9a-f-]{36})\/([0-9a-f-]{36})\/?$/i.exec(locationRef.pathname);
+  const grantId = match?.[1];
+  const dashboardId = match?.[2];
+  if (!UUID.test(grantId || '') || !UUID.test(dashboardId || '') || !token || token.length > 2048) {
+    root.setAttribute('aria-busy', 'false');
+    root.replaceChildren(h('p', { class: 'embed-status', role: 'alert' }, 'This embed link is invalid or expired.'));
+    return;
+  }
+
+  try {
+    const resourcePath = `grants/${grantId}/dashboards/${dashboardId}`;
+    const dashboard = await request(resourcePath, token, fetchImpl);
+    const widgets = Array.isArray(dashboard.widgets) ? dashboard.widgets : [];
+    const header = h('header', { class: 'embed-header' },
+      h('h1', {}, dashboard.name || 'Dashboard'),
+      dashboard.description ? h('p', { class: 'embed-description' }, dashboard.description) : null);
+    const grid = h('div', { class: 'embed-grid' }, widgets.map(widget =>
+      h('section', { class: 'embed-widget', 'aria-labelledby': `embed-widget-title-${widget.id}` },
+        h('h2', { id: `embed-widget-title-${widget.id}` }, widget.title || 'Widget'),
+        h('div', { class: 'embed-widget-content', role: 'status' }, 'Loading results…'))));
+    root.setAttribute('aria-busy', 'false');
+    root.replaceChildren(header, widgets.length ? grid
+      : h('p', { class: 'embed-status' }, 'This dashboard has no published widgets.'));
+    await loadWidgets(widgets, resourcePath, token, grid, fetchImpl);
+  } catch (error) {
+    root.setAttribute('aria-busy', 'false');
+    root.replaceChildren(h('p', { class: 'embed-status', role: 'alert' }, error.message));
+  }
+}
+
+if (document.getElementById('embed-root')) startEmbeddedDashboard();

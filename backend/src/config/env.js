@@ -15,6 +15,12 @@ function validateProductionEnv(env = process.env) {
     problems.push('FRONTEND_URL must be set (allowed browser origin, e.g. https://app.example.com)');
   }
 
+  try {
+    require('./embed').configuredOrigins(env.EMBED_ALLOWED_ORIGINS);
+  } catch {
+    problems.push('EMBED_ALLOWED_ORIGINS must contain only unique HTTPS origins');
+  }
+
   if (problems.length) {
     throw new Error(
       `Missing production configuration:\n  - ${problems.join('\n  - ')}`

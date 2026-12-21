@@ -23,7 +23,7 @@ const uuid = require('joi').string().uuid({ version: ['uuidv4'] }).required();
 
 function validateId(req, _res, next, value) {
   if (uuid.validate(value).error) return next(new ValidationError('Invalid resource ID'));
-  for (const key of ['id', 'widgetId']) {
+  for (const key of ['id', 'widgetId', 'grantId', 'dashboardId']) {
     if (req.params[key] === value) req.params[key] = value.toLowerCase();
   }
   next();
