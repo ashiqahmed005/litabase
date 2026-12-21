@@ -48,16 +48,57 @@ document.addEventListener('DOMContentLoaded', () => {
   const _sidebar = document.getElementById('sidebar');
   const _backdrop = document.getElementById('sidebar-backdrop');
   const _sidebarToggle = document.getElementById('sidebar-toggle');
+  const _sidebarClose = document.getElementById('sidebar-close');
+  const _header = document.getElementById('header');
+  const _mainContent = document.querySelector('.main-content');
   const _mobileMq = window.matchMedia('(max-width: 760px)');
+  let _lastSidebarFocus = null;
+
+  const _getSidebarFocusable = () => [..._sidebar.querySelectorAll(
+    'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+  )].filter(element => {
+    if (element.closest('[hidden], [inert], .hidden, [aria-hidden="true"]')) return false;
+    const style = window.getComputedStyle(element);
+    return style.display !== 'none' && style.visibility !== 'hidden';
+  });
+
+  function _setMobileBackgroundInert(inert) {
+    for (const element of [_header, _mainContent]) {
+      if (!element) continue;
+      element.inert = inert;
+      if (inert) element.setAttribute('aria-hidden', 'true');
+      else element.removeAttribute('aria-hidden');
+    }
+  }
+
+  function _setSidebarDialogState(open) {
+    if (open) {
+      _sidebar.setAttribute('role', 'dialog');
+      _sidebar.setAttribute('aria-modal', 'true');
+    } else {
+      _sidebar.removeAttribute('role');
+      _sidebar.removeAttribute('aria-modal');
+    }
+  }
+
+  function _focusSidebar() {
+    _getSidebarFocusable()[0]?.focus();
+  }
 
   function _setSidebarExpanded(expanded, mobile = _mobileMq.matches) {
     _sidebarToggle?.setAttribute('aria-expanded', String(expanded));
-    _sidebar.inert = !expanded;
     if (mobile) {
+      _sidebar.inert = !expanded;
       _sidebar.classList.toggle('mobile-open', expanded);
       _backdrop?.classList.toggle('hidden', !expanded);
+      _setSidebarDialogState(expanded);
+      if (expanded) _focusSidebar();
+      _setMobileBackgroundInert(expanded);
     } else {
+      _sidebar.inert = !expanded;
       _sidebar.classList.toggle('collapsed', !expanded);
+      _setMobileBackgroundInert(false);
+      _setSidebarDialogState(false);
       localStorage.setItem('sidebar:collapsed', expanded ? '0' : '1');
     }
   }
@@ -65,23 +106,36 @@ document.addEventListener('DOMContentLoaded', () => {
   function _closeMobileSidebar(restoreFocus = true) {
     _setSidebarExpanded(false, true);
     if (restoreFocus) _sidebarToggle?.focus();
+    _lastSidebarFocus = null;
   }
 
   function _syncSidebar() {
     const mobile = _mobileMq.matches;
     if (mobile) {
+      const focusWasInSidebar = _sidebar.contains(document.activeElement) || _sidebar.contains(_lastSidebarFocus);
       _sidebar.classList.remove('collapsed');
       _sidebar.classList.remove('mobile-open');
       _sidebar.inert = true;
+      _setMobileBackgroundInert(false);
+      _setSidebarDialogState(false);
       _sidebarToggle?.setAttribute('aria-expanded', 'false');
       _backdrop?.classList.add('hidden');
+      if (focusWasInSidebar) _sidebarToggle?.focus();
+      _lastSidebarFocus = null;
     } else {
+      const focusWasInSidebar = _sidebar.contains(document.activeElement) || _sidebar.contains(_lastSidebarFocus);
       _sidebar.classList.remove('mobile-open');
       _backdrop?.classList.add('hidden');
+      _setMobileBackgroundInert(false);
+      _setSidebarDialogState(false);
       const expanded = localStorage.getItem('sidebar:collapsed') !== '1';
       _sidebar.classList.toggle('collapsed', !expanded);
       _sidebar.inert = !expanded;
       _sidebarToggle?.setAttribute('aria-expanded', String(expanded));
+      if (focusWasInSidebar && (!expanded || _sidebarClose === document.activeElement || _sidebarClose === _lastSidebarFocus)) {
+        _sidebarToggle?.focus();
+      }
+      _lastSidebarFocus = null;
     }
   }
 
@@ -100,10 +154,45 @@ document.addEventListener('DOMContentLoaded', () => {
     _closeMobileSidebar();
   });
 
+  _sidebarClose?.addEventListener('click', () => {
+    _closeMobileSidebar();
+  });
+
   document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && _mobileMq.matches && _sidebar.classList.contains('mobile-open')) {
+    if (!_mobileMq.matches || !_sidebar.classList.contains('mobile-open')) return;
+
+    if (event.key === 'Escape') {
       event.preventDefault();
       _closeMobileSidebar();
+      return;
+    }
+
+    if (event.key !== 'Tab') return;
+    const focusable = _getSidebarFocusable();
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (!first) {
+      event.preventDefault();
+      return;
+    }
+
+    if (event.shiftKey && (document.activeElement === first || !_sidebar.contains(document.activeElement))) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && (document.activeElement === last || !_sidebar.contains(document.activeElement))) {
+      event.preventDefault();
+      first.focus();
+    }
+  });
+
+  document.addEventListener('focusin', event => {
+    if (_sidebar.contains(event.target)) _lastSidebarFocus = event.target;
+    if (_mobileMq.matches && _sidebar.classList.contains('mobile-open') && !_sidebar.contains(event.target)) {
+      _focusSidebar();
+      return;
+    }
+    if (event.target !== document.body && event.target !== document.documentElement && !_sidebar.contains(event.target)) {
+      _lastSidebarFocus = null;
     }
   });
 
