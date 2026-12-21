@@ -48,7 +48,7 @@ describe('findWidgetsForDashboard()', () => {
     const result = await repo.findWidgetsForDashboard('d1');
 
     expect(db.query).toHaveBeenCalledWith(
-      expect.stringContaining('JOIN queries'),
+      expect.stringContaining('JOIN query_revisions'),
       ['d1']
     );
     expect(result).toEqual([row]);

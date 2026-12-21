@@ -1,34 +1,68 @@
-// Mock all three database drivers before the queryRunner module is loaded.
+// Mock the remote database drivers before the queryRunner module is loaded.
 // Jest hoists jest.mock() calls, so these intercept the lazy require()s
 // inside the driver functions even though they use require() at call-time.
 
+const mockPgCursor = {
+  text: '',
+  offset: 0,
+  _result: { fields: [] },
+  read: jest.fn((count, callback) => {
+    mockPgClient.execute(mockPgCursor.text).then(result => {
+      const fields = result.fields || [];
+      const rows = result.rows.slice(mockPgCursor.offset, mockPgCursor.offset + count).map(row => Array.isArray(row)
+        ? row : fields.map(field => row[field.name]));
+      mockPgCursor.offset += rows.length;
+      callback(null, rows, { fields });
+    }, callback);
+  }),
+  close: jest.fn().mockResolvedValue(undefined),
+};
+jest.mock('pg-cursor', () => jest.fn(function Cursor(text, values) {
+  mockPgCursor.text = text;
+  mockPgCursor.values = values;
+  mockPgCursor.offset = 0;
+  return mockPgCursor;
+}));
+
 const mockPgClient = {
   connect: jest.fn().mockResolvedValue(undefined),
-  query:   jest.fn(),
+  query: jest.fn(arg => typeof arg === 'string'
+    ? Promise.resolve({ rows: [{ restricted: true }] })
+    : mockPgCursor),
+  execute: jest.fn(),
   end:     jest.fn().mockResolvedValue(undefined),
 };
 jest.mock('pg', () => ({ Client: jest.fn(() => mockPgClient) }));
 
 const mockMysqlConn = {
+  query: jest.fn().mockResolvedValue([[{ grants: 'GRANT SELECT ON shop.* TO reader' }]]),
   execute: jest.fn(),
   end:     jest.fn().mockResolvedValue(undefined),
+  connection: {
+    query: jest.fn((sql, values) => ({
+      stream: () => {
+        const { Readable } = require('node:stream');
+        const stream = new Readable({ objectMode:true, read() {} });
+        Promise.resolve(mockMysqlConn.execute(sql, values)).then(([rows, fields]) => {
+          stream.emit('fields', fields);
+          rows.forEach(row => stream.push(row));
+          stream.push(null);
+        }, error => stream.destroy(error));
+        return stream;
+      },
+    })),
+    stream: { destroy: jest.fn() },
+    threadId: 55,
+  },
 };
 jest.mock('mysql2/promise', () => ({
   createConnection: jest.fn().mockResolvedValue(mockMysqlConn),
 }));
 
-const mockSqliteStmt = { all: jest.fn() };
-jest.mock('better-sqlite3', () =>
-  jest.fn(() => ({
-    prepare: jest.fn().mockReturnValue(mockSqliteStmt),
-    close:   jest.fn(),
-  }))
-);
-
 // Set encryption key so crypto.js doesn't throw
 process.env.ENCRYPTION_KEY = 'test-key-exactly-32-chars-xxxxxx';
 
-const { runQuery } = require('../../src/services/queryRunner');
+const { runQuery, listColumns, listSchema, normalizeColumnType } = require('../../src/services/queryRunner');
 
 const pgConn = {
   type: 'postgres', host: 'localhost', port: 5432,
@@ -38,27 +72,23 @@ const mysqlConn = {
   type: 'mysql', host: 'localhost', port: 3306,
   database_name: 'db', username: 'user', password_encrypted: null, ssl_enabled: false,
 };
-const sqliteConn = {
-  type: 'sqlite', database_name: '/tmp/test.db',
-};
-
 // ─── Postgres ─────────────────────────────────────────────────────────────────
 
 describe('runQuery — postgres', () => {
   beforeEach(() => jest.clearAllMocks());
 
   it('connects, queries, and disconnects', async () => {
-    mockPgClient.query.mockResolvedValue({ fields: [{ name: 'id' }], rows: [{ id: 1 }] });
+    mockPgClient.execute.mockResolvedValue({ fields: [{ name: 'id' }], rows: [{ id: 1 }] });
 
     await runQuery(pgConn, 'SELECT 1');
 
     expect(mockPgClient.connect).toHaveBeenCalled();
-    expect(mockPgClient.query).toHaveBeenCalledWith('SELECT 1');
+    expect(mockPgClient.execute).toHaveBeenCalledWith('SELECT 1');
     expect(mockPgClient.end).toHaveBeenCalled();
   });
 
   it('returns formatted { columns, rows, rowCount }', async () => {
-    mockPgClient.query.mockResolvedValue({
+    mockPgClient.execute.mockResolvedValue({
       fields: [{ name: 'id' }, { name: 'name' }],
       rows:   [{ id: 1, name: 'Alice' }],
     });
@@ -70,8 +100,59 @@ describe('runQuery — postgres', () => {
     expect(result.rowCount).toBe(1);
   });
 
+  it('conforms to the shared query result contract', async () => {
+    mockPgClient.execute.mockResolvedValue({ fields: [{ name: 'value' }], rows: [{ value: 42 }] });
+
+    const result = await runQuery(pgConn, 'SELECT 42 AS value');
+
+    expect(result).toEqual({ columns: ['value'], rows: [[42]], rowCount: 1 });
+    expect(result.rowCount).toBe(result.rows.length);
+  });
+
+  it('binds PostgreSQL values through pg-cursor without interpolating SQL', async () => {
+    mockPgClient.execute.mockResolvedValue({ fields: [{ name: 'value' }], rows: [{ value: 42 }] });
+
+    await runQuery(pgConn, 'SELECT $1::integer AS value', { values: [42] });
+
+    expect(mockPgCursor.text).toBe('SELECT $1::integer AS value');
+    expect(mockPgCursor.values).toEqual([42]);
+  });
+
+  it('reads one row past the cap, retains only the cap, and closes the cursor', async () => {
+    mockPgClient.execute.mockResolvedValue({
+      fields: [{name:'id'}], rows: Array.from({length:5001}, (_, id) => ({id})),
+    });
+    const result = await runQuery(pgConn, 'SELECT id FROM large_table');
+    expect(mockPgCursor.read.mock.calls[0][0]).toBe(64);
+    expect(mockPgCursor.close).toHaveBeenCalled();
+    expect(result.rows).toHaveLength(5000);
+    expect(result.rowCount).toBe(5000);
+    expect(result.truncated).toBe(true);
+  });
+
+  it('does not mark an exactly capped result as truncated', async () => {
+    mockPgClient.execute.mockResolvedValue({
+      fields: [{name:'id'}], rows: Array.from({length:5000}, (_, id) => ({id})),
+    });
+    const result = await runQuery(pgConn, 'SELECT id FROM exact_limit');
+    expect(result.rows).toHaveLength(5000);
+    expect(result.rowCount).toBe(5000);
+    expect(result.truncated).toBeUndefined();
+    expect(mockPgCursor.close).toHaveBeenCalled();
+  });
+
+  it('marks PostgreSQL results truncated at the response-byte cap and closes the cursor', async () => {
+    mockPgClient.execute.mockResolvedValue({
+      fields: [{ name: 'payload' }],
+      rows: [{ payload: 'x'.repeat(8 * 1024 * 1024) }],
+    });
+    const result = await runQuery(pgConn, 'SELECT payload');
+    expect(result).toMatchObject({ columns: ['payload'], rows: [], rowCount: 0, truncated: true });
+    expect(mockPgCursor.close).toHaveBeenCalled();
+  });
+
   it('calls end() even when query throws', async () => {
-    mockPgClient.query.mockRejectedValue(new Error('query failed'));
+    mockPgClient.execute.mockRejectedValue(new Error('query failed'));
 
     await expect(runQuery(pgConn, 'BAD SQL')).rejects.toThrow('query failed');
     expect(mockPgClient.end).toHaveBeenCalled();
@@ -91,8 +172,35 @@ describe('runQuery — mysql', () => {
 
     await runQuery(mysqlConn, 'SELECT 1');
 
-    expect(mockMysqlConn.execute).toHaveBeenCalledWith('SELECT 1');
+    expect(mockMysqlConn.connection.query).toHaveBeenCalledWith('SELECT 1');
     expect(mockMysqlConn.end).toHaveBeenCalled();
+  });
+
+  it.each(['127.0.0.1', '::1'])('rejects MySQL TLS IP host %s before opening a connection', async host => {
+    const { createConnection } = require('mysql2/promise');
+    await expect(runQuery({ ...mysqlConn, host, ssl_enabled: true }, 'SELECT 1'))
+      .rejects.toThrow(/MySQL TLS requires a DNS hostname/);
+    expect(createConnection).not.toHaveBeenCalled();
+  });
+
+  it('keeps plaintext MySQL IP connections available', async () => {
+    mockMysqlConn.execute.mockResolvedValue([[{ value: 42 }], [{ name: 'value' }]]);
+    const result = await runQuery({ ...mysqlConn, host: '127.0.0.1' }, 'SELECT 42 AS value');
+    expect(result.rows).toEqual([[42]]);
+    expect(require('mysql2/promise').createConnection).toHaveBeenCalledWith(
+      expect.objectContaining({ host: '127.0.0.1', ssl: undefined }),
+    );
+  });
+
+  it('enables trusted certificate and hostname verification for DNS TLS hosts', async () => {
+    mockMysqlConn.execute.mockResolvedValue([[{ value: 42 }], [{ name: 'value' }]]);
+    await runQuery({ ...mysqlConn, host: 'db.example.test', ssl_enabled: true }, 'SELECT 42');
+    expect(require('mysql2/promise').createConnection).toHaveBeenCalledWith(
+      expect.objectContaining({
+        host: 'db.example.test',
+        ssl: expect.objectContaining({ rejectUnauthorized: true, verifyIdentity: true }),
+      }),
+    );
   });
 
   it('returns formatted results', async () => {
@@ -107,37 +215,84 @@ describe('runQuery — mysql', () => {
     expect(result.rows).toEqual([[5]]);
   });
 
+  it('conforms to the shared query result contract', async () => {
+    mockMysqlConn.execute.mockResolvedValue([[{ value: 42 }], [{ name: 'value' }]]);
+
+    const result = await runQuery(mysqlConn, 'SELECT 42 AS value');
+
+    expect(result).toEqual({ columns: ['value'], rows: [[42]], rowCount: 1 });
+    expect(result.rowCount).toBe(result.rows.length);
+  });
+
+  it('passes parameter values through the bounded query stream', async () => {
+    mockMysqlConn.execute.mockResolvedValue([[{id:7}], [{name:'id'}]]);
+    await expect(runQuery(mysqlConn, 'SELECT ? AS id', {values:[7]})).resolves.toMatchObject({
+      columns:['id'], rows:[[7]], rowCount:1,
+    });
+    expect(mockMysqlConn.connection.query).toHaveBeenCalledWith('SELECT ? AS id', [7]);
+  });
+
   it('calls end() even when execute throws', async () => {
     mockMysqlConn.execute.mockRejectedValue(new Error('mysql error'));
 
     await expect(runQuery(mysqlConn, 'BAD')).rejects.toThrow('mysql error');
     expect(mockMysqlConn.end).toHaveBeenCalled();
   });
-});
 
-// ─── SQLite ───────────────────────────────────────────────────────────────────
-
-describe('runQuery — sqlite', () => {
-  beforeEach(() => jest.clearAllMocks());
-
-  it('prepares and runs the statement', async () => {
-    mockSqliteStmt.all.mockReturnValue([{ id: 1, val: 'a' }]);
-
-    const result = await runQuery(sqliteConn, 'SELECT * FROM t');
-
-    expect(mockSqliteStmt.all).toHaveBeenCalled();
-    expect(result.columns).toEqual(['id', 'val']);
-    expect(result.rows).toEqual([[1, 'a']]);
+  it('stops reading at the row cap and closes the socket on truncation', async () => {
+    mockMysqlConn.execute.mockResolvedValue([
+      Array.from({length: 5001}, (_, id) => ({id})), [{name:'id'}],
+    ]);
+    const result = await runQuery(mysqlConn, 'SELECT id FROM large_table');
+    expect(result.rows).toHaveLength(5000);
+    expect(result.rowCount).toBe(5000);
+    expect(result.truncated).toBe(true);
+    expect(mockMysqlConn.connection.stream.destroy).toHaveBeenCalled();
   });
 
-  it('returns empty columns and rows for an empty result set', async () => {
-    mockSqliteStmt.all.mockReturnValue([]);
+  it('does not mark an exactly capped result as truncated', async () => {
+    mockMysqlConn.execute.mockResolvedValue([
+      Array.from({length:5000}, (_, id) => ({id})), [{name:'id'}],
+    ]);
+    const result = await runQuery(mysqlConn, 'SELECT id FROM exact_limit');
+    expect(result.rows).toHaveLength(5000);
+    expect(result.rowCount).toBe(5000);
+    expect(result.truncated).toBeUndefined();
+    expect(mockMysqlConn.connection.stream.destroy).not.toHaveBeenCalled();
+    expect(mockMysqlConn.end).toHaveBeenCalled();
+  });
 
-    const result = await runQuery(sqliteConn, 'SELECT * FROM t WHERE 1=0');
+  it('marks MySQL results truncated at the response-byte cap and destroys the stream', async () => {
+    mockMysqlConn.execute.mockResolvedValue([
+      [{ payload: 'x'.repeat(8 * 1024 * 1024) }], [{ name: 'payload' }],
+    ]);
+    const result = await runQuery(mysqlConn, 'SELECT payload');
+    expect(result).toMatchObject({ columns: ['payload'], rows: [], rowCount: 0, truncated: true });
+    expect(mockMysqlConn.connection.stream.destroy).toHaveBeenCalled();
+  });
+});
 
-    expect(result.columns).toEqual([]);
-    expect(result.rows).toEqual([]);
-    expect(result.rowCount).toBe(0);
+describe('runQuery — concurrent result byte limits', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it('applies each driver byte budget independently under concurrent queries', async () => {
+    mockPgClient.execute.mockResolvedValue({
+      fields: [{ name: 'payload' }],
+      rows: [{ payload: 'p'.repeat(8 * 1024 * 1024) }],
+    });
+    mockMysqlConn.execute.mockResolvedValue([
+      [{ payload: 'm'.repeat(8 * 1024 * 1024) }], [{ name: 'payload' }],
+    ]);
+
+    const [postgres, mysql] = await Promise.all([
+      runQuery(pgConn, 'SELECT payload FROM pg_source'),
+      runQuery(mysqlConn, 'SELECT payload FROM mysql_source'),
+    ]);
+
+    expect(postgres).toMatchObject({ rows: [], rowCount: 0, truncated: true });
+    expect(mysql).toMatchObject({ rows: [], rowCount: 0, truncated: true });
+    expect(mockPgCursor.close).toHaveBeenCalled();
+    expect(mockMysqlConn.connection.stream.destroy).toHaveBeenCalled();
   });
 });
 
@@ -148,4 +303,180 @@ describe('runQuery — unsupported type', () => {
     await expect(runQuery({ type: 'oracle' }, 'SELECT 1'))
       .rejects.toThrow('Unsupported connection type: oracle');
   });
+});
+
+// ─── listColumns ─────────────────────────────────────────────────────────────
+
+describe('listColumns', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it('returns normalized postgres column metadata', async () => {
+    mockPgClient.execute.mockResolvedValue({
+      fields: [{ name: 'name' }],
+      rows: [[
+        'id', 'integer', 'int4', false, null, 1, true,
+      ], [
+        'created_at', 'timestamp without time zone', 'timestamp', true, 'now()', 2, false,
+      ]],
+    });
+
+    const result = await listColumns(pgConn, { schema: 'public', table: 'users' });
+
+    expect(mockPgClient.execute.mock.calls[0][0]).toContain('table_schema = $1');
+    expect(mockPgClient.query.mock.calls.some(([arg]) => arg?.values?.[0] === 'public' && arg?.values?.[1] === 'users')).toBe(true);
+    expect(mockPgClient.execute.mock.calls[0][0]).toContain('table_name = $2');
+    expect(result).toEqual([
+      {
+        name: 'id',
+        data_type: 'integer',
+        normalized_type: 'number',
+        nullable: false,
+        default: null,
+        ordinal_position: 1,
+        is_primary_key: true,
+      },
+      {
+        name: 'created_at',
+        data_type: 'timestamp without time zone',
+        normalized_type: 'date',
+        nullable: true,
+        default: 'now()',
+        ordinal_position: 2,
+        is_primary_key: false,
+      },
+    ]);
+  });
+
+  it('returns null when postgres table has no columns (not found)', async () => {
+    mockPgClient.execute.mockResolvedValue({ fields: [], rows: [] });
+    const result = await listColumns(pgConn, { schema: 'public', table: 'missing' });
+    expect(result).toBeNull();
+  });
+
+  it('rejects unsafe identifiers', async () => {
+    await expect(listColumns(pgConn, { schema: 'public', table: 'users\0evil' }))
+      .rejects.toThrow('Invalid table name');
+  });
+});
+
+describe('listSchema', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it('groups PostgreSQL metadata rows into schema-qualified tables', async () => {
+    mockPgClient.execute.mockResolvedValue({
+      fields: [],
+      rows: [
+        ['public', 'orders', 'table', 'id', 'integer', 'int4', false, null, 1, true],
+        ['public', 'orders', 'table', 'total', 'numeric', 'numeric', true, null, 2, false],
+        ['sales', 'orders', 'view', 'id', 'integer', 'int4', true, null, 1, false],
+      ],
+    });
+
+    await expect(listSchema(pgConn)).resolves.toEqual({ tables: [
+      { schema: 'public', name: 'orders', type: 'table', columns: [
+        { name: 'id', data_type: 'integer', normalized_type: 'number', nullable: false, default: null, ordinal_position: 1, is_primary_key: true },
+        { name: 'total', data_type: 'numeric', normalized_type: 'number', nullable: true, default: null, ordinal_position: 2, is_primary_key: false },
+      ] },
+      { schema: 'sales', name: 'orders', type: 'view', columns: [
+        { name: 'id', data_type: 'integer', normalized_type: 'number', nullable: true, default: null, ordinal_position: 1, is_primary_key: false },
+      ] },
+    ], incomplete: false });
+    expect(mockPgClient.execute.mock.calls[0][0]).toContain('information_schema.columns');
+    expect(mockPgCursor.read.mock.calls[0][0]).toBe(64);
+  });
+
+  it('groups MySQL metadata rows', async () => {
+    const fields = ['schema', 'name', 'type', 'column_name', 'data_type', 'udt_name', 'nullable', 'column_default', 'ordinal_position', 'is_primary_key']
+      .map(name => ({ name }));
+    mockMysqlConn.execute.mockResolvedValue([[
+      { schema: 'shop', name: 'orders', type: 'table', column_name: 'id', data_type: 'int', udt_name: 'int', nullable: 0, column_default: null, ordinal_position: 1, is_primary_key: 1 },
+    ], fields]);
+
+    await expect(listSchema(mysqlConn)).resolves.toEqual({ tables: [{
+      schema: 'shop', name: 'orders', type: 'table', columns: [
+        { name: 'id', data_type: 'int', normalized_type: 'number', nullable: false, default: null, ordinal_position: 1, is_primary_key: true },
+      ],
+    }], incomplete: false });
+  });
+
+  it('retains table suggestions when the schema reaches its metadata bound', async () => {
+    const fields = ['schema', 'name', 'type', 'column_name', 'data_type', 'udt_name', 'nullable', 'column_default', 'ordinal_position', 'is_primary_key']
+      .map(name => ({ name }));
+    const columnRows = Array.from({ length: 25001 }, (_, index) => ({
+      schema: 'shop', name: 'orders', type: 'table', column_name: `column_${index}`,
+      data_type: 'int', udt_name: 'int', nullable: 0, column_default: null,
+      ordinal_position: index + 1, is_primary_key: 0,
+    }));
+    mockMysqlConn.execute.mockImplementation(async sql => sql.includes('information_schema.columns')
+      ? [columnRows, fields]
+      : [[
+        { schema: 'shop', name: 'orders', type: 'table' },
+        { schema: 'shop', name: 'customers', type: 'table' },
+      ], [{ name: 'schema' }, { name: 'name' }, { name: 'type' }]]);
+
+    const result = await listSchema(mysqlConn);
+    expect(result.incomplete).toBe(true);
+    expect(result.tables).toHaveLength(2);
+    expect(result.tables.find(table => table.name === 'orders').columns).toHaveLength(25000);
+    expect(result.tables.find(table => table.name === 'customers').columns).toEqual([]);
+  });
+
+  it('reads SQLite table and view columns in one metadata query', async () => {
+    const fs = require('node:fs');
+    const os = require('node:os');
+    const path = require('node:path');
+    const Database = require('better-sqlite3');
+    const filename = path.join(os.tmpdir(), `litabase-schema-${process.pid}-${Date.now()}.sqlite`);
+    const db = new Database(filename);
+    db.exec('CREATE TABLE orders (id INTEGER PRIMARY KEY, total REAL); CREATE VIEW order_totals AS SELECT total FROM orders;');
+    db.close();
+
+    try {
+      await expect(listSchema({ type: 'sqlite', database_name: filename })).resolves.toEqual({ tables: [
+        { schema: 'main', name: 'order_totals', type: 'view', columns: [
+          { name: 'total', data_type: 'REAL', normalized_type: 'number', nullable: true, default: null, ordinal_position: 1, is_primary_key: false },
+        ] },
+        { schema: 'main', name: 'orders', type: 'table', columns: [
+          { name: 'id', data_type: 'INTEGER', normalized_type: 'number', nullable: true, default: null, ordinal_position: 1, is_primary_key: true },
+          { name: 'total', data_type: 'REAL', normalized_type: 'number', nullable: true, default: null, ordinal_position: 2, is_primary_key: false },
+        ] },
+      ], incomplete: false });
+    } finally {
+      fs.rmSync(filename, { force: true });
+    }
+  });
+
+  it('keeps bounded SQLite metadata rows when the JSON response limit is reached', async () => {
+    const connection = { type: 'sqlite', database_name: ':litabase-sample:' };
+    const sql = "SELECT printf('%.*c', 6000000, 'x') AS large_value";
+
+    await expect(runQuery(connection, sql)).rejects.toThrow('SQLite query result exceeds the size limit');
+    await expect(runQuery(connection, sql, { partialOnSizeLimit: true })).resolves.toMatchObject({
+      columns: ['large_value'], rows: [], rowCount: 0, truncated: true,
+    });
+  });
+});
+
+describe('normalizeColumnType', () => {
+  it('maps common types', () => {
+    expect(normalizeColumnType('varchar')).toBe('string');
+    expect(normalizeColumnType('integer')).toBe('number');
+    expect(normalizeColumnType('boolean')).toBe('boolean');
+    expect(normalizeColumnType('timestamp')).toBe('date');
+    expect(normalizeColumnType('jsonb')).toBe('json');
+  });
+});
+
+it('rejects a privileged PostgreSQL login before submitting the requested statement', async () => {
+  mockPgClient.execute.mockClear();
+  mockPgClient.query.mockResolvedValueOnce({}).mockResolvedValueOnce({ rows: [{ restricted: false }] });
+  await expect(runQuery(pgConn, 'SELECT 1')).rejects.toMatchObject({ statusCode: 403 });
+  expect(mockPgClient.execute).not.toHaveBeenCalled();
+});
+
+it('rejects a MySQL login with write privileges', async () => {
+  mockMysqlConn.execute.mockClear();
+  mockMysqlConn.query.mockResolvedValueOnce([[{ grants: 'GRANT SELECT, UPDATE ON shop.* TO reader' }]]);
+  await expect(runQuery(mysqlConn, 'SELECT 1')).rejects.toMatchObject({ statusCode: 403 });
+  expect(mockMysqlConn.execute).not.toHaveBeenCalled();
 });

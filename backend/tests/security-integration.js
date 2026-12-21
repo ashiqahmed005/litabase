@@ -1,0 +1,512 @@
+// Run manually with node tests/security-integration.js. No shared database or .env.
+const { execFileSync } = require('node:child_process');
+const crypto = require('node:crypto');
+const assert = require('node:assert/strict');
+const request = require('supertest');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8' }).trim();
+const random = () => crypto.randomBytes(32).toString('hex');
+
+async function verify(port, password, cert) {
+  Object.assign(process.env, {
+    NODE_ENV: 'production', FRONTEND_URL: 'http://localhost',
+    JWT_SECRET: random(), ENCRYPTION_KEY: random(), BOOTSTRAP_TOKEN: random(),
+    DOTENV_CONFIG_PATH: '/dev/null', METADATA_TLS: 'verify', METADATA_CA_FILE: cert,
+    DATABASE_URL: `postgresql://postgres:${password}@127.0.0.1:${port}/postgres`,
+  });
+  const db = require('../src/db');
+  const app = require('../src/app');
+  const { validateProductionEnv } = require('../src/config/env');
+  const { decrypt } = require('../src/services/crypto');
+  const { runQuery } = require('../src/services/queryRunner');
+  const api = (method, path, token) => request(app)[method]('/api/' + path)
+    .set('Authorization', 'Bearer ' + token);
+  const register = (email, code) => api('post', 'auth/register').send({ email, code, name: email, password });
+  try {
+    validateProductionEnv();
+    await db.migrate();
+    await db.migrate();
+    await db.query('CREATE DATABASE legacy_upgrade');
+    const legacyUrl = new URL(process.env.DATABASE_URL);
+    legacyUrl.pathname = '/legacy_upgrade';
+    execFileSync(process.execPath, [path.join(__dirname, 'upgrade-check.js')], {
+      env: { ...process.env, DATABASE_URL: legacyUrl.href }, stdio: 'inherit',
+    });
+    await api('get', 'health').expect(200);
+    const claims = await Promise.all(['one@example.org', 'two@example.org']
+      .map(email => register(email, process.env.BOOTSTRAP_TOKEN)));
+    assert.deepEqual(claims.map(r => r.status).sort(), [201, 403]);
+    const admin = claims.find(r => r.status === 201).body.token;
+    await register('closed@example.org').expect(403);
+
+    async function invited(role) {
+      const email = role + '@example.org';
+      const invite = await api('post', 'auth/invitations', admin).send({ email, role }).expect(201);
+      const response = await register(email, invite.body.code).expect(201);
+      assert.equal(response.body.user.role, role);
+      assert.equal((await db.query('SELECT COUNT(*) FROM invitations')).rows[0].count, '0');
+      return response.body.token;
+    }
+    const expired = { email: 'expired@example.org', role: 'viewer' };
+    const issued = await api('post', 'auth/invitations', admin).send(expired).expect(201);
+    await db.query("UPDATE invitations SET expires_at=NOW()-INTERVAL '1 hour'");
+    await register(expired.email, issued.body.code).expect(403);
+    // Issuing the next invitation must prune expired records.
+    const viewer = await invited('viewer');
+    const editor = await invited('editor');
+    const grant = async (role, resource, id, enabled) => {
+      const body = { email: role + '@example.org', resource, id, enabled };
+      if (resource === 'dashboard' && enabled) {
+        body.dashboard_snapshot = (await api('get', 'dashboards/' + id, admin).expect(200)).body.share_snapshot;
+      }
+      return api('put', 'auth/grants', admin).send(body).expect(204);
+    };
+
+    await db.query(`CREATE ROLE reader LOGIN PASSWORD '${password}'`);
+    const source = { name: 'sample', type: 'postgres', host: '127.0.0.1', port,
+      database_name: 'postgres', username: 'reader', password };
+    const created = await api('post', 'connections', admin).send(source).expect(201);
+    const connection_id = created.body.id;
+    assert.equal(created.body.password_encrypted, undefined);
+    const adminEmail = (await api('get', 'auth/me', admin).expect(200)).body.email;
+    const setAdminSource = enabled => api('put', 'auth/grants', admin)
+      .send({email: adminEmail, resource:'connection', id:connection_id, enabled}).expect(204);
+    await api('post','queries/run',admin).send({connection_id,sql:'SELECT 1'}).expect(403);
+    await setAdminSource(true);
+    const secure = { ...source, ssl_enabled: true, password_encrypted: require('../src/services/crypto').encrypt(password) };
+    delete process.env.SOURCE_CA_FILE;
+    await assert.rejects(runQuery(secure, 'SELECT 1'), /self.signed/i);
+    process.env.SOURCE_CA_FILE = cert;
+    const version = Number((await db.query('SHOW server_version_num')).rows[0].server_version_num);
+    if (version < 150000) {
+      // Only change this disposable fixture. Never alter a user's source.
+      await assert.rejects(runQuery(secure, 'SELECT 1'), /restricted/);
+      await db.query('REVOKE CREATE ON SCHEMA public FROM PUBLIC');
+    }
+    assert.deepEqual((await runQuery(secure, 'SELECT 1')).rows, [[1]]);
+    const capped = await runQuery(secure, 'SELECT generate_series(1, 5001) AS n');
+    assert.equal(capped.rows.length, 5000);
+    assert.equal(capped.rowCount, 5000);
+    assert.equal(capped.truncated, true);
+    const byteCapped = await runQuery(secure, "SELECT repeat('x', 8388608) AS payload");
+    assert.deepEqual(byteCapped, { columns: ['payload'], rows: [], rowCount: 0, truncated: true });
+    console.log('Verified TLS and restricted reader on PostgreSQL', version);
+    // Check direct and inherited role membership using harmless read requests.
+    for (const role of ['pg_execute_server_program', 'pg_write_server_files', 'pg_read_server_files']) {
+      await db.query(`GRANT ${role} TO reader`);
+      await assert.rejects(runQuery(secure, 'SELECT 1'), /restricted/);
+      await db.query(`REVOKE ${role} FROM reader`);
+    }
+    await db.query('CREATE ROLE nested_reader');
+    await db.query('GRANT pg_read_server_files TO nested_reader');
+    await db.query('GRANT nested_reader TO reader');
+    await assert.rejects(runQuery(secure, 'SELECT 1'), /restricted/);
+    await db.query('REVOKE nested_reader FROM reader');
+    await assert.rejects(runQuery(secure, 'SELECT pg_sleep(10)', { timeoutMs: 500 }), { statusCode: 504 });
+    const running = await db.query("SELECT 1 FROM pg_stat_activity WHERE usename='reader' AND state='active' AND query LIKE '%pg_sleep%'");
+    assert.equal(running.rowCount, 0);
+    const adhoc = token => api('post', 'queries/run', token).send({ connection_id, sql: 'SELECT 42' });
+    await adhoc(viewer).expect(403);
+    await adhoc(editor).expect(403);
+    await grant('editor', 'connection', connection_id, true);
+    const modelRepository = require('../src/repositories/modelRepository');
+    const editorUser = (await api('get', 'auth/me', editor).expect(200)).body;
+    const dataModel = (await api('post', 'models', editor).send({
+      name: 'Scoped model', sql_text: 'SELECT 42 AS answer', connection_id, fields: ['answer'],
+    }).expect(201)).body;
+    assert.equal((await api('get', 'models/' + dataModel.id, editor).expect(200)).body.sql_text,
+      'SELECT 42 AS answer');
+    assert.equal((await api('get', 'models', editor).expect(200)).body.some(m => m.id === dataModel.id), true);
+    await grant('editor', 'connection', connection_id, false);
+    assert.equal(await modelRepository.findById(dataModel.id, editorUser.id), null,
+      'model lookup must re-check the live source grant');
+    assert.equal(await modelRepository.update(dataModel.id, editorUser.id, { sql_text: 'SELECT 99' }), null,
+      'model update must be bound to the live grant and ownership in its UPDATE');
+    assert.equal(await modelRepository.remove(dataModel.id, editorUser.id), false,
+      'model delete must be bound to the live grant and ownership in its DELETE');
+    assert.equal(await modelRepository.create({
+      name: 'Denied model', sql_text: 'SELECT 1', connection_id,
+      createdBy: editorUser.id,
+    }), undefined, 'model creation must re-check the live source grant in its INSERT');
+    assert.equal((await api('get', 'models', editor).expect(200)).body.some(m => m.id === dataModel.id), false);
+    await grant('editor', 'connection', connection_id, true);
+    await api('delete', 'models/' + dataModel.id, editor).expect(200);
+    const adminUser = (await api('get', 'auth/me', admin).expect(200)).body;
+    const adminModel = (await api('post', 'models', admin).send({
+      name: 'Admin recovery model', sql_text: 'SELECT 1', connection_id,
+    }).expect(201)).body;
+    await setAdminSource(false);
+    assert.equal(await modelRepository.findById(adminModel.id, adminUser.id), null);
+    await api('delete', 'models/' + adminModel.id, admin).expect(403);
+    await setAdminSource(true);
+    await api('delete', 'models/' + adminModel.id, admin).expect(200);
+
+    assert.deepEqual((await adhoc(editor).expect(200)).body.rows, [[42]]);
+    const sql = fs.readFileSync(path.join(__dirname, 'fixtures/orders-utc.sql'), 'utf8');
+    const compare = token => api('post', 'queries/run', token).send({ connection_id, sql });
+    await compare(viewer).expect(403);
+    for (const actor of [admin, editor]) {
+      const { body } = await compare(actor).expect(200);
+      assert.deepEqual(body.columns, ['previous', 'revenue', 'delta', 'pct', 'completed',
+        'priced', 'unassigned', 'median', 'mean']);
+      assert.deepEqual(body.rows, [['200.00', '190.00', '-10.00', '-5.00', 5, 4, 1, 35, '47.50']]);
+    }
+    const credential = (await db.query('SELECT password_encrypted FROM connections')).rows[0];
+    await assert.rejects(runQuery({ ...source, ...credential, username: 'postgres' }, 'SELECT 42'), /restricted/);
+    const sources = await api('get', 'connections', editor).expect(200);
+    assert.deepEqual(sources.body.map(s => s.id), [connection_id]);
+    const q = await api('post', 'queries', editor).send({
+      connection_id, name: 'answer', sql_text: 'SELECT 42 AS answer',
+    }).expect(201);
+    assert.equal((await api('get', 'queries', editor).expect(200)).body.length, 1);
+    await api('get', 'queries/not-a-uuid', editor).expect(400);
+    const own = await api('put', 'queries/' + q.body.id, editor).send({ name: 'renamed' }).expect(200);
+    assert.equal(own.body.sql_text, 'SELECT 42 AS answer');
+    const pinned = await api('post', 'queries', admin).send({
+      connection_id, name: 'approved', sql_text: 'SELECT 7 AS approved',
+    }).expect(201);
+    const shared = (await api('post', 'dashboards', admin).send({ name: 'Published' }).expect(201)).body.id;
+    await api('post', 'dashboards/' + shared + '/widgets', admin).send({ query_id: pinned.body.id }).expect(201);
+    await grant('viewer', 'dashboard', shared, true);
+    const target = 'queries/' + pinned.body.id;
+    await api('get', target, editor).expect(200);
+    await api('put', target, editor).send({ sql_text: 'SELECT 8' }).expect(403);
+    await api('delete', target, editor).expect(403);
+    assert.deepEqual((await api('post', target + '/run', viewer).expect(200)).body.rows, [[7]]);
+    await grant('viewer', 'dashboard', shared, false);
+    await api('put', 'queries/' + q.body.id, admin).send({ name: 'approved' }).expect(200);
+    await api('delete', target, admin).expect(200);
+    const dash = (await api('post', 'dashboards', editor).send({ name: 'Shared' }).expect(201)).body.id;
+    const addedWidget = (await api('post', 'dashboards/' + dash + '/widgets', editor)
+      .send({ query_id: q.body.id }).expect(201)).body;
+    const refresh = () => api('post', 'queries/' + q.body.id + '/run', viewer);
+    await api('get', 'dashboards/' + dash, viewer).expect(404);
+    await refresh().expect(404);
+    const reviewedSnapshot = (await api('get', 'dashboards/' + dash, admin).expect(200)).body.share_snapshot;
+    await api('put', 'auth/grants', admin).send({ email: 'viewer@example.org', resource: 'dashboard',
+      id: dash, enabled: true, dashboard_snapshot: reviewedSnapshot }).expect(204);
+    await api('put', 'auth/grants', admin).send({ email: 'viewer@example.org', resource: 'dashboard',
+      id: dash, enabled: false }).expect(204);
+    await api('put', 'dashboards/' + dash + '/widgets/' + addedWidget.id, editor)
+      .send({ chart_config: { x_column: 'answer' } }).expect(200);
+    await api('put', 'auth/grants', admin).send({ email: 'viewer@example.org', resource: 'dashboard',
+      id: dash, enabled: true, dashboard_snapshot: reviewedSnapshot }).expect(409);
+    await api('put', 'auth/grants', admin).send({ email: 'editor@example.org', resource: 'dashboard',
+      id: dash, enabled: true, dashboard_snapshot: (await api('get', 'dashboards/' + dash, admin)).body.share_snapshot })
+      .expect(400);
+    await grant('viewer', 'dashboard', dash, true);
+    const dashboard = await api('get', 'dashboards/' + dash, viewer).expect(200);
+    assert.equal((await api('get', 'dashboards', viewer).expect(200)).body.length, 1);
+    assert.equal(dashboard.body.widgets.length, 1);
+    assert.equal(dashboard.body.widgets[0].sql_text, undefined);
+    assert.equal(dashboard.body.widgets[0].connection_id, undefined);
+    assert.equal(dashboard.body.widgets[0].connection_type, undefined);
+    assert.equal(dashboard.body.widgets[0].password_encrypted, undefined);
+    assert.deepEqual((await refresh().expect(200)).body.rows, [[42]]);
+    const widgetPath = 'dashboards/' + dash + '/widgets/' + dashboard.body.widgets[0].id;
+    const revisions = widgetPath + '/revisions';
+    await api('delete', widgetPath, editor).expect(403);
+    await api('delete', 'queries/' + q.body.id, editor).expect(409);
+    await api('put', 'queries/' + q.body.id, editor).send({ sql_text: 'SELECT 99 AS answer' }).expect(200);
+    await db.migrate();
+    assert.deepEqual((await refresh().expect(200)).body.rows, [[42]]);
+    const report = require('../src/repositories/scheduleRepository');
+    assert.equal((await report.findWidgetsForDashboard(dash))[0].sql_text, 'SELECT 42 AS answer');
+    const history = (await api('get', revisions, admin).expect(200)).body;
+    await api('put', 'queries/' + q.body.id, editor).send({ sql_text: 'SELECT 99 AS answer' }).expect(200);
+    const afterSave = (await api('get', revisions, admin).expect(200)).body;
+    assert.deepEqual(afterSave.map(r => r.id), history.map(r => r.id), 'unchanged save created a revision');
+    const change = { revision: history[0].id, expected: history.find(r => r.published).id };
+    await api('get', revisions, viewer).expect(403);
+    await api('put', revisions, editor).send(change).expect(403);
+    await api('put', revisions, admin).send(change).expect(200);
+    await api('put', revisions, admin).send(change).expect(409);
+    assert.deepEqual((await refresh().expect(200)).body.rows, [[99]]);
+    await api('put', revisions, admin).send({ revision: change.expected, expected: change.revision }).expect(200);
+    assert.deepEqual((await refresh().expect(200)).body.rows, [[42]]);
+    // LITA-202: dashboard filters transform the PINNED revision SQL at runtime.
+    const filteredQuery = await api('post', 'queries', admin).send({
+      connection_id, name: 'region rows', sql_text: "SELECT 1 AS n, 'North' AS region",
+    }).expect(201);
+    const filteredDash = (await api('post', 'dashboards', admin).send({ name: 'Featured' }).expect(201)).body.id;
+    const filteredWidget = (await api('post', 'dashboards/' + filteredDash + '/widgets', admin)
+      .send({ query_id: filteredQuery.body.id }).expect(201)).body;
+    await grant('viewer', 'dashboard', filteredDash, true);
+    const filteredRun = () => api('post', 'queries/' + filteredQuery.body.id + '/run', viewer);
+    assert.deepEqual((await filteredRun().expect(200)).body.rows, [[1, 'North']]);
+    const filtered = await filteredRun().send({
+      widget_id: filteredWidget.id,
+      filters: [{ column: 'region', op: 'eq', values: ['North'] }],
+    }).expect(200);
+    assert.deepEqual(filtered.body.rows, [[1, 'North']]);
+    // Filters without a widget_id are rejected (pinned path only).
+    await filteredRun().send({
+      filters: [{ column: 'region', op: 'eq', values: ['North'] }],
+    }).expect(400);
+    // Injection-shaped values are literal-escaped, not executed.
+    const hostile = await filteredRun().send({
+      widget_id: filteredWidget.id,
+      filters: [{ column: 'region', op: 'eq', values: ["North' OR '1'='1"] }],
+    }).expect(200);
+    assert.deepEqual(hostile.body.rows, []);
+    await grant('viewer', 'dashboard', filteredDash, false);
+    await grant('viewer', 'dashboard', dash, false);
+    await api('get', 'dashboards/' + dash, viewer).expect(404);
+    assert.equal((await api('get', 'dashboards', viewer).expect(200)).body.length, 0);
+    await refresh().expect(404);
+    const schedule = {name:'Scoped delivery',dashboard_id:dash,cron_expression:'0 0 1 1 *',
+      recipients:['test@example.org']};
+    const createSchedule = actor => api('post','schedules',actor).send(schedule);
+    await createSchedule(viewer).expect(403);
+    await createSchedule(editor).expect(403);
+    await grant('editor','delivery',dash,true);
+    const job = (await createSchedule(editor).expect(201)).body;
+    const sameTick = new Date('2026-12-18T12:00:00Z');
+    const duplicateClaims = await Promise.all([
+      report.claimScheduledRun(job.id, sameTick),
+      report.claimScheduledRun(job.id, sameTick),
+    ]);
+    assert.deepEqual(duplicateClaims.sort(), [false, true]);
+    const laterTick = new Date('2026-12-18T12:01:00Z');
+    assert.equal(await report.claimScheduledRun(job.id, laterTick), true);
+    assert.equal(await report.claimScheduledRun(job.id, sameTick), false,
+      'an older delayed tick must not move the claim marker backwards');
+    assert.equal(await report.canDeliver(job),true);
+    const reportInputs = await report.findWidgetsForDashboard(dash);
+    assert.equal(await report.canDeliver(job, reportInputs), true);
+    assert.equal(await report.canDeliver({...job, created_by: null}, reportInputs), false);
+    await api('put', revisions, admin).send(change).expect(200);
+    assert.equal(await report.canDeliver(job, reportInputs), false, 'stale revision must block delivery');
+    await api('put', revisions, admin).send({revision: change.expected, expected: change.revision}).expect(200);
+    assert.equal(await report.canDeliver(job, reportInputs), true);
+    assert.equal(await report.canDeliver(job, [...reportInputs, ...reportInputs]), false);
+    assert.equal(await report.canDeliver({...job,recipients:['other@example.org']}),false);
+    await grant('editor','delivery',dash,false);
+    assert.equal(await report.canDeliver(job),false);
+    await api('post','schedules/' + job.id + '/run',editor).expect(403);
+    await grant('editor','delivery',dash,true);
+    await grant('editor', 'connection', connection_id, false);
+    assert.equal(await report.canDeliver(job),false);
+    await api('get','connections/' + connection_id + '/tables',editor).expect(403);
+    await api('get','queries/' + q.body.id,editor).expect(403);
+    await api('post','queries/' + q.body.id + '/run',editor).send({widget_id:dashboard.body.widgets[0].id}).expect(404);
+    await api('delete','schedules/' + job.id,admin).expect(200);
+    await grant('editor','delivery',dash,false);
+    await setAdminSource(false);
+    await adhoc(editor).expect(403);
+    await api('get', 'dashboards/' + dash, editor).expect(404);
+
+    await api('get', 'admin', viewer).expect(403);
+    await api('get', 'admin', editor).expect(403);
+    const roster = (await api('get', 'admin', admin).expect(200)).body;
+    // Two publish/rollback pairs, including the in-flight delivery check.
+    assert.equal(roster.events.filter(e => e.action === 'publish').length, 4);
+    assert.doesNotMatch(JSON.stringify(roster), /password_hash|password_encrypted|sql_text|digest/);
+    const me = roster.accounts.find(u => u.role === 'admin');
+    const member = roster.accounts.find(u => u.role === 'viewer');
+    await api('delete', 'admin/users/' + me.id.toUpperCase(), admin).expect(403);
+    assert.equal(roster.accounts.filter(u => u.role === 'admin').length, 1);
+    for (const change of [{ action: 'role', role: 'editor' }, { action: 'suspend' }]) {
+      await api('put', 'admin/users/' + me.id, admin).send(change).expect(403);
+      await api('get', 'admin', admin).expect(200);
+    }
+    const updateUser = body => api('put', 'admin/users/' + member.id, admin).send(body).expect(204);
+    const login = () => api('post', 'auth/login').send({ email: member.email, password });
+    await updateUser({action:'suspend'});
+    await api('get','auth/me',viewer).expect(401);
+    await login().expect(401);
+    await updateUser({action:'resume'});
+    await api('get','auth/me',viewer).expect(401);
+    const renewed = (await login().expect(200)).body.token;
+    await grant('viewer','dashboard',dash,true);
+    await updateUser({action:'role',role:'editor'});
+    await api('get','auth/me',renewed).expect(401);
+    assert.equal((await api('get','admin',admin).expect(200)).body.grants.length,0);
+    const changed = (await login().expect(200)).body;
+    assert.equal(changed.user.role,'editor');
+    await api('delete','admin/users/' + member.id,admin).expect(204);
+    await api('get','auth/me',changed.token).expect(401);
+    const pending = {email:'pending@example.org',role:'viewer'};
+    const code = (await api('post','auth/invitations',admin).send(pending).expect(201)).body.code;
+    await api('post','admin/invitations/revoke',admin).send({email:pending.email}).expect(204);
+    await register(pending.email,code).expect(403);
+
+    const iv = crypto.randomBytes(16);
+    const cipher = crypto.createCipheriv('aes-256-cbc', Buffer.from(process.env.ENCRYPTION_KEY.slice(0,32)), iv);
+    const legacy = iv.toString('hex') + ':' + cipher.update(password, 'utf8', 'hex') + cipher.final('hex');
+    await db.query('UPDATE connections SET password_encrypted=$1', [legacy]);
+    await db.query("INSERT INTO connections(name,type,password_encrypted) VALUES ('broken','postgres','invalid')");
+    await assert.rejects(db.migrate(), /credential format/);
+    const stored = async () => (await db.query('SELECT password_encrypted FROM connections WHERE id=$1', [connection_id])).rows[0].password_encrypted;
+    assert.equal(await stored(), legacy);
+    await db.query("DELETE FROM connections WHERE name='broken'");
+    await db.migrate();
+    await db.migrate();
+    assert.equal(decrypt(await stored()), password);
+    await api('get','setup',editor).expect(403);
+    await db.query('CREATE TABLE starter (id integer); INSERT INTO starter VALUES (1),(2); GRANT SELECT ON starter TO reader');
+    const config = {project:'Starter',sample:false,authorize:true,source:{...source,ssl_enabled:true}};
+    const connect = settings => api('post','setup/source',admin).send(settings);
+    await connect({...config,source:{...config.source,password:'invalid'}}).expect(400);
+    const setup = (await connect(config).expect(200)).body;
+    assert.ok(setup.connection_id);
+    assert.deepEqual((await connect(config).expect(200)).body,setup);
+    const finish = (state, schema, table) => api('post','setup/finish',admin)
+      .send({connection:state.connection_id,schema,table}).expect(200);
+    const saved = (await finish(setup,'public','starter')).body;
+    assert.deepEqual((await finish(setup,'public','starter')).body,saved);
+    async function verifyDashboard(state,count) {
+      const dash = (await api('get','dashboards/'+state.dashboard_id,admin).expect(200)).body;
+      const widget = dash.widgets[0];
+      const result = await api('post','queries/'+widget.query_id+'/run',admin).send({widget_id:widget.id}).expect(200);
+      assert.equal(Number(result.body.rows[0][0]),count);
+    }
+    await verifyDashboard(saved,2);
+    await api('delete','connections/'+setup.connection_id,admin).expect(409);
+    const starter = (await api('get','dashboards/'+saved.dashboard_id,admin).expect(200)).body.widgets[0];
+    await api('delete','queries/'+starter.query_id,admin).expect(200);
+    await api('delete','connections/'+setup.connection_id,admin).expect(200);
+    const sample = (await connect({project:'Orders',sample:true,authorize:true}).expect(200)).body;
+    await db.migrate();
+    assert.equal((await api('get','setup',admin).expect(200)).body.connection_id,sample.connection_id);
+    const sampleDashboard = (await finish(sample,'main','orders')).body;
+    await verifyDashboard(sampleDashboard,6);
+    const sampleWidget = (await api('get','dashboards/'+sampleDashboard.dashboard_id,admin).expect(200)).body.widgets[0];
+    const alertRepo = require('../src/repositories/alertRepository');
+    const alertOwner = (await db.query("SELECT id,email FROM users WHERE role='admin'")).rows[0];
+    const alert = await alertRepo.create({
+      name:'Integration threshold', queryId:sampleWidget.query_id, columnName:'n', operator:'gt',
+      threshold:0, cronExpression:'0 0 1 1 *', createdBy:alertOwner.id, admin:true, isActive:false,
+    });
+    assert.ok(alert);
+    assert.equal((await db.query('SELECT is_active FROM threshold_alerts WHERE id=$1',[alert.id])).rows[0].is_active,false);
+    await db.query('UPDATE threshold_alerts SET is_active=true WHERE id=$1',[alert.id]);
+    const executionAlert = await alertRepo.findByIdForExecution(alert.id);
+    assert.equal(typeof executionAlert.updated_at,'string','the claim timestamp must preserve PostgreSQL microseconds');
+    const alertTick = new Date(Date.now()+60_000);
+    const alertToken = crypto.randomUUID();
+    assert.equal(await alertRepo.claimScheduledRun(alert.id,alertTick,alertToken),true);
+    assert.equal(await alertRepo.claimScheduledRun(alert.id,new Date(alertTick.getTime()+60_000),crypto.randomUUID()),false,
+      'a later tick cannot overlap a running alert');
+    assert.equal(await alertRepo.canDeliver(executionAlert,alertToken),alertOwner.email,
+      'the exact PostgreSQL update timestamp must pass the delivery check');
+    assert.equal(await alertRepo.recordEvaluation(executionAlert,true,alertTick,alertToken),true);
+    await db.query('DELETE FROM threshold_alerts WHERE id=$1',[alert.id]);
+    console.log('Production metadata, invitations, access, source policy, migration and rollback checks passed.');
+  } finally {
+    await db.pool.end();
+  }
+}
+
+async function testPostgres(dir) {
+  const password = random();
+  const cert = path.join(dir, 'server.crt');
+  const key = path.join(dir, 'server.key');
+  const config = path.join(dir, 'openssl.cnf');
+  fs.writeFileSync(config, '[req]\ndistinguished_name=dn\nx509_extensions=ext\n[dn]\n[ext]\nsubjectAltName=IP:127.0.0.1\n');
+  execFileSync('openssl', ['req','-x509','-newkey','rsa:2048','-nodes','-days','1',
+    '-subj','/CN=localhost','-config',config,'-keyout',key,'-out',cert], {stdio: 'ignore'});
+  const id = docker('create', '--rm', '-e', 'POSTGRES_PASSWORD=' + password,
+    '-p', '127.0.0.1::5432', process.env.LITABASE_TEST_PG === '14' ? 'postgres:14-alpine' : 'postgres:16-alpine', 'sh', '-ec',
+    'chown postgres /tmp/server.key && chmod 600 /tmp/server.key && exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/tmp/server.crt -c ssl_key_file=/tmp/server.key');
+  try {
+    docker('cp', key, id + ':/tmp/server.key');
+    docker('cp', cert, id + ':/tmp/server.crt');
+    docker('start', id);
+    const port = Number(docker('port', id, '5432/tcp').split(':').pop());
+    await waitFor(id, ['pg_isready','-h','127.0.0.1','-U','postgres']);
+    await verify(port, password, cert);
+  } finally {
+    docker('stop', '-t', '1', id);
+  }
+}
+
+async function waitFor(id, args) {
+  for (let attempt = 0; attempt < 60; attempt++) {
+    try {
+      execFileSync('docker', ['exec', id, ...args], { stdio: 'ignore' });
+      return;
+    } catch (error) {
+      if (attempt === 59) throw error;
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+  }
+}
+
+async function testMysql(dir) {
+  const password = random();
+  const certificate = path.join(dir, 'mysql-server.crt');
+  const key = path.join(dir, 'mysql-server.key');
+  const config = path.join(dir, 'mysql-openssl.cnf');
+  fs.writeFileSync(config, '[req]\ndistinguished_name=dn\nx509_extensions=ext\n[dn]\n[ext]\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n');
+  execFileSync('openssl', ['req','-x509','-newkey','rsa:2048','-nodes','-days','1',
+    '-subj','/CN=localhost','-config',config,'-keyout',key,'-out',certificate], {stdio:'ignore'});
+  fs.chmodSync(key, 0o644);
+  const id = docker('create', '--rm', '-e', 'MYSQL_ROOT_PASSWORD=' + password,
+    '-p', '127.0.0.1::3306', '-v', `${certificate}:/run/litabase-mysql/server.crt:ro`,
+    '-v', `${key}:/run/litabase-mysql/server.key:ro`, 'mariadb:10.4',
+    '--ssl-ca=/run/litabase-mysql/server.crt', '--ssl-cert=/run/litabase-mysql/server.crt',
+    '--ssl-key=/run/litabase-mysql/server.key');
+  try {
+    docker('start', id);
+    const port = Number(docker('port', id, '3306/tcp').split(':').pop());
+    const client = ['mysql','-uroot','-p' + password,'-h127.0.0.1','-e'];
+    await waitFor(id, [...client, 'SELECT 1']);
+    docker('exec',id,...client,`CREATE DATABASE shop; CREATE USER 'reader'@'%' IDENTIFIED BY '${password}';
+      GRANT SELECT ON shop.* TO 'reader'@'%'`);
+    const { runQuery } = require('../src/services/queryRunner');
+    const source = { type: 'mysql', host: '127.0.0.1', port, username: 'reader', database_name: 'shop',
+      password_encrypted: require('../src/services/crypto').encrypt(password) };
+    assert.deepEqual((await runQuery(source, 'SELECT 42')).rows, [[42]]);
+    const secureDnsSource = { ...source, host: 'localhost', ssl_enabled: true };
+    const previousCa = process.env.SOURCE_CA_FILE;
+    delete process.env.SOURCE_CA_FILE;
+    await assert.rejects(runQuery(secureDnsSource, 'SELECT 42'), /certificate|self.signed|issuer/i,
+      'an untrusted MySQL certificate must be rejected before credentials are sent');
+    process.env.SOURCE_CA_FILE = certificate;
+    assert.deepEqual((await runQuery(secureDnsSource, 'SELECT 42')).rows, [[42]],
+      'a trusted certificate matching the DNS hostname must connect');
+    await assert.rejects(runQuery({ ...source, ssl_enabled: true }, 'SELECT 42'),
+      /MySQL TLS requires a DNS hostname/,
+      'the pinned driver cannot safely verify even a matching IP SAN, so reject before opening a connection');
+    if (previousCa === undefined) delete process.env.SOURCE_CA_FILE;
+    else process.env.SOURCE_CA_FILE = previousCa;
+    docker('exec',id,...client,"CREATE TABLE shop.filter_fixture (region VARCHAR(128)); INSERT INTO shop.filter_fixture VALUES ('North'), ('South')");
+    const { applyDashboardFilters } = require('../src/services/dashboardFilters');
+    const hostile = "North\\' OR '1'='1";
+    const filtered = applyDashboardFilters('SELECT region FROM filter_fixture', [
+      { column: 'region', op: 'eq', values: [hostile] },
+    ], 'mysql');
+    assert.doesNotMatch(filtered.sql, /North/);
+    assert.deepEqual(filtered.values, [hostile]);
+    assert.deepEqual((await runQuery(source, filtered.sql, { values: filtered.values })).rows, []);
+    const capped = await runQuery(source,
+      'SELECT 1 AS n FROM information_schema.columns a CROSS JOIN information_schema.columns b LIMIT 5001');
+    assert.equal(capped.rows.length, 5000);
+    assert.equal(capped.rowCount, 5000);
+    assert.equal(capped.truncated, true);
+    const byteCapped = await runQuery(source, "SELECT REPEAT('x', 8388608) AS payload");
+    assert.deepEqual(byteCapped, { columns: ['payload'], rows: [], rowCount: 0, truncated: true });
+    await assert.rejects(runQuery(source, 'SELECT SLEEP(10)', { timeoutMs: 500 }), { statusCode: 504 });
+    assert.equal(docker('exec',id,...client,"SELECT ID FROM information_schema.processlist WHERE USER='reader' AND INFO LIKE '%SLEEP%'"), '');
+    docker('exec',id,...client,"GRANT UPDATE ON shop.* TO 'reader'@'%'");
+    await assert.rejects(runQuery(source, 'SELECT 42'), /SELECT-only/);
+    console.log('MariaDB read-only checks passed.');
+  } finally {
+    docker('stop','-t','1',id);
+  }
+}
+
+async function main() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'litabase-tls-'));
+  try {
+    await testPostgres(dir);
+    if (process.env.LITABASE_TEST_PG !== '14') await testMysql(dir);
+  } finally {
+    fs.rmSync(dir, {recursive:true, force:true});
+  }
+}
+main().catch(error => { console.error(error.message); process.exitCode = 1; });

@@ -10,7 +10,7 @@ describe('findAll()', () => {
   it('returns all connection rows', async () => {
     db.query.mockResolvedValue({ rows: [conn] });
     const result = await repo.findAll();
-    expect(db.query).toHaveBeenCalledWith(expect.stringContaining('SELECT'));
+    expect(db.query).toHaveBeenCalledWith(expect.stringContaining('SELECT'), []);
     expect(result).toEqual([conn]);
   });
 });
@@ -81,12 +81,19 @@ describe('update()', () => {
 });
 
 describe('remove()', () => {
-  it('executes a DELETE query with the given id', async () => {
-    db.query.mockResolvedValue({ rows: [] });
+  it('blocks deletion when queries or data models still depend on the connection', async () => {
+    db.query.mockResolvedValue({ rowCount: 1 });
     await repo.remove('c1');
-    expect(db.query).toHaveBeenCalledWith(
-      expect.stringContaining('DELETE FROM connections'),
-      ['c1']
-    );
+    const [sql, params] = db.query.mock.calls[0];
+    expect(sql).toContain('DELETE FROM connections');
+    expect(sql).toContain('query_revisions');
+    expect(sql).toContain('data_models');
+    expect(params).toEqual(['c1']);
+
+    db.query.mockResolvedValue({ rowCount: 0 });
+    await expect(repo.remove('c1')).rejects.toMatchObject({
+      statusCode: 409,
+      message: 'Remove dependent saved queries and data models before deleting this source.',
+    });
   });
 });

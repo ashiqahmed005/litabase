@@ -32,6 +32,18 @@ export const AuthFeature = {
     document.getElementById('auth-screen').classList.add('hidden');
     document.getElementById('app').classList.remove('hidden');
     // Respect whatever page the URL hash points to (e.g. user refreshed on /connections).
+    const role = Store.getUser().role;
+    document.querySelectorAll('.nav-item[data-page]').forEach(item => {
+      const page = item.dataset.page;
+      const hidden = (role === 'viewer' && page !== 'dashboards')
+        || (role !== 'admin' && page === 'admin');
+      item.classList.toggle('hidden', hidden);
+    });
+    document.getElementById('new-dashboard-btn').classList.toggle('hidden', role === 'viewer');
+    document.getElementById('add-widget-btn').classList.toggle('hidden', role === 'viewer');
+    document.getElementById('delete-dashboard-btn').classList.toggle('hidden', role === 'viewer');
+    document.getElementById('new-connection-btn').classList.toggle('hidden', role !== 'admin');
+    if (role === 'viewer') history.replaceState(null, '', location.pathname);
     Router.start('dashboards');
     Events.emit('auth:login', Store.getUser());
   },
@@ -41,6 +53,8 @@ export const AuthFeature = {
     Http.setToken(null);
     Store.clearUser();
     AuthFeature._showAuthScreen();
+    // Discard cached query text and results before another account signs in.
+    location.reload();
   },
 
   init() {
@@ -82,6 +96,7 @@ export const AuthFeature = {
           document.getElementById('reg-name').value,
           document.getElementById('reg-email').value,
           document.getElementById('reg-password').value,
+          document.getElementById('reg-code').value || undefined,
         );
         localStorage.setItem('litabase_token', res.token);
         Http.setToken(res.token);

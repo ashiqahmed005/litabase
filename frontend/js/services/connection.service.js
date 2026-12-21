@@ -17,7 +17,14 @@ export const ConnectionService = {
     _invalidate();
     return result;
   },
-  test:   (id) => Http.post(`/connections/${id}/test`),
+  test:    (id) => Http.post(`/connections/${id}/test`),
+  tables:  (id) => Http.get(`/connections/${id}/tables`),
+  schema:  (id, signal) => Http.get(`/connections/${id}/schema`, signal),
+  columns: (id, { schema, table }) => {
+    const params = new URLSearchParams({ table });
+    if (schema) params.set('schema', schema);
+    return Http.get(`/connections/${id}/columns?${params.toString()}`);
+  },
   async delete(id) {
     await Http.delete(`/connections/${id}`);
     _invalidate();

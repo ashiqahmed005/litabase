@@ -6,9 +6,14 @@ import { Store } from '../core/store.js';
 import { Router } from '../core/router.js';
 import { Modal } from '../ui/modal.js';
 import { Toast } from '../ui/toast.js';
+import { Utils } from '../core/utils.js';
 import { DashboardGrid } from '../components/DashboardGrid.js';
 import { DashboardService } from '../services/dashboard.service.js';
 import { WidgetsFeature } from './widgets.js';
+import {
+  parseDashboardFilterInput,
+  describeDashboardFilters,
+} from '../core/dashboardFilters.js';
 import { h } from '../core/dom.js';
 
 // ── Reactive state ────────────────────────────────────────────────────────────
@@ -43,6 +48,14 @@ async function _loadPage() {
   } catch(err) { Toast.error(err.message); }
 }
 
+function _syncActiveFilterPill() {
+  const pill = document.getElementById('dashboard-active-filter');
+  if (!pill) return;
+  const desc = describeDashboardFilters(Store.getDashboardFilters());
+  pill.textContent = desc ? `Filtering: ${desc}` : '';
+  pill.classList.toggle('hidden', !desc);
+}
+
 async function _open(id) {
   Store.setDashboardId(id);
   Router.navigate('dashboard-view');
@@ -50,6 +63,12 @@ async function _open(id) {
     const dash = await DashboardService.get(id);
     activeName$.set(dash.name);
     document.getElementById('dashboard-title').textContent = dash.name;
+    const filterInput = document.getElementById('dashboard-widget-filter');
+    if (filterInput) filterInput.value = '';
+    Store.setDashboardFilters([]);
+    const dataFilterInput = document.getElementById('dashboard-data-filter');
+    if (dataFilterInput) dataFilterInput.value = '';
+    _syncActiveFilterPill();
     WidgetsFeature.render(dash.widgets);
   } catch(err) { Toast.error(err.message); }
 }
@@ -89,6 +108,7 @@ function _deleteCurrent() {
 // ── Public ────────────────────────────────────────────────────────────────────
 
 export const DashboardFeature = {
+  open: _open,
   init() {
     // Keep the browser tab title in sync with the open dashboard name.
     effect(() => {
@@ -96,6 +116,25 @@ export const DashboardFeature = {
         ? `${activeName$.get()} — Litabase`
         : 'Litabase';
     }, activeName$);
+
+    document.getElementById('apply-dashboard-filter-btn').addEventListener('click', () => {
+      const input = document.getElementById('dashboard-data-filter');
+      let filters;
+      try {
+        filters = parseDashboardFilterInput(input.value);
+      } catch (error) {
+        return Toast.error(error.message);
+      }
+      WidgetsFeature.setDashboardFilters(filters);
+      _syncActiveFilterPill();
+      Toast.info(filters.length ? 'Dashboard filter applied' : 'Dashboard filter cleared');
+    });
+    document.getElementById('clear-dashboard-filter-btn').addEventListener('click', () => {
+      const input = document.getElementById('dashboard-data-filter');
+      if (input) input.value = '';
+      WidgetsFeature.setDashboardFilters([]);
+      _syncActiveFilterPill();
+    });
 
     Router.onEnter('dashboards', () => {
       activeName$.set(''); // clear title when returning to dashboard list
@@ -110,5 +149,13 @@ export const DashboardFeature = {
 
     document.getElementById('new-dashboard-btn').addEventListener('click', _openNewModal);
     document.getElementById('delete-dashboard-btn').addEventListener('click', _deleteCurrent);
+    document.getElementById('refresh-dashboard-btn').addEventListener('click', () => {
+      WidgetsFeature.refresh();
+      Toast.info('Refreshing dashboard widgets...');
+    });
+
+    document.getElementById('dashboard-widget-filter').addEventListener('input', Utils.debounce((e) => {
+      WidgetsFeature.setFilter(e.target.value);
+    }, 150));
   },
 };

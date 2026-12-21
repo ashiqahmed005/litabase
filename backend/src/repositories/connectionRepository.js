@@ -1,9 +1,13 @@
+const { ConflictError } = require('../errors/AppError');
 const db = require('../db');
 
-async function findAll() {
+async function findAll(user) {
+  const scoped = user?.role === 'editor';
   const { rows } = await db.query(
     `SELECT id, name, type, host, port, database_name, username, ssl_enabled, created_at
-     FROM connections ORDER BY created_at DESC`
+     FROM connections
+     ${scoped ? 'WHERE id IN (SELECT connection_id FROM connection_grants WHERE user_id=$1)' : ''}
+     ORDER BY created_at DESC`, scoped ? [user.id] : []
   );
   return rows;
 }
@@ -37,7 +41,11 @@ async function update(id, { name, type, host, port, database_name, username, pas
 }
 
 async function remove(id) {
-  await db.query('DELETE FROM connections WHERE id = $1', [id]);
+  const removed = await db.query(
+    `DELETE FROM connections WHERE id = $1
+     AND NOT EXISTS (SELECT 1 FROM query_revisions WHERE connection_id=$1)
+     AND NOT EXISTS (SELECT 1 FROM data_models WHERE connection_id=$1)`, [id]);
+  if (removed.rowCount === 0) throw new ConflictError('Remove dependent saved queries and data models before deleting this source.');
 }
 
 module.exports = { findAll, findById, create, update, remove };

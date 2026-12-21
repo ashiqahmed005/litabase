@@ -1,0 +1,6 @@
+# Optional same-host TLS reverse-proxy override for the production Compose stack.
+# This replaces the frontend's public 80:80 mapping with a loopback-only port.
+services:
+  frontend:
+    ports: !override
+      - "127.0.0.1:8080:80"

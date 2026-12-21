@@ -1,9 +1,11 @@
 jest.mock('../../src/repositories/userRepository');
+jest.mock('../../src/repositories/adminRepository');
 jest.mock('bcryptjs');
 jest.mock('jsonwebtoken');
 
 const bcrypt   = require('bcryptjs');
 const jwt      = require('jsonwebtoken');
+const admin    = require('../../src/repositories/adminRepository');
 const userRepo = require('../../src/repositories/userRepository');
 const ctrl     = require('../../src/controllers/authController');
 const { ValidationError, UnauthorizedError, NotFoundError, ConflictError } = require('../../src/errors/AppError');
@@ -34,38 +36,55 @@ describe('register()', () => {
       .rejects.toBeInstanceOf(ConflictError);
   });
 
-  it('makes the first registered user an admin', async () => {
-    userRepo.findByEmail.mockResolvedValue(null);
-    userRepo.countAll.mockResolvedValue(0);
-    bcrypt.hash.mockResolvedValue('hashed');
-    userRepo.create.mockResolvedValue({ id: '1', name: 'Alice', email: 'a@b.com', role: 'admin' });
+  const setupToken = 'a'.repeat(32);
+  const registration = { name: 'Alice', email: 'a@b.com', password: 'pw' };
 
-    await ctrl.register({ body: { name: 'Alice', email: 'a@b.com', password: 'pw' } }, makeRes());
-
-    expect(userRepo.create).toHaveBeenCalledWith(expect.objectContaining({ role: 'admin' }));
+  beforeEach(() => {
+    jest.replaceProperty(process, 'env', { ...process.env, NODE_ENV: 'development' });
+    delete process.env.BOOTSTRAP_TOKEN;
   });
 
-  it('assigns the viewer role to subsequent registrations', async () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it('allows administrator setup with the matching configured token', async () => {
+    process.env.BOOTSTRAP_TOKEN = setupToken;
     userRepo.findByEmail.mockResolvedValue(null);
-    userRepo.countAll.mockResolvedValue(5);
     bcrypt.hash.mockResolvedValue('hashed');
-    userRepo.create.mockResolvedValue({ id: '2', name: 'Bob', email: 'b@c.com', role: 'viewer' });
+    userRepo.register.mockResolvedValue({ id: '1', name: registration.name, email: registration.email, role: 'admin' });
 
-    await ctrl.register({ body: { name: 'Bob', email: 'b@c.com', password: 'pw' } }, makeRes());
+    await ctrl.register({ body: { ...registration, code: setupToken } }, makeRes());
 
-    expect(userRepo.create).toHaveBeenCalledWith(expect.objectContaining({ role: 'viewer' }));
+    expect(userRepo.register).toHaveBeenCalledWith(expect.objectContaining({ bootstrap: true }));
   });
 
-  it('returns 201 with token and user on success', async () => {
+  it.each([
+    ['unset token', undefined, undefined],
+    ['empty token', '', undefined],
+    ['short matching token', 'short', 'short'],
+    ['missing registration code', setupToken, undefined],
+    ['wrong registration code', setupToken, 'b'.repeat(32)],
+  ])('rejects administrator setup with %s', async (_label, token, code) => {
+    if (token !== undefined) process.env.BOOTSTRAP_TOKEN = token;
     userRepo.findByEmail.mockResolvedValue(null);
-    userRepo.countAll.mockResolvedValue(1);
+    userRepo.register.mockResolvedValue(null);
+
+    await expect(ctrl.register({ body: { ...registration, code } }, makeRes()))
+      .rejects.toMatchObject({ statusCode: 403 });
+    expect(userRepo.register).toHaveBeenCalledWith(expect.objectContaining({ bootstrap: false }));
+  });
+
+  it('returns 201 for an invited user without a bootstrap token', async () => {
+    userRepo.findByEmail.mockResolvedValue(null);
     bcrypt.hash.mockResolvedValue('hashed');
     const user = { id: '1', name: 'A', email: 'a@b.com', role: 'viewer' };
-    userRepo.create.mockResolvedValue(user);
+    userRepo.register.mockResolvedValue(user);
 
     const res = makeRes();
-    await ctrl.register({ body: { name: 'A', email: 'a@b.com', password: 'pw' } }, res);
+    await ctrl.register({ body: { name: 'A', email: 'a@b.com', password: 'pw', code: 'invite' } }, res);
 
+    expect(userRepo.register).toHaveBeenCalledWith(expect.objectContaining({
+      bootstrap: false, digest: require('node:crypto').createHash('sha256').update('invite').digest('hex'),
+    }));
     expect(res.status).toHaveBeenCalledWith(201);
     expect(res.json).toHaveBeenCalledWith({ token: 'signed-token', user });
   });
@@ -124,5 +143,17 @@ describe('me()', () => {
     await ctrl.me({ user: { id: '1' } }, res);
 
     expect(res.json).toHaveBeenCalledWith(user);
+  });
+});
+
+describe('grant()', () => {
+  it('rejects dashboard grants to non-viewer accounts', async () => {
+    userRepo.findByEmail.mockResolvedValue({ id: 'editor-1', role: 'editor' });
+
+    await expect(ctrl.grant({ body: {
+      email: 'editor@example.test', resource: 'dashboard', id: 'dashboard-1', enabled: true,
+    }, user: { id: 'admin-1', role: 'admin' } }, makeRes())).rejects.toBeInstanceOf(ValidationError);
+
+    expect(admin.change).not.toHaveBeenCalled();
   });
 });

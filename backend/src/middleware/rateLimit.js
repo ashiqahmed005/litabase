@@ -1,0 +1,55 @@
+// ===== Rate Limiting =====
+// Factories + route-specific limiters. Instances are skipped under NODE_ENV=test
+// so the controller test-suite (which calls controllers directly and mounts no
+// middleware) stays unaffected; dedicated middleware tests exercise the factory
+// itself with tiny limits.
+const rateLimit = require('express-rate-limit');
+
+const SKIP_IN_TEST = () => process.env.NODE_ENV === 'test';
+
+function makeLimiter({ windowMs, max, keyGenerator, message = 'Too many requests, please try again later.' }) {
+  return rateLimit({
+    windowMs,
+    max,
+    keyGenerator,
+    message: { error: message },
+    standardHeaders: true,
+    legacyHeaders: false,
+    skip: SKIP_IN_TEST,
+    handler: (req, res /* , next */) => {
+      res.status(429).json({ error: message });
+    },
+  });
+}
+
+// Brute-force protection on credential endpoints.
+const authLimiter = makeLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: parseInt(process.env.AUTH_RATE_LIMIT_MAX, 10) || 20,
+  message: 'Too many authentication attempts, please try again later.',
+});
+
+// Per-user budget for running queries (falls back to IP before auth resolves).
+const queryRunLimiter = makeLimiter({
+  windowMs: 60 * 1000,
+  max: parseInt(process.env.QUERY_RATE_LIMIT_MAX, 10) || 60,
+  keyGenerator: (req) => req.user?.id || rateLimit.ipKeyGenerator(req.ip),
+  message: 'Query rate limit exceeded, please slow down.',
+});
+
+const alertMutationLimiter = makeLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: parseInt(process.env.ALERT_MUTATION_RATE_LIMIT_MAX, 10) || 20,
+  keyGenerator: (req) => req.user?.id || rateLimit.ipKeyGenerator(req.ip),
+  message: 'Alert management rate limit exceeded, please slow down.',
+});
+
+// Metadata browsing (tables/columns) — generous, keyed per user.
+const metadataLimiter = makeLimiter({
+  windowMs: 60 * 1000,
+  max: parseInt(process.env.METADATA_RATE_LIMIT_MAX, 10) || 120,
+  keyGenerator: (req) => req.user?.id || rateLimit.ipKeyGenerator(req.ip),
+  message: 'Metadata request limit exceeded, please slow down.',
+});
+
+module.exports = { makeLimiter, authLimiter, queryRunLimiter, alertMutationLimiter, metadataLimiter };

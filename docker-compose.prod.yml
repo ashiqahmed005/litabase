@@ -17,9 +17,20 @@ services:
       target: prod
     environment:
       NODE_ENV: production
-      # NODE_ENV=production enables SSL for managed cloud DBs (RDS, Cloud SQL, etc.)
-      # If using the bundled postgres container (no SSL), override DATABASE_URL with
-      # ?sslmode=disable or set NODE_ENV=staging.
+      # Behind the bundled nginx proxy — trust X-Forwarded-For for rate limiting
+      TRUST_PROXY: "1"
+      # Allowed browser origin (comma-separated list supported).
+      # Must match the origin users browse to, e.g. https://bi.example.com
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost}
+      # External URLs default to verification. Only the private service defaults to plaintext.
+      METADATA_TLS: ${METADATA_TLS:-${DATABASE_URL:+verify}}
+      BUNDLED_METADATA: internal
+      BOOTSTRAP_TOKEN: ${BOOTSTRAP_TOKEN:-}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health/ready').then(r=>process.exit(r.ok?0:1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   frontend:
     image: nginx:alpine
@@ -29,6 +40,5 @@ services:
       - ./docker/nginx.conf:/etc/nginx/conf.d/default.conf:ro
     ports:
       - "80:80"
-      - "443:443"   # HTTPS — mount SSL certs via nginx or a reverse proxy
     depends_on:
       - backend

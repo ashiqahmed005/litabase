@@ -23,15 +23,21 @@ export class DashboardGrid extends Component {
 
     items.forEach(d => {
       const widgetLabel = `${d.widget_count} widget${d.widget_count !== 1 ? 's' : ''}`;
-      const card = h('div', { class: 'card', role: 'listitem' },
-        h('div', { class: 'card-title' }, d.name),
-        h('div', { class: 'card-meta' },  d.description || 'No description'),
-        h('div', { class: 'card-footer' },
-          h('span', { class: 'card-widget-count' }, widgetLabel),
-          h('span', { class: 'card-date' },         Utils.formatDate(d.updated_at)),
+      const descriptionId = `dashboard-${d.id}-description`;
+      const metadataId = `dashboard-${d.id}-metadata`;
+      const card = h('div', { class: 'card dashboard-card', role: 'listitem' },
+        h('button', { type: 'button', class: 'dashboard-card-button',
+          'aria-label': `Open dashboard ${d.name}`,
+          'aria-describedby': `${descriptionId} ${metadataId}`,
+          onClick: () => this.props.onOpen(d.id) },
+          h('span', { class: 'card-title' }, d.name),
+          h('span', { class: 'card-meta', id: descriptionId }, d.description || 'No description'),
+          h('span', { class: 'card-footer', id: metadataId },
+            h('span', { class: 'card-widget-count' }, widgetLabel),
+            h('span', { class: 'card-date' },         Utils.formatDate(d.updated_at)),
+          ),
         ),
       );
-      card.addEventListener('click', () => this.props.onOpen(d.id));
       grid.appendChild(card);
     });
 

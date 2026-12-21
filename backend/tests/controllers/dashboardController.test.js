@@ -4,7 +4,10 @@ const dashRepo = require('../../src/repositories/dashboardRepository');
 const ctrl     = require('../../src/controllers/dashboardController');
 const { ValidationError, NotFoundError } = require('../../src/errors/AppError');
 
-beforeEach(() => jest.clearAllMocks());
+beforeEach(() => {
+  jest.clearAllMocks();
+  dashRepo.editDashboard.mockImplementation((_id, _user, write) => write());
+});
 
 function makeRes() {
   const res = { json: jest.fn(), status: jest.fn() };
@@ -108,9 +111,14 @@ describe('addWidget()', () => {
 });
 
 describe('updateWidget()', () => {
+  it('throws ValidationError when no editable fields are provided', async () => {
+    await expect(ctrl.updateWidget({ params: { id: 'd1', widgetId: 'w1' }, body: {} }, makeRes()))
+      .rejects.toBeInstanceOf(ValidationError);
+  });
+
   it('throws NotFoundError when widget is not found', async () => {
     dashRepo.updateWidget.mockResolvedValue(null);
-    await expect(ctrl.updateWidget({ params: { id: 'd1', widgetId: 'nope' }, body: {} }, makeRes()))
+    await expect(ctrl.updateWidget({ params: { id: 'd1', widgetId: 'nope' }, body: { title: 'X' } }, makeRes()))
       .rejects.toBeInstanceOf(NotFoundError);
   });
 
@@ -119,6 +127,7 @@ describe('updateWidget()', () => {
     dashRepo.updateWidget.mockResolvedValue(updated);
     const res = makeRes();
     await ctrl.updateWidget({ params: { id: 'd1', widgetId: 'w1' }, body: { title: 'New' } }, res);
+    expect(dashRepo.updateWidget).toHaveBeenCalledWith('d1', 'w1', { title: 'New' }, undefined);
     expect(res.json).toHaveBeenCalledWith(updated);
   });
 });
@@ -128,7 +137,7 @@ describe('removeWidget()', () => {
     dashRepo.removeWidget.mockResolvedValue(undefined);
     const res = makeRes();
     await ctrl.removeWidget({ params: { id: 'd1', widgetId: 'w1' } }, res);
-    expect(dashRepo.removeWidget).toHaveBeenCalledWith('d1', 'w1');
+    expect(dashRepo.removeWidget).toHaveBeenCalledWith('d1', 'w1', undefined);
     expect(res.json).toHaveBeenCalledWith({ success: true });
   });
 });

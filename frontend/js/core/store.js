@@ -4,6 +4,7 @@ import { signal, computed } from '../framework/signal.js';
 
 const _user$        = signal(null);
 const _dashboardId$ = signal(null);
+const _dashboardFilters$ = signal([]);
 
 export const Store = {
   // ── User ──────────────────────────────────────────────────────────────────
@@ -19,4 +20,10 @@ export const Store = {
 
   getDashboardId: ()   => _dashboardId$.get(),
   setDashboardId: (id) => _dashboardId$.set(id),
+
+  // ── Dashboard data filters (LITA-202) ─────────────────────────────────────
+  dashboardFilters$: _dashboardFilters$,
+
+  getDashboardFilters: () => _dashboardFilters$.get(),
+  setDashboardFilters: (filters) => _dashboardFilters$.set(Array.isArray(filters) ? [...filters] : []),
 };

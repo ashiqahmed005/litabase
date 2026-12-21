@@ -1,21 +1,28 @@
 jest.mock('node-cron');
 jest.mock('../../src/repositories/scheduleRepository');
 jest.mock('../../src/services/queryRunner');
-jest.mock('../../src/services/emailer');
+jest.mock('../../src/repositories/adminRepository', () => ({ recordEvent: jest.fn() }));
+jest.mock('../../src/services/emailer', () => ({
+  ...jest.requireActual('../../src/services/emailer'),
+  sendReport: jest.fn(),
+}));
 
 const cron         = require('node-cron');
 const scheduleRepo = require('../../src/repositories/scheduleRepository');
+const adminRepo = require('../../src/repositories/adminRepository');
 const { runQuery } = require('../../src/services/queryRunner');
-const { sendReport, resultsToCsv } = require('../../src/services/emailer');
-const { loadAndStartAll, startSchedule, stopSchedule, runSchedule } = require('../../src/services/scheduler');
+const { sendReport } = require('../../src/services/emailer');
+const { loadAndStartAll, startSchedule, stopSchedule, refreshSchedule, runSchedule } = require('../../src/services/scheduler');
 
 const mockTask = { stop: jest.fn() };
 
 beforeEach(() => {
   jest.clearAllMocks();
+  scheduleRepo.canDeliver.mockResolvedValue(true);
+  scheduleRepo.claimScheduledRun.mockResolvedValue(true);
+  adminRepo.recordEvent.mockResolvedValue(undefined);
   cron.validate.mockReturnValue(true);
   cron.schedule.mockReturnValue(mockTask);
-  resultsToCsv.mockReturnValue('col\nval');
   sendReport.mockResolvedValue(undefined);
 });
 
@@ -60,6 +67,27 @@ describe('startSchedule()', () => {
     startSchedule({ id: 'bad', cron_expression: 'not-a-cron', name: 'B' });
     expect(cron.schedule).not.toHaveBeenCalled();
   });
+
+  it('refreshes from the current database row instead of a stale update response', async () => {
+    const current = {id:'same',cron_expression:'0 10 * * *',name:'Current',is_active:true};
+    scheduleRepo.findById.mockResolvedValue(current);
+    await refreshSchedule('same');
+    expect(scheduleRepo.findById).toHaveBeenCalledWith('same');
+    expect(cron.schedule).toHaveBeenCalledWith(current.cron_expression,expect.any(Function));
+  });
+
+  it('discards an older database refresh that completes after a newer one', async () => {
+    let finishOld;
+    scheduleRepo.findById.mockReturnValueOnce(new Promise(resolve => { finishOld = resolve; }));
+    const oldRefresh = refreshSchedule('racing');
+    const current = {id:'racing',cron_expression:'0 10 * * *',name:'Current',is_active:true};
+    scheduleRepo.findById.mockResolvedValueOnce(current);
+    await refreshSchedule('racing');
+    finishOld({...current,cron_expression:'0 9 * * *',name:'Stale'});
+    await oldRefresh;
+    expect(cron.schedule).toHaveBeenCalledTimes(1);
+    expect(cron.schedule).toHaveBeenCalledWith(current.cron_expression,expect.any(Function));
+  });
 });
 
 // ─── stopSchedule ─────────────────────────────────────────────────────────────
@@ -81,52 +109,157 @@ describe('stopSchedule()', () => {
 const sched = { id: 's1', name: 'Weekly Report', dashboard_id: 'd1', dashboard_name: 'Sales', recipients: ['a@b.com'] };
 
 const widget = {
-  id: 'w1', title: 'Revenue', query_name: 'rev_query', sql_text: 'SELECT 1',
+  id: 'connection-1', widget_id: 'w1', title: 'Revenue', query_name: 'rev_query', sql_text: 'SELECT 1',
   type: 'postgres', host: 'localhost', port: 5432,
   database_name: 'db', username: 'user', password_encrypted: null, ssl_enabled: false,
 };
 
+const runScheduled = schedule => runSchedule(schedule, {scheduledFor:new Date('2026-12-18T12:00:00Z')});
+
 describe('runSchedule()', () => {
+  it('does not execute or deliver when the schedule owner lost access', async () => {
+    scheduleRepo.canDeliver.mockResolvedValueOnce(false);
+    await runScheduled(sched);
+    expect(runQuery).not.toHaveBeenCalled();
+    expect(sendReport).not.toHaveBeenCalled();
+  });
+
+  it('withholds a report when access changes before delivery', async () => {
+    scheduleRepo.findWidgetsForDashboard.mockResolvedValue([widget]);
+    scheduleRepo.canDeliver.mockResolvedValueOnce(true).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    runQuery.mockResolvedValue({ columns: [], rows: [] });
+    await runScheduled(sched);
+    expect(sendReport).not.toHaveBeenCalled();
+    expect(scheduleRepo.canDeliver).toHaveBeenLastCalledWith(sched, [widget], {});
+    expect(scheduleRepo.markLastRun).not.toHaveBeenCalled();
+  });
+
   it('runs each widget query and sends a report', async () => {
     scheduleRepo.findWidgetsForDashboard.mockResolvedValue([widget]);
     runQuery.mockResolvedValue({ columns: ['rev'], rows: [['100']], rowCount: 1 });
 
-    await runSchedule(sched);
+    await runScheduled(sched);
 
     expect(runQuery).toHaveBeenCalledTimes(1);
     expect(sendReport).toHaveBeenCalledTimes(1);
     expect(scheduleRepo.markLastRun).toHaveBeenCalledWith('s1');
   });
 
+  it('audits scheduled query outcomes without recording query, source or recipient data', async () => {
+    const privateWidget = {...widget, widget_id:'widget-1', sql_text:'SELECT secret FROM private_table', host:'db.internal', username:'db-user'};
+    const secondWidget = {...privateWidget, widget_id:'widget-2'};
+    const privateSchedule = {...sched, created_by:'owner-1', recipients:['private@example.org']};
+    scheduleRepo.findWidgetsForDashboard.mockResolvedValue([privateWidget, secondWidget]);
+    runQuery.mockResolvedValue({columns:['secret'],rows:[['private-value']],rowCount:1});
+
+    await runScheduled(privateSchedule);
+
+    expect(adminRepo.recordEvent.mock.calls.map(([actor, action, target]) => [actor, action, target])).toEqual([
+      ['owner-1','query.run.scheduled','widget-1'], ['owner-1','query.run.scheduled','widget-2'],
+    ]);
+    const detail = JSON.parse(adminRepo.recordEvent.mock.calls[0][3]);
+    expect(detail).toEqual(expect.objectContaining({outcome:'success',row_count:1}));
+    expect(JSON.stringify(adminRepo.recordEvent.mock.calls)).not.toMatch(/SELECT secret|private_table|db\.internal|db-user|private-value|private@example\.org/);
+  });
+
+  it('records a failed scheduled query without storing raw database error text', async () => {
+    const privateSchedule = {...sched, created_by:'owner-1', recipients:['private@example.org']};
+    scheduleRepo.findWidgetsForDashboard.mockResolvedValue([widget]);
+    runQuery.mockRejectedValue(new Error('SELECT secret FROM private_table at db.internal'));
+    const errorLog = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    await runScheduled(privateSchedule);
+
+    expect(adminRepo.recordEvent).toHaveBeenCalledWith('owner-1','query.run.scheduled','w1',expect.any(String));
+    expect(JSON.parse(adminRepo.recordEvent.mock.calls[0][3])).toEqual(expect.objectContaining({outcome:'failure'}));
+    expect(JSON.stringify(adminRepo.recordEvent.mock.calls)).not.toMatch(/SELECT secret|private_table|db\.internal|private@example\.org/);
+    errorLog.mockRestore();
+  });
+
+  it('does not send a report when scheduled query audit storage is unavailable', async () => {
+    scheduleRepo.findWidgetsForDashboard.mockResolvedValue([widget]);
+    runQuery.mockResolvedValue({columns:['rev'],rows:[['100']],rowCount:1});
+    adminRepo.recordEvent.mockRejectedValue(new Error('metadata password=secret'));
+    const errorLog = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    await runScheduled({...sched, created_by:'owner-1'});
+
+    expect(adminRepo.recordEvent).toHaveBeenCalledTimes(1);
+    expect(sendReport).not.toHaveBeenCalled();
+    expect(JSON.stringify(adminRepo.recordEvent.mock.calls)).not.toContain('secret');
+    errorLog.mockRestore();
+  });
+
+  it('attributes manual runs to the initiator while querying as the schedule owner', async () => {
+    const schedule = {...sched, created_by:'schedule-owner'};
+    scheduleRepo.findWidgetsForDashboard.mockResolvedValue([widget]);
+    runQuery.mockResolvedValue({columns:['rev'],rows:[['100']],rowCount:1});
+
+    await runSchedule(schedule, {manual:true, actorId:'initiating-admin'});
+
+    expect(adminRepo.recordEvent).toHaveBeenCalledWith('initiating-admin','query.run.scheduled','w1',expect.any(String));
+    expect(runQuery).toHaveBeenCalledWith(widget, 'SELECT 1', {ownerId:'schedule-owner', lane:'scheduled'});
+  });
+
+  it('claims a scheduled occurrence before work and suppresses duplicate deliveries', async () => {
+    const occurrence = new Date('2026-12-18T12:00:00Z');
+    scheduleRepo.claimScheduledRun.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    scheduleRepo.findWidgetsForDashboard.mockResolvedValue([]);
+    await Promise.all([
+      runSchedule(sched, {scheduledFor:occurrence}),
+      runSchedule(sched, {scheduledFor:occurrence}),
+    ]);
+    expect(scheduleRepo.claimScheduledRun).toHaveBeenCalledTimes(2);
+    expect(scheduleRepo.claimScheduledRun).toHaveBeenCalledWith(sched.id, occurrence);
+    expect(sendReport).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not claim scheduled occurrences for manual runs', async () => {
+    scheduleRepo.findWidgetsForDashboard.mockResolvedValue([]);
+    await runSchedule(sched, {manual:true});
+    expect(scheduleRepo.claimScheduledRun).not.toHaveBeenCalled();
+    expect(sendReport).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails closed when the scheduled timestamp is missing or invalid', async () => {
+    await runSchedule(sched);
+    await runSchedule(sched, {scheduledFor:'not-a-date'});
+    expect(scheduleRepo.claimScheduledRun).not.toHaveBeenCalled();
+    expect(scheduleRepo.findWidgetsForDashboard).not.toHaveBeenCalled();
+    expect(runQuery).not.toHaveBeenCalled();
+    expect(sendReport).not.toHaveBeenCalled();
+  });
+
   it('passes recipient list and schedule name as email subject', async () => {
     scheduleRepo.findWidgetsForDashboard.mockResolvedValue([widget]);
     runQuery.mockResolvedValue({ columns: [], rows: [], rowCount: 0 });
 
-    await runSchedule(sched);
+    await runScheduled(sched);
 
     const call = sendReport.mock.calls[0][0];
     expect(call.to).toEqual(['a@b.com']);
     expect(call.subject).toBe('Report: Weekly Report');
   });
 
-  it('continues with remaining widgets when one query fails', async () => {
+  it('withholds the entire report when any widget query fails', async () => {
     const w2 = { ...widget, id: 'w2', title: 'Errors' };
     scheduleRepo.findWidgetsForDashboard.mockResolvedValue([widget, w2]);
     runQuery
       .mockRejectedValueOnce(new Error('timeout'))
       .mockResolvedValueOnce({ columns: ['n'], rows: [['1']], rowCount: 1 });
 
-    await runSchedule(sched);
+    await runScheduled(sched);
 
-    expect(runQuery).toHaveBeenCalledTimes(2);
-    expect(sendReport).toHaveBeenCalledTimes(1); // still sends the report
+    expect(runQuery).toHaveBeenCalledTimes(1);
+    expect(sendReport).not.toHaveBeenCalled();
+    expect(scheduleRepo.markLastRun).not.toHaveBeenCalled();
   });
 
   it('HTML-escapes the dashboard name against XSS', async () => {
     scheduleRepo.findWidgetsForDashboard.mockResolvedValue([]);
     const xssSched = { ...sched, dashboard_name: '<script>alert(1)</script>' };
 
-    await runSchedule(xssSched);
+    await runScheduled(xssSched);
 
     const html = sendReport.mock.calls[0][0].html;
     expect(html).not.toContain('<script>');
@@ -138,7 +271,7 @@ describe('runSchedule()', () => {
     scheduleRepo.findWidgetsForDashboard.mockResolvedValue([evilWidget]);
     runQuery.mockResolvedValue({ columns: ['c'], rows: [['v']], rowCount: 1 });
 
-    await runSchedule(sched);
+    await runScheduled(sched);
 
     const html = sendReport.mock.calls[0][0].html;
     expect(html).not.toContain('<img');
@@ -153,7 +286,7 @@ describe('runSchedule()', () => {
       rowCount: 1,
     });
 
-    await runSchedule(sched);
+    await runScheduled(sched);
 
     const html = sendReport.mock.calls[0][0].html;
     expect(html).toContain('&lt;b&gt;bold&lt;/b&gt;');
@@ -161,16 +294,50 @@ describe('runSchedule()', () => {
 
   it('does not throw when no widgets are found', async () => {
     scheduleRepo.findWidgetsForDashboard.mockResolvedValue([]);
-    await expect(runSchedule(sched)).resolves.not.toThrow();
+    await expect(runScheduled(sched)).resolves.not.toThrow();
   });
 
   it('attaches a CSV file named after the schedule', async () => {
     scheduleRepo.findWidgetsForDashboard.mockResolvedValue([widget]);
     runQuery.mockResolvedValue({ columns: ['x'], rows: [['1']], rowCount: 1 });
 
-    await runSchedule({ ...sched, name: 'My Report' });
+    await runScheduled({ ...sched, name: 'My Report' });
 
     const { csvAttachment } = sendReport.mock.calls[0][0];
     expect(csvAttachment.filename).toBe('My_Report.csv');
   });
+
+  it('keeps widget labels, headers, and values safe in the combined attachment', async () => {
+    scheduleRepo.findWidgetsForDashboard.mockResolvedValue([
+      { ...widget, title: '', query_name: 'Summary, details\r\ncontinued' },
+      { ...widget, id: 'w2', title: 'Totals' },
+    ]);
+    runQuery
+      .mockResolvedValueOnce({ columns: ['=1'], rows: [['+1']], rowCount: 1 })
+      .mockResolvedValueOnce({ columns: ['count'], rows: [[12]], rowCount: 1 });
+
+    await runScheduled(sched);
+
+    const { csvAttachment } = sendReport.mock.calls[0][0];
+    expect(csvAttachment.content).toBe(`"# Summary, details\r\ncontinued"\n'=1\n'+1\n\n# Totals\ncount\n12\n`);
+  });
+});
+
+it('stops before the next widget if the original delivery inputs become stale', async () => {
+  const schedule = { ...sched, created_by: 'report-owner' };
+  const widgets = [widget, { ...widget, id: 'w2', sql_text: 'SELECT 2' }];
+  scheduleRepo.findWidgetsForDashboard.mockResolvedValue(widgets);
+  scheduleRepo.canDeliver
+    .mockResolvedValueOnce(true)
+    .mockResolvedValueOnce(true)
+    .mockResolvedValueOnce(false);
+  runQuery.mockResolvedValue({ columns: ['count'], rows: [[1]] });
+
+  await runScheduled(schedule);
+
+  expect(runQuery).toHaveBeenCalledTimes(1);
+  expect(runQuery).toHaveBeenCalledWith(widget, 'SELECT 1', { ownerId: schedule.created_by, lane:'scheduled' });
+  expect(scheduleRepo.canDeliver).toHaveBeenLastCalledWith(schedule, widgets, {});
+  expect(sendReport).not.toHaveBeenCalled();
+  expect(scheduleRepo.markLastRun).not.toHaveBeenCalled();
 });

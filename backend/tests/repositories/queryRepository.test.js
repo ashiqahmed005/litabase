@@ -10,7 +10,7 @@ describe('findAll()', () => {
   it('returns all query rows joined with connection and creator names', async () => {
     db.query.mockResolvedValue({ rows: [q] });
     const result = await repo.findAll();
-    expect(db.query).toHaveBeenCalledWith(expect.stringContaining('LEFT JOIN connections'));
+    expect(db.query).toHaveBeenCalledWith(expect.stringContaining('c.type AS connection_type'), []);
     expect(result).toEqual([q]);
   });
 });
@@ -19,6 +19,7 @@ describe('findById()', () => {
   it('returns the query for a known id', async () => {
     db.query.mockResolvedValue({ rows: [q] });
     expect(await repo.findById('q1')).toEqual(q);
+    expect(db.query).toHaveBeenCalledWith(expect.stringContaining('c.type AS connection_type'), ['q1']);
   });
 
   it('returns null for an unknown id', async () => {

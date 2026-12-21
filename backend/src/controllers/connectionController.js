@@ -1,10 +1,10 @@
 const connRepo = require('../repositories/connectionRepository');
 const { encrypt } = require('../services/crypto');
-const { runQuery } = require('../services/queryRunner');
-const { ValidationError, NotFoundError } = require('../errors/AppError');
+const { runQuery, listTables, listColumns, listSchema } = require('../services/queryRunner');
+const { ValidationError, NotFoundError, ConflictError } = require('../errors/AppError');
 
 async function list(req, res) {
-  res.json(await connRepo.findAll());
+  res.json(await connRepo.findAll(req.user));
 }
 
 async function create(req, res) {
@@ -24,7 +24,55 @@ async function test(req, res) {
   if (!conn) throw new NotFoundError('Connection not found');
 
   await runQuery(conn, 'SELECT 1 AS test');
-  res.json({ success: true, message: 'Connection successful' });
+  const tables = await listTables(conn);
+  res.json({
+    success: true,
+    message: tables.length ? `Connection successful. Found ${tables.length} table${tables.length === 1 ? '' : 's'}.` : 'Connection successful. No tables found.',
+    tables,
+  });
+}
+
+async function tables(req, res) {
+  const conn = await connRepo.findById(req.params.id);
+  if (!conn) throw new NotFoundError('Connection not found');
+
+  const items = await listTables(conn);
+  res.json({ tables: items });
+}
+
+async function columns(req, res) {
+  const conn = await connRepo.findById(req.params.id);
+  if (!conn) throw new NotFoundError('Connection not found');
+
+  const table = String(req.query.table || '');
+  if (!table) throw new ValidationError('table query parameter is required');
+  const schema = req.query.schema ? String(req.query.schema) : undefined;
+
+  let items;
+  try {
+    items = await listColumns(conn, { schema, table });
+  } catch (err) {
+    if (err.message === 'Invalid table name' || err.message === 'Invalid schema name' || err.message === 'table name is required') {
+      throw new ValidationError(err.message);
+    }
+    throw err;
+  }
+
+  if (items === null) throw new NotFoundError('Table not found');
+  res.json({
+    schema: schema || (conn.type === 'postgres' ? 'public'
+      : conn.type === 'sqlite' ? 'main'
+        : conn.type === 'clickhouse' ? (conn.database_name || 'default') : undefined),
+    table,
+    columns: items,
+  });
+}
+
+async function schema(req, res) {
+  const conn = await connRepo.findById(req.params.id);
+  if (!conn) throw new NotFoundError('Connection not found');
+
+  res.json(await listSchema(conn));
 }
 
 async function update(req, res) {
@@ -45,8 +93,13 @@ async function remove(req, res) {
   const existing = await connRepo.findById(req.params.id);
   if (!existing) throw new NotFoundError('Connection not found');
 
-  await connRepo.remove(req.params.id);
+  try {
+    await connRepo.remove(req.params.id);
+  } catch (error) {
+    if (error.code === '23503') throw new ConflictError('Remove dependent saved queries and data models before deleting this source.');
+    throw error;
+  }
   res.json({ success: true });
 }
 
-module.exports = { list, create, test, update, remove };
+module.exports = { list, create, test, tables, columns, schema, update, remove };

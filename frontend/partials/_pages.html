@@ -7,6 +7,7 @@
       <span id="heading-dashboards" class="panel-bc-current">Dashboards</span>
     </div>
     <div class="panel-actions">
+      <button type="button" class="btn btn-secondary hidden" id="setup-btn">Project setup</button>
       <button type="button" class="btn btn-primary" id="new-dashboard-btn">+ New Dashboard</button>
     </div>
   </div>
@@ -26,12 +27,30 @@
       <span id="dashboard-title" class="panel-bc-current"></span>
     </div>
     <div class="panel-actions">
+      <button type="button" class="btn btn-secondary btn-sm" id="refresh-dashboard-btn">Refresh</button>
       <button type="button" class="btn btn-secondary" id="add-widget-btn">+ Add Widget</button>
       <button type="button" class="btn btn-danger" id="delete-dashboard-btn">Delete</button>
     </div>
   </div>
   <div class="panel-body">
-    <div id="dashboard-widgets" class="widgets-grid"></div>
+    <div class="dashboard-toolbar">
+      <input type="search" id="dashboard-widget-filter" class="search-input dashboard-filter-input"
+             placeholder="Filter widgets by title…" aria-label="Filter dashboard widgets" />
+      <label for="dashboard-density" class="sr-only">Widget columns</label>
+      <select id="dashboard-density" class="select select-sm dashboard-density-select" aria-label="Widget columns">
+        <option value="">Auto layout</option>
+        <option value="2">2 columns</option>
+        <option value="3">3 columns</option>
+        <option value="4">4 columns</option>
+      </select>
+      <label for="dashboard-data-filter" class="sr-only">Dashboard data filter</label>
+      <input type="search" id="dashboard-data-filter" class="search-input dashboard-filter-input"
+             placeholder="Filter data: column=value, …" aria-label="Filter dashboard data" />
+      <button type="button" class="btn btn-secondary btn-sm" id="apply-dashboard-filter-btn">Apply filter</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="clear-dashboard-filter-btn">Clear</button>
+      <div id="dashboard-active-filter" class="dashboard-active-filter hidden" aria-live="polite"></div>
+    </div>
+    <div id="dashboard-widgets"></div>
   </div>
 </section>
 
@@ -46,15 +65,38 @@
     <div class="panel-actions">
       <label for="connection-select" class="sr-only">Connection</label>
       <select id="connection-select" class="select select-sm"></select>
-      <button type="button" class="btn btn-primary btn-sm" id="run-query-btn">▶ Run</button>
-      <button type="button" class="btn btn-secondary btn-sm" id="save-query-btn">Save Query</button>
+      <button type="button" class="btn btn-primary btn-sm" id="run-query-btn">Run Query</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="save-query-btn">Save</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="save-model-btn">Save as Model</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="query-history-toggle" aria-expanded="false" aria-controls="query-history-panel">History</button>
       <span id="exec-time" class="exec-time" aria-live="polite"></span>
     </div>
   </div>
   <div class="panel-body">
     <div class="editor-layout">
+      <div id="table-suggestions" class="table-suggestions hidden" aria-live="polite"></div>
+      <div id="schema-autocomplete-status" class="form-hint hidden" role="status" aria-live="polite"></div>
       <div id="sql-editor" class="sql-editor-wrap" role="textbox" aria-multiline="true"
            aria-label="SQL editor"></div>
+      <div class="query-parameters">
+        <label for="query-parameters-input">Bound parameter values</label>
+        <textarea id="query-parameters-input" class="form-textarea" rows="2"
+          aria-describedby="query-parameters-hint" placeholder='["North", 100, true, null]'></textarea>
+        <div id="query-parameters-hint" class="form-hint">
+          Optional JSON array in placeholder order. Use PostgreSQL $1, $2 placeholders; use ? for MySQL and SQLite.
+        </div>
+      </div>
+      <section id="query-history-panel" class="query-history hidden" aria-label="Recent query history" aria-live="polite">
+        <div class="query-history-header">
+          <div>
+            <h2 class="query-history-title">Recent runs</h2>
+            <p class="query-history-sub">Your latest 50 saved and ad hoc runs. SQL text and source error details are not stored here.</p>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="query-history-refresh">Refresh</button>
+        </div>
+        <p id="query-history-status" class="form-hint" role="status"></p>
+        <ol id="query-history-list" class="query-history-list"></ol>
+      </section>
       <div id="results-section" class="results-section hidden" aria-live="polite" aria-atomic="false">
         <div class="results-toolbar">
           <span id="results-count" class="results-count"></span>
@@ -83,6 +125,22 @@
   </div>
 </section>
 
+<!-- Query Builder -->
+<section id="page-builder" class="page hidden" aria-labelledby="heading-builder">
+  <div class="panel-topbar">
+    <div class="panel-breadcrumb">
+      <span class="panel-bc-root">◈ Litabase</span>
+      <span class="panel-bc-sep">/</span>
+      <span id="heading-builder" class="panel-bc-current">Query Builder</span>
+    </div>
+    <div class="panel-actions">
+      <button type="button" class="btn btn-secondary btn-sm" id="builder-copy-btn" disabled>Copy SQL</button>
+      <button type="button" class="btn btn-primary btn-sm" id="builder-run-btn" disabled>Run in Editor</button>
+    </div>
+  </div>
+  <div class="panel-body" id="builder-body"></div>
+</section>
+
 <!-- Saved Queries -->
 <section id="page-queries" class="page hidden" aria-labelledby="heading-queries">
   <div class="panel-topbar">
@@ -96,6 +154,23 @@
     <input type="search" id="queries-search" class="search-input"
            placeholder="Search queries…" aria-label="Search saved queries" />
     <div id="queries-list" class="list-view" role="list"></div>
+  </div>
+</section>
+
+<!-- Data Models -->
+<section id="page-models" class="page hidden" aria-labelledby="heading-models">
+  <div class="panel-topbar">
+    <div class="panel-breadcrumb">
+      <span class="panel-bc-root">◈ Litabase</span>
+      <span class="panel-bc-sep">/</span>
+      <span id="heading-models" class="panel-bc-current">Data Models</span>
+    </div>
+  </div>
+  <div class="panel-body">
+    <p class="form-hint">Save reusable SQL datasets from the editor. Only people with access to a model's connection can see it.</p>
+    <input type="search" id="models-search" class="search-input"
+           placeholder="Search data models…" aria-label="Search data models" />
+    <div id="models-list" class="list-view"></div>
   </div>
 </section>
 
@@ -132,5 +207,34 @@
   </div>
   <div class="panel-body">
     <div id="schedules-list" class="list-view" role="list"></div>
+  </div>
+</section>
+
+<!-- Threshold Alerts -->
+<section id="page-alerts" class="page hidden" aria-labelledby="heading-alerts">
+  <div class="panel-topbar">
+    <div class="panel-breadcrumb">
+      <span class="panel-bc-root">◈ Litabase</span>
+      <span class="panel-bc-sep">/</span>
+      <span id="heading-alerts" class="panel-bc-current">Threshold Alerts</span>
+    </div>
+    <div class="panel-actions">
+      <button type="button" class="btn btn-primary" id="new-alert-btn">+ New Alert</button>
+    </div>
+  </div>
+  <div class="panel-body">
+    <p class="form-hint">Alerts run saved queries on their schedule and email your account when a condition first becomes true.</p>
+    <div id="alerts-list" class="list-view" role="list" aria-live="polite"></div>
+  </div>
+</section>
+
+<section id="page-admin" class="page hidden" aria-labelledby="admin-title">
+  <div class="panel-topbar">
+    <h1 id="admin-title" class="panel-bc-current">Administration</h1>
+    <button class="btn btn-primary" type="button" id="invite-member">Invite member</button>
+  </div>
+  <div class="panel-body">
+    <div id="admin-tabs" class="admin-tabs" role="group" aria-label="Administration views"></div>
+    <div id="admin-content" aria-live="polite"></div>
   </div>
 </section>

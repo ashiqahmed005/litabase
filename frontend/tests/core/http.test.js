@@ -15,7 +15,11 @@ beforeEach(async () => {
   ({ Http } = await import('../../js/core/http.js'));
 });
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
 // ─────────────────────────────────────────────────────────────────────────────
 describe('Http — request routing', () => {
@@ -131,5 +135,50 @@ describe('Http — timeout / AbortController', () => {
     mockFetch();
     await Http.get('/anything');
     expect(fetch.mock.calls[0][1].headers['Content-Type']).toBe('application/json');
+  });
+});
+
+describe('Http — caller cancellation', () => {
+  it.each(['before fetch', 'while fetching'])('reports cancellation %s', async timing => {
+    const controller = new AbortController();
+    let fetchSignal;
+    vi.stubGlobal('fetch', vi.fn((_url, { signal }) => {
+      fetchSignal = signal;
+      return new Promise((_, reject) => {
+        if (signal.aborted) reject(signal.reason);
+        else signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      });
+    }));
+
+    if (timing === 'before fetch') controller.abort();
+    const response = Http.post('/queries/run', { sql: 'SELECT 1' }, controller.signal);
+    if (timing === 'while fetching') controller.abort();
+
+    await expect(response).rejects.toThrow('Query cancelled');
+    expect(fetchSignal.aborted).toBe(true);
+  });
+
+  it('discards a response cancelled while its body was being read', async () => {
+    const controller = new AbortController();
+    mockFetch({ json: async () => {
+      controller.abort();
+      return { rows: [[1]] };
+    } });
+
+    await expect(Http.post('/queries/run', {}, controller.signal)).rejects.toThrow('Query cancelled');
+  });
+
+  it('reports a timeout separately from cancellation without aborting the caller', async () => {
+    vi.useFakeTimers();
+    const caller = new AbortController();
+    vi.stubGlobal('fetch', vi.fn((_url, { signal }) => new Promise((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    })));
+    const response = Http.post('/queries/run', {}, caller.signal);
+    const outcome = expect(response).rejects.toThrow(/timed out/i);
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    await outcome;
+    expect(caller.signal.aborted).toBe(false);
   });
 });

@@ -1,9 +1,10 @@
 // ===== Editor Feature =====
 import { EditorView, keymap, lineNumbers, highlightActiveLine, placeholder } from '@codemirror/view';
-import { EditorState } from '@codemirror/state';
+import { Compartment, EditorState } from '@codemirror/state';
+import { autocompletion } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { bracketMatching, indentOnInput } from '@codemirror/language';
-import { sql } from '@codemirror/lang-sql';
+import { sql, PostgreSQL, MySQL, SQLite } from '@codemirror/lang-sql';
 import { oneDark } from '@codemirror/theme-one-dark';
 
 import { Events } from '../framework/events.js';
@@ -14,11 +15,49 @@ import { populateSelect } from '../ui/templates.js';
 import { Utils } from '../core/utils.js';
 import { Charts } from '../charts/charts.js';
 import { QueryService } from '../services/query.service.js';
+import { ModelService } from '../services/model.service.js';
+import { resultCapNotice } from '../core/resultDisplay.js';
+import { sqlLiteral } from '../core/sqlLiteral.js';
+import { ConnectionService } from '../services/connection.service.js';
 import { ConnectionsFeature } from './connections.js';
 import { h } from '../core/dom.js';
 
 let _editor     = null;
 let _lastResult = null;
+let _tableContext = null;
+let _connectionTypes = new Map();
+let _editorEntryPromise = Promise.resolve();
+const _columnCache = new Map();
+const _sqlLanguage = new Compartment();
+let _schemaRequest = 0;
+let _schemaAbortController = null;
+let _schemaPending = null;
+
+const SQL_DIALECTS = {
+  postgres: PostgreSQL,
+  mysql: MySQL,
+  sqlite: SQLite,
+  clickhouse: PostgreSQL,
+};
+
+async function _loadConnectionsIntoSelect() {
+  const connections = await ConnectionsFeature.loadIntoSelect();
+  _connectionTypes = new Map((connections || []).map(connection => [String(connection.id), connection.type]));
+  return connections;
+}
+
+function _queryParameters() {
+  const input = document.getElementById('query-parameters-input')?.value.trim();
+  if (!input) return undefined;
+  const parameters = JSON.parse(input);
+  if (!Array.isArray(parameters)) throw new Error('Parameter values must be a JSON array');
+  return parameters;
+}
+
+function _clearQueryParameters() {
+  const input = document.getElementById('query-parameters-input');
+  if (input) input.value = '';
+}
 
 // ── Form factory ──────────────────────────────────────────────────────────────
 function _saveQueryFormEl() {
@@ -38,6 +77,303 @@ function _saveQueryFormEl() {
   );
 }
 
+function _saveModelFormEl() {
+  const defaultFields = Array.isArray(_lastResult?.columns) ? _lastResult.columns.join(', ') : '';
+  return h('div', { class: 'form' },
+    h('div', { class: 'form-group' },
+      h('label', { for: 'save-model-name' }, 'Model Name'),
+      h('input', { class: 'form-input', id: 'save-model-name', maxlength: '120', placeholder: 'e.g. Monthly Revenue' }),
+    ),
+    h('div', { class: 'form-group' },
+      h('label', { for: 'save-model-desc' }, 'Description'),
+      h('textarea', { class: 'form-textarea', id: 'save-model-desc', placeholder: 'Optional description' }),
+    ),
+    h('div', { class: 'form-group' },
+      h('label', { for: 'save-model-fields' }, 'Fields'),
+      h('input', { class: 'form-input', id: 'save-model-fields', value: defaultFields, placeholder: 'month, revenue' }),
+      h('span', { class: 'form-hint' }, 'Optional comma-separated column names. Prefilled from your latest result when available.'),
+    ),
+    h('div', { class: 'modal-footer' },
+      h('button', { type: 'button', class: 'btn btn-secondary', 'data-dismiss': 'modal' }, 'Cancel'),
+      h('button', { type: 'button', class: 'btn btn-primary', id: 'save-model-confirm-btn' }, 'Save Model'),
+    ),
+  );
+}
+
+function _waitForRetry(delayMs, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(new Error('Query cancelled'));
+    const cleanup = () => signal.removeEventListener('abort', abort);
+    const timer = setTimeout(() => { cleanup(); resolve(); }, delayMs);
+    const abort = () => {
+      clearTimeout(timer);
+      cleanup();
+      reject(new Error('Query cancelled'));
+    };
+    signal.addEventListener('abort', abort, { once: true });
+  });
+}
+
+function _tableLabel(table) {
+  return table.schema && table.schema !== 'public' && table.schema !== 'main'
+    ? `${table.schema}.${table.name}`
+    : table.name;
+}
+
+function _quoteIdentifier(name, type) {
+  if (type === 'mysql') return `\`${String(name).replace(/`/g, '``')}\``;
+  return `"${String(name).replace(/"/g, '""')}"`;
+}
+
+function _tableRef(connection, table) {
+  if (connection.type === 'mysql') return _quoteIdentifier(table.name, 'mysql');
+  if (connection.type === 'sqlite') return _quoteIdentifier(table.name, 'sqlite');
+  const schema = table.schema || (connection.type === 'clickhouse' ? (connection.database_name || 'default') : 'public');
+  return `${_quoteIdentifier(schema, 'postgres')}.${_quoteIdentifier(table.name, 'postgres')}`;
+}
+
+function _columnRef(connection, colName) {
+  return _quoteIdentifier(colName, connection.type);
+}
+
+async function _loadColumns(connection, table) {
+  const key = `${connection.id}:${table.schema || ''}:${table.name}`;
+  let pending = _columnCache.get(key);
+  if (!pending) {
+    pending = ConnectionService.columns(connection.id, { schema: table.schema, table: table.name })
+      .then(res => res.columns || []);
+    _columnCache.set(key, pending);
+  }
+  try {
+    return await pending;
+  } catch (error) {
+    if (_columnCache.get(key) === pending) _columnCache.delete(key);
+    throw error;
+  }
+}
+
+async function _fetchAutocompleteSchema(connection, signal) {
+  const retryDelays = [100, 250, 500, 1000, 1500];
+  let response;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      response = await ConnectionService.schema(connection.id, signal);
+      break;
+    } catch (error) {
+      if (signal.aborted || error.status !== 429 || attempt >= retryDelays.length) throw error;
+      await _waitForRetry(retryDelays[attempt], signal);
+    }
+  }
+  const { tables = [], incomplete = false } = response;
+  // Database identifiers are untrusted keys; null-prototype maps prevent
+  // names such as `__proto__` from changing frontend object prototypes.
+  const schema = Object.create(null);
+
+  for (const table of tables) {
+    const schemaName = table.schema || (connection.type === 'postgres' ? 'public' : 'main');
+    const namespace = schema[schemaName] ||= Object.create(null);
+    namespace[table.name] = {
+      self: { label: table.name, type: table.type || 'table' },
+      children: (table.columns || []).map(column => column.name),
+    };
+  }
+
+  const schemaNames = Object.keys(schema);
+  return {
+    schema,
+    defaultSchema: schemaNames.length === 1 ? schemaNames[0] : undefined,
+    incomplete,
+  };
+}
+
+function _loadAutocompleteSchema(connection, signal) {
+  return _fetchAutocompleteSchema(connection, signal);
+}
+
+function _setAutocompleteStatus(message = '') {
+  const status = document.getElementById('schema-autocomplete-status');
+  if (!status) return;
+  status.textContent = message;
+  status.classList.toggle('hidden', !message);
+}
+
+async function _refreshAutocompleteSchema(connectionId) {
+  const request = ++_schemaRequest;
+  const previousLoad = _schemaPending;
+  _schemaAbortController?.abort();
+  const abortController = new AbortController();
+  _schemaAbortController = abortController;
+  let language = sql();
+  let incomplete = false;
+  _setAutocompleteStatus(connectionId ? 'Loading schema suggestions…' : '');
+  // Remove completions from the old connection before any new metadata request waits.
+  _editor?.dispatch({ effects: _sqlLanguage.reconfigure(language) });
+
+  if (connectionId) {
+    try {
+      const connections = await ConnectionService.list();
+      const connection = connections.find(item => String(item.id) === String(connectionId));
+      const dialect = SQL_DIALECTS[connection?.type];
+      if (connection && dialect) {
+        language = sql({ dialect });
+        const selected = document.getElementById('connection-select')?.value;
+        if (request === _schemaRequest && String(selected || '') === String(connectionId)) {
+          _editor?.dispatch({ effects: _sqlLanguage.reconfigure(language) });
+        }
+        if (previousLoad) await previousLoad.catch(() => {});
+        if (request !== _schemaRequest || abortController.signal.aborted) return;
+        const pending = _loadAutocompleteSchema(connection, abortController.signal);
+        _schemaPending = pending;
+        let schemaResult;
+        try {
+          schemaResult = await pending;
+        } finally {
+          if (_schemaPending === pending) _schemaPending = null;
+        }
+        const { schema, defaultSchema, incomplete: schemaIncomplete } = schemaResult;
+        language = sql({ dialect, schema, defaultSchema });
+        incomplete = schemaIncomplete;
+      } else if (dialect) {
+        language = sql({ dialect });
+      } else {
+        incomplete = true;
+      }
+    } catch {
+      // Keep keyword completion and the editor usable when metadata is offline.
+      incomplete = true;
+    }
+  }
+
+  if (request !== _schemaRequest || !_editor) return;
+  const selected = document.getElementById('connection-select')?.value;
+  if (String(selected || '') !== String(connectionId || '')) return;
+  _editor.dispatch({ effects: _sqlLanguage.reconfigure(language) });
+  _setAutocompleteStatus(incomplete
+    ? 'Schema suggestions are incomplete. SQL editing and execution are still available; reopen the editor to retry metadata.'
+    : '');
+}
+
+function _pickColumn(columns, types, fallback = null) {
+  const found = columns.find(c => types.includes(c.normalized_type));
+  return found ? found.name : fallback;
+}
+
+function _tableSuggestions(connection, table, columns = []) {
+  const ref = _tableRef(connection, table);
+  const suggestions = [
+    { label: 'Preview rows', sql: `SELECT *\nFROM ${ref}\nLIMIT 100;` },
+    { label: 'Count rows', sql: `SELECT COUNT(*) AS row_count\nFROM ${ref};` },
+  ];
+
+  if (connection.type === 'postgres') {
+    suggestions.push({
+      label: 'Column metadata',
+      sql: `SELECT column_name, data_type, is_nullable\nFROM information_schema.columns\nWHERE table_schema = '${(table.schema || 'public').replace(/'/g, "''")}'\n  AND table_name = '${String(table.name).replace(/'/g, "''")}'\nORDER BY ordinal_position;`,
+    });
+  } else if (connection.type === 'mysql') {
+    suggestions.push({
+      label: 'Column metadata',
+      sql: `SELECT column_name, data_type, is_nullable\nFROM information_schema.columns\nWHERE table_schema = DATABASE()\n  AND table_name = '${String(table.name).replace(/'/g, "''")}'\nORDER BY ordinal_position;`,
+    });
+  } else if (connection.type === 'sqlite') {
+    suggestions.push({
+      label: 'Column metadata',
+      sql: `PRAGMA table_info(${_quoteIdentifier(table.name, 'sqlite')});`,
+    });
+  }
+
+  const dateCol = _pickColumn(columns, ['date']);
+  const numCol = _pickColumn(columns, ['number']);
+  const catCol = _pickColumn(columns, ['string', 'boolean']);
+  const firstCol = columns[0]?.name;
+
+  if (dateCol) {
+    const c = _columnRef(connection, dateCol);
+    suggestions.push({
+      label: 'Recent rows',
+      sql: `SELECT *\nFROM ${ref}\nORDER BY ${c} DESC\nLIMIT 100;`,
+    });
+  }
+
+  if (catCol) {
+    const c = _columnRef(connection, catCol);
+    suggestions.push({
+      label: `Group by ${catCol}`,
+      sql: `SELECT ${c} AS group_value, COUNT(*) AS count\nFROM ${ref}\nGROUP BY ${c}\nORDER BY count DESC\nLIMIT 20;`,
+    });
+  }
+
+  if (numCol) {
+    const c = _columnRef(connection, numCol);
+    suggestions.push({
+      label: `${numCol} stats`,
+      sql: `SELECT\n  COUNT(*) AS row_count,\n  MIN(${c}) AS min_value,\n  MAX(${c}) AS max_value,\n  AVG(${c}) AS avg_value\nFROM ${ref};`,
+    });
+  }
+
+  if (firstCol) {
+    const c = _columnRef(connection, firstCol);
+    suggestions.push({
+      label: 'Null check (first col)',
+      sql: `SELECT\n  COUNT(*) AS total_rows,\n  SUM(CASE WHEN ${c} IS NULL THEN 1 ELSE 0 END) AS null_rows\nFROM ${ref};`,
+    });
+  }
+
+  return suggestions;
+}
+
+async function _renderTableSuggestions() {
+  const wrap = document.getElementById('table-suggestions');
+  if (!wrap) return;
+  wrap.replaceChildren();
+
+  if (!_tableContext) {
+    wrap.classList.add('hidden');
+    return;
+  }
+
+  const { connection, table } = _tableContext;
+  wrap.classList.remove('hidden');
+  wrap.appendChild(
+    h('div', { class: 'table-suggestions-header' },
+      h('div', {},
+        h('div', { class: 'table-suggestions-title' }, `Table: ${_tableLabel(table)}`),
+        h('div', { class: 'table-suggestions-sub' }, `${connection.name} (${connection.type})`),
+      ),
+      h('button', {
+        type: 'button',
+        class: 'btn-link',
+        onClick: () => { _tableContext = null; _renderTableSuggestions(); },
+      }, 'Clear'),
+    )
+  );
+
+  const actions = h('div', { class: 'table-suggestions-actions' });
+  actions.appendChild(h('div', { class: 'conn-tables-empty' }, 'Loading suggestions...'));
+  wrap.appendChild(actions);
+
+  let columns = [];
+  try {
+    columns = await _loadColumns(connection, table);
+  } catch {
+    // Fall back to static suggestions.
+  }
+
+  actions.replaceChildren();
+  _tableSuggestions(connection, table, columns).forEach(suggestion => {
+    actions.appendChild(
+      h('button', {
+        type: 'button',
+        class: 'btn btn-sm btn-secondary',
+        onClick: () => {
+          EditorFeature.setSql(suggestion.sql);
+          _run();
+        },
+      }, suggestion.label)
+    );
+  });
+}
+
 // ── Private ───────────────────────────────────────────────────────────────────
 
 function _initEditor() {
@@ -53,8 +389,9 @@ function _initEditor() {
         history(),
         bracketMatching(),
         indentOnInput(),
+        autocompletion(),
         EditorView.lineWrapping,
-        sql(),
+        _sqlLanguage.of(sql()),
         oneDark,
         placeholder('-- Write SQL here\n-- Ctrl+Enter / Cmd+Enter to run'),
         keymap.of([
@@ -69,31 +406,151 @@ function _initEditor() {
   });
 }
 
+let activeQuery = null;
+let _historyRequest = 0;
+let _editorOpenRequest = 0;
+
+function _beginEditorOpen() {
+  activeQuery?.abort();
+  return ++_editorOpenRequest;
+}
+
+function _historyItem(event) {
+  const date = event.timestamp ? new Date(event.timestamp) : null;
+  const validDate = date && !Number.isNaN(date.getTime());
+  const details = [
+    event.durationMs == null ? null : `${event.durationMs} ms`,
+    event.rowCount == null ? null : `${event.rowCount} rows`,
+  ].filter(Boolean);
+  return h('li', { class: 'query-history-item' },
+    h('time', { datetime: validDate ? date.toISOString() : null }, validDate ? date.toLocaleString() : 'Time unavailable'),
+    h('span', {}, event.type === 'saved' ? 'Saved query' : 'Ad hoc'),
+    h('strong', { class: event.outcome === 'success' ? 'query-history-success' : 'query-history-failure' },
+      event.outcome === 'success' ? 'Succeeded' : 'Failed'),
+    details.length ? h('span', {}, details.join(' · ')) : null,
+  );
+}
+
+async function _loadQueryHistory() {
+  const status = document.getElementById('query-history-status');
+  const list = document.getElementById('query-history-list');
+  const request = ++_historyRequest;
+  status.textContent = 'Loading recent runs…';
+  list.replaceChildren();
+  try {
+    const response = await QueryService.history();
+    if (request !== _historyRequest) return;
+    const items = Array.isArray(response.items) ? response.items : [];
+    status.textContent = items.length ? `Showing ${items.length} of up to 50 recent runs.` : 'No query runs yet.';
+    list.replaceChildren(...items.map(_historyItem));
+  } catch {
+    if (request !== _historyRequest) return;
+    status.textContent = 'Could not load query history. Try again.';
+  }
+}
+
 async function _run() {
   const sqlText      = EditorFeature.getSql();
   const connectionId = document.getElementById('connection-select').value;
   if (!sqlText)      return Toast.error('Write a SQL query first');
   if (!connectionId) return Toast.error('Select a connection');
 
+  let parameters;
+  try { parameters = _queryParameters(); }
+  catch { return Toast.error('Enter parameter values as a valid JSON array'); }
+
   const btn = document.getElementById('run-query-btn');
-  btn.textContent = '⏳ Running...';
-  btn.disabled    = true;
+  activeQuery?.abort();
+  const current = new AbortController();
+  activeQuery = current;
+  btn.textContent = 'Cancel query';
   try {
-    _lastResult = await QueryService.run(connectionId, sqlText);
+    const result = parameters === undefined
+      ? await QueryService.run(connectionId, sqlText, current.signal)
+      : await QueryService.run(connectionId, sqlText, current.signal, parameters);
+    if (current.signal.aborted) return;
+    _lastResult = result;
     _displayResults(_lastResult);
   } catch(err) {
+    if (current.signal.aborted) return;
     Toast.error(err.message);
     document.getElementById('results-section').classList.add('hidden');
   } finally {
-    btn.textContent = '▶ Run';
-    btn.disabled    = false;
+    if (!document.getElementById('query-history-panel').classList.contains('hidden')) {
+      _loadQueryHistory();
+    }
+    if (current === activeQuery) {
+      activeQuery = null;
+      btn.textContent = 'Run Query';
+      btn.disabled = false;
+    }
   }
+}
+
+function _baseSql() {
+  return EditorFeature.getSql().replace(/;\s*$/, '').trim();
+}
+
+function _openDrilldown({ label, value, xCol, yCol }) {
+  const detail = h('div', { class: 'drilldown-detail' },
+    h('div', { class: 'drilldown-row' }, h('strong', {}, 'Dimension: '), `${xCol}`),
+    h('div', { class: 'drilldown-row' }, h('strong', {}, 'Value: '), `${String(label)}`),
+    h('div', { class: 'drilldown-row' }, h('strong', {}, 'Metric: '), `${yCol} = ${value}`),
+  );
+  const base = _baseSql();
+  const selectedConnId = document.getElementById('connection-select')?.value;
+  const dialect = _connectionTypes.get(String(selectedConnId)) ||
+    ((_tableContext?.connection?.id && String(_tableContext.connection.id) === String(selectedConnId))
+      ? _tableContext.connection.type : 'postgres');
+  const quotedCol = _quoteIdentifier(xCol, dialect);
+  const filterSql = base
+    ? `SELECT *\nFROM (\n${base.split('\n').map(l => '  ' + l).join('\n')}\n) AS drilldown_source\nWHERE ${quotedCol} = ${sqlLiteral(label, dialect)}\nLIMIT 200;`
+    : `-- No base query available\n-- Filter: ${xCol} = ${String(label)}`;
+
+  const wrap = h('div', { class: 'form' },
+    detail,
+    h('p', { class: 'form-hint' }, 'Run a filtered query in the editor using the selected chart value. The generated SQL wraps your current query as a subquery for safety.'),
+    h('div', { class: 'modal-footer' },
+      h('button', { type: 'button', class: 'btn btn-secondary', 'data-dismiss': 'modal' }, 'Close'),
+      h('button', {
+        type: 'button', class: 'btn btn-secondary',
+        onClick: async () => {
+          try { await navigator.clipboard.writeText(filterSql); Toast.success('Filtered SQL copied'); }
+          catch { Toast.error('Could not copy to clipboard'); }
+        },
+      }, 'Copy SQL'),
+      h('button', {
+        type: 'button', class: 'btn btn-primary',
+        onClick: async () => {
+          // Drilldown wraps the CURRENT query — keep the user's parameter
+          // values so the wrapped SQL still binds correctly.
+          EditorFeature.setSql(filterSql);
+          Modal.close();
+          await _run();
+        },
+      }, 'Run in Editor'),
+    ),
+  );
+  Modal.open('Drill Down', wrap);
+}
+
+function _clearResults() {
+  _lastResult = null;
+  document.getElementById('results-section')?.classList.add('hidden');
+  document.getElementById('results-table-wrap')?.replaceChildren();
+  Charts.clearEditorChart();
+  const count = document.getElementById('results-count');
+  if (count) count.textContent = '';
+  const execTime = document.getElementById('exec-time');
+  if (execTime) execTime.textContent = '';
 }
 
 function _displayResults(result) {
   const chartType = document.getElementById('chart-type-select').value;
   document.getElementById('results-section').classList.remove('hidden');
-  document.getElementById('results-count').textContent = `${result.rowCount} row${result.rowCount !== 1 ? 's' : ''}`;
+  const capNotice = resultCapNotice(result.truncated);
+  document.getElementById('results-count').textContent =
+    `${result.rowCount} row${result.rowCount !== 1 ? 's' : ''}${capNotice ? ` · ${capNotice}` : ''}`;
   if (result.executionMs) document.getElementById('exec-time').textContent = `${result.executionMs}ms`;
 
   _syncColumnSelectors(result.columns);
@@ -112,6 +569,7 @@ function _displayResults(result) {
       document.getElementById('results-chart'), chartType, result.columns, result.rows,
       document.getElementById('chart-x-col').value || result.columns[0],
       document.getElementById('chart-y-col').value || result.columns[1],
+      { onClick: _openDrilldown },
     );
   }
 }
@@ -143,6 +601,43 @@ function _openSaveModal() {
   });
 }
 
+function _openSaveModelModal() {
+  const sqlText = EditorFeature.getSql();
+  if (!sqlText) return Toast.error('Write a query first');
+  const connectionId = document.getElementById('connection-select').value;
+  if (!connectionId) return Toast.error('Select a connection');
+  Modal.open('Save as Data Model', _saveModelFormEl());
+  const confirmButton = document.getElementById('save-model-confirm-btn');
+  let saveInFlight = false;
+  confirmButton.addEventListener('click', async () => {
+    if (saveInFlight) return;
+    const name = document.getElementById('save-model-name').value.trim();
+    if (!name) return Toast.error('Enter a name');
+    const fields = [...new Set(document.getElementById('save-model-fields').value
+      .split(',').map(value => value.trim()).filter(Boolean))];
+    saveInFlight = true;
+    confirmButton.disabled = true;
+    try {
+      const model = await ModelService.create({
+        name,
+        description: document.getElementById('save-model-desc').value,
+        sql_text: sqlText,
+        connection_id: connectionId,
+        fields,
+      });
+      Toast.success('Data model saved!');
+      if (Modal.owns(confirmButton)) Modal.close();
+      Events.emit('model:saved', model);
+    } catch(err) {
+      Toast.error(err.message);
+      if (Modal.owns(confirmButton)) {
+        saveInFlight = false;
+        confirmButton.disabled = false;
+      }
+    }
+  });
+}
+
 // ── Public ────────────────────────────────────────────────────────────────────
 
 export const EditorFeature = {
@@ -156,32 +651,138 @@ export const EditorFeature = {
   },
 
   init() {
-    Router.onEnter('editor', async () => {
-      await ConnectionsFeature.loadIntoSelect();
-      _initEditor();
+    Router.onEnter('editor', () => {
+      _editorEntryPromise = _loadConnectionsIntoSelect().then(() => {
+        _initEditor();
+        _refreshAutocompleteSchema(document.getElementById('connection-select').value);
+        _renderTableSuggestions();
+      });
+      return _editorEntryPromise;
+    });
+
+    document.getElementById('connection-select').addEventListener('change', event => {
+      _refreshAutocompleteSchema(event.target.value);
     });
 
     // Open a saved query — emitted by QueriesFeature (no circular import needed).
     Events.on('query:open', async ({ id }) => {
+      const request = _beginEditorOpen();
       try {
         const q = await QueryService.get(id);
+        if (request !== _editorOpenRequest) return;
         Router.navigate('editor');
         // Wait for the next paint — CodeMirror requires its container to be
         // visible and laid out before accepting dispatch calls.
         requestAnimationFrame(() => {
+          if (request !== _editorOpenRequest) return;
+          activeQuery?.abort();
+          _clearQueryParameters();
           EditorFeature.setSql(q.sql_text);
           const sel = document.getElementById('connection-select');
-          if (q.connection_id) sel.value = q.connection_id;
+          if (q.connection_id) {
+            sel.value = q.connection_id;
+            _refreshAutocompleteSchema(sel.value);
+          }
         });
-      } catch(err) { Toast.error(err.message); }
+      } catch(err) {
+        if (request === _editorOpenRequest) Toast.error(err.message);
+      }
+    });
+
+    Events.on('query:open-sql', ({ sql, connectionId, run = false }) => {
+      const request = _beginEditorOpen();
+      Router.navigate('editor');
+      requestAnimationFrame(async () => {
+        await _editorEntryPromise;
+        if (request !== _editorOpenRequest) return;
+        activeQuery?.abort();
+        if (connectionId) {
+          document.getElementById('connection-select').value = String(connectionId);
+          _refreshAutocompleteSchema(String(connectionId));
+        }
+        _clearQueryParameters();
+        EditorFeature.setSql(sql);
+        if (run) await _run();
+      });
+    });
+
+    Events.on('model:open', async ({ id }) => {
+      const request = _beginEditorOpen();
+      try {
+        const model = await ModelService.get(id);
+        if (request !== _editorOpenRequest) return;
+        Router.navigate('editor');
+        requestAnimationFrame(async () => {
+          await _editorEntryPromise;
+          if (request !== _editorOpenRequest) return;
+          activeQuery?.abort();
+          _tableContext = null;
+          _renderTableSuggestions();
+          _clearQueryParameters();
+          _clearResults();
+          EditorFeature.setSql(model.sql_text);
+          const sel = document.getElementById('connection-select');
+          if (model.connection_id) {
+            sel.value = String(model.connection_id);
+            _refreshAutocompleteSchema(sel.value);
+          }
+        });
+      } catch(err) {
+        if (request === _editorOpenRequest) Toast.error(err.message);
+      }
+    });
+
+    Events.on('connection:table-open', async ({ connection, table }) => {
+      const request = _beginEditorOpen();
+      _tableContext = { connection, table };
+      Router.navigate('editor');
+      await _loadConnectionsIntoSelect();
+      if (request !== _editorOpenRequest) return;
+
+      requestAnimationFrame(async () => {
+        if (request !== _editorOpenRequest) return;
+        const sel = document.getElementById('connection-select');
+        if (connection?.id) {
+          sel.value = connection.id;
+          _refreshAutocompleteSchema(connection.id);
+        }
+        _renderTableSuggestions();
+
+        // A table preview is a fresh parameterless query — stale parameter
+        // values from the previous query must not leak into it (SQLite would
+        // reject the extra bound values).
+        _clearQueryParameters();
+        const previewSql = `SELECT *\nFROM ${_tableRef(connection, table)}\nLIMIT 100;`;
+        EditorFeature.setSql(previewSql);
+        await _run();
+      });
     });
 
     // Refresh connection select when a connection is added or removed.
-    Events.on('connection:saved',   () => ConnectionsFeature.loadIntoSelect());
-    Events.on('connection:deleted', () => ConnectionsFeature.loadIntoSelect());
+    Events.on('connection:saved', async () => {
+      _columnCache.clear();
+      await _loadConnectionsIntoSelect();
+      _refreshAutocompleteSchema(document.getElementById('connection-select').value);
+    });
+    Events.on('connection:deleted', async () => {
+      _columnCache.clear();
+      await _loadConnectionsIntoSelect();
+      _refreshAutocompleteSchema(document.getElementById('connection-select').value);
+    });
 
-    document.getElementById('run-query-btn').addEventListener('click', _run);
+    document.getElementById('run-query-btn').addEventListener('click', () => {
+      if (activeQuery) activeQuery.abort();
+      else _run();
+    });
     document.getElementById('save-query-btn').addEventListener('click', _openSaveModal);
+    document.getElementById('save-model-btn').addEventListener('click', _openSaveModelModal);
+    document.getElementById('query-history-toggle').addEventListener('click', event => {
+      const panel = document.getElementById('query-history-panel');
+      const open = !panel.classList.toggle('hidden');
+      event.currentTarget.setAttribute('aria-expanded', String(open));
+      if (open) _loadQueryHistory();
+    });
+    document.getElementById('query-history-refresh').addEventListener('click', _loadQueryHistory);
     document.getElementById('export-csv-btn').addEventListener('click', () => {
       if (!_lastResult) return Toast.error('No data to export');
       Utils.exportCsv(_lastResult.columns, _lastResult.rows);

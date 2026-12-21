@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'security/**', 'install/**', 'test/**', 'integration/**']
   pull_request:
-    branches: [main]
+    branches: [main, 'security/**', 'install/**', 'test/**']
 
 # Cancel any in-progress run for the same branch/PR when a new commit is pushed
 concurrency:
@@ -16,14 +16,26 @@ jobs:
   backend:
     name: Backend — test & coverage
     runs-on: ubuntu-latest
+    services:
+      clickhouse:
+        image: clickhouse/clickhouse-server:25.8
+        env:
+          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: '1'
+        ports:
+          - 8123:8123
+        options: >-
+          --health-cmd "clickhouse-client --query 'SELECT 1'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
     defaults:
       run:
         working-directory: backend
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '20'
           cache: npm
@@ -34,9 +46,23 @@ jobs:
 
       - name: Run tests with coverage
         run: npm run test:coverage
+        env:
+          CLICKHOUSE_TEST_URL: http://127.0.0.1:8123
+
+      - name: Database permissions, TLS and credential migration
+        run: node tests/security-integration.js
+
+      - name: PostgreSQL 14 legacy reader qualification
+        run: LITABASE_TEST_PG=14 node tests/security-integration.js
+
+      - name: Production Compose smoke test
+        run: sh tests/compose-smoke.sh
+
+      - name: Clean production install through nginx
+        run: sh tests/clean-install.sh
 
       - name: Upload coverage report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: always()
         with:
           name: backend-coverage
@@ -52,11 +78,11 @@ jobs:
         working-directory: frontend
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
-          node-version: '20'
+          node-version: '22.14'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
@@ -66,11 +92,14 @@ jobs:
       - name: Run tests with coverage
         run: npm run test:coverage
 
+      - name: Lint
+        run: npm run lint
+
       - name: Build
         run: npm run build
 
       - name: Upload coverage report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: always()
         with:
           name: frontend-coverage
@@ -78,8 +107,43 @@ jobs:
           retention-days: 7
 
       - name: Upload build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: frontend-dist
           path: frontend/dist/
+          retention-days: 7
+
+      - name: Download and verify build artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: frontend-dist
+          path: frontend/dist-artifact
+
+      - name: Verify artifact contents
+        run: |
+          test -s dist-artifact/index.html
+          grep -Eq 'assets/[^" ]+\.js' dist-artifact/index.html
+          grep -Eq 'assets/[^" ]+\.css' dist-artifact/index.html
+
+  release-bundle:
+    name: Docker release and persistent login
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Load archive and recreate the stack
+        id: smoke
+        run: sh backend/tests/release-smoke.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: litabase-linux-amd64-${{ github.sha }}
+          path: |
+            ${{ steps.smoke.outputs.bundle }}/compose.yaml
+            ${{ steps.smoke.outputs.bundle }}/images.tar
+            ${{ steps.smoke.outputs.bundle }}/start.sh
+            ${{ steps.smoke.outputs.bundle }}/recovery.sh
+            ${{ steps.smoke.outputs.bundle }}/README.md
+          if-no-files-found: error
           retention-days: 7

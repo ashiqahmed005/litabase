@@ -21,6 +21,15 @@ describe('sendReport()', () => {
     );
   });
 
+  it('requires STARTTLS and validates SMTP certificates', async () => {
+    await sendReport({ to: 'a@b.com', subject: 'TLS', html: 'H' });
+    expect(nodemailer.createTransport).toHaveBeenCalledWith(expect.objectContaining({
+      secure: false,
+      requireTLS: true,
+      tls: { rejectUnauthorized: true },
+    }));
+  });
+
   it('joins an array of recipients into a comma-separated string', async () => {
     await sendReport({ to: ['a@b.com', 'c@d.com'], subject: 'S', html: 'H' });
     expect(sendMail).toHaveBeenCalledWith(
@@ -76,5 +85,21 @@ describe('resultsToCsv()', () => {
 
   it('returns only the header when rows is empty', () => {
     expect(resultsToCsv(['x', 'y'], [])).toBe('x,y');
+  });
+
+  it.each(['=1', '+1', '-1', '@text', ' \t=1', '\u200b=1', '＝1', '\ttext'])(
+    'neutralizes spreadsheet text %j in headers and cells',
+    value => expect(resultsToCsv([value], [[value]])).toBe(`'${value}\n'${value}`)
+  );
+
+  it('keeps nulls empty and negative numbers numeric while encoding both kinds of line break', () => {
+    expect(resultsToCsv(['name, "unit"', 'notes\rcontinued', 'amount'], [
+      ['a\nb', 'x;y', -42],
+      [null, undefined, -5n],
+    ])).toBe('"name, ""unit""","notes\rcontinued",amount\n"a\nb","x;y",-42\n,,-5');
+  });
+
+  it('neutralizes formula text before escaping CSV delimiters', () => {
+    expect(resultsToCsv(['value'], [['="a,b"']])).toBe(`value\n"'=""a,b"""`);
   });
 });

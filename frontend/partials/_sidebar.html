@@ -1,4 +1,4 @@
-<aside id="sidebar" class="sidebar" aria-label="Main navigation">
+<aside id="sidebar" class="sidebar" aria-label="Main navigation" inert>
   <nav>
     <ul class="sidebar-nav" role="list">
       <li>
@@ -14,9 +14,21 @@
         </button>
       </li>
       <li>
+        <button type="button" class="nav-item" data-page="builder">
+          <span class="nav-icon" aria-hidden="true">▦</span>
+          <span class="nav-label">Query Builder</span>
+        </button>
+      </li>
+      <li>
         <button type="button" class="nav-item" data-page="queries">
           <span class="nav-icon" aria-hidden="true">⊙</span>
           <span class="nav-label">Saved Queries</span>
+        </button>
+      </li>
+      <li>
+        <button type="button" class="nav-item" data-page="models">
+          <span class="nav-icon" aria-hidden="true">▤</span>
+          <span class="nav-label">Data Models</span>
         </button>
       </li>
       <li>
@@ -31,6 +43,16 @@
           <span class="nav-label">Schedules</span>
         </button>
       </li>
+      <li>
+        <button type="button" class="nav-item" data-page="alerts">
+          <span class="nav-icon" aria-hidden="true">⚑</span>
+          <span class="nav-label">Threshold Alerts</span>
+        </button>
+      </li>
+      <li><button type="button" class="nav-item hidden" data-page="admin">
+        <span class="nav-icon" aria-hidden="true">⚙</span>
+        <span class="nav-label">Administration</span>
+      </button></li>
     </ul>
   </nav>
 </aside>
