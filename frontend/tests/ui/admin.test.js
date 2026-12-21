@@ -6,6 +6,12 @@ import { Router } from '../../js/core/router.js';
 import { Modal } from '../../js/ui/modal.js';
 
 let enter;
+function clickAdminTab(name) {
+  const tab = [...document.querySelectorAll('#admin-tabs button')]
+    .find(button => button.textContent === name);
+  tab.click();
+}
+
 beforeEach(() => {
   document.body.innerHTML = '<div id="admin-tabs"></div><div id="admin-content"></div>'
     + '<div id="toast-container"></div><button id="invite-member"></button>';
@@ -114,8 +120,8 @@ it('shows generic unavailable states without rendering raw request errors', asyn
     return Promise.resolve({});
   });
   enter();
-  await vi.waitFor(() => expect(document.querySelectorAll('#admin-tabs button')).toHaveLength(4));
-  document.querySelectorAll('#admin-tabs button')[3].click();
+  await vi.waitFor(() => expect(document.querySelectorAll('#admin-tabs button')).toHaveLength(5));
+  clickAdminTab('System diagnostics');
   document.querySelector('.admin-diagnostic-actions button').click();
   await vi.waitFor(() => expect(document.body.textContent).toContain('API liveness'));
   expect(document.body.textContent).toContain('unavailable');
@@ -129,7 +135,7 @@ it('keeps diagnostics available when the admin data endpoint is unavailable', as
   vi.spyOn(Http,'get').mockRejectedValue(new Error('database connection includes secrets'));
   enter();
   await vi.waitFor(() => expect(document.body.textContent).toContain('System diagnostics are available below'));
-  expect(document.querySelectorAll('#admin-tabs button')).toHaveLength(4);
+  expect(document.querySelectorAll('#admin-tabs button')).toHaveLength(5);
   expect(document.body.textContent).not.toContain('database connection includes secrets');
 });
 
@@ -146,8 +152,8 @@ it('preserves the not-ready state returned as HTTP 503', async () => {
     return Promise.resolve({});
   });
   enter();
-  await vi.waitFor(() => expect(document.querySelectorAll('#admin-tabs button')).toHaveLength(4));
-  document.querySelectorAll('#admin-tabs button')[3].click();
+  await vi.waitFor(() => expect(document.querySelectorAll('#admin-tabs button')).toHaveLength(5));
+  clickAdminTab('System diagnostics');
   document.querySelector('.admin-diagnostic-actions button').click();
   await vi.waitFor(() => expect(document.body.textContent).toContain('API readiness'));
   expect(document.body.textContent).toContain('not_ready');
@@ -165,8 +171,8 @@ it('renders health results before a pending administrator diagnostics request se
     return Promise.resolve({});
   });
   enter();
-  await vi.waitFor(() => expect(document.querySelectorAll('#admin-tabs button')).toHaveLength(4));
-  document.querySelectorAll('#admin-tabs button')[3].click();
+  await vi.waitFor(() => expect(document.querySelectorAll('#admin-tabs button')).toHaveLength(5));
+  clickAdminTab('System diagnostics');
   document.querySelector('.admin-diagnostic-actions button').click();
   await vi.waitFor(() => expect(document.body.textContent).toContain('API liveness'));
   expect(document.body.textContent).toContain('ready');
@@ -210,13 +216,12 @@ it('ignores a diagnostics response from a tab that was closed and reopened', asy
     return Promise.resolve({});
   });
   enter();
-  await vi.waitFor(() => expect(document.querySelectorAll('#admin-tabs button')).toHaveLength(4));
-  const tabs = document.querySelectorAll('#admin-tabs button');
-  tabs[3].click();
+  await vi.waitFor(() => expect(document.querySelectorAll('#admin-tabs button')).toHaveLength(5));
+  clickAdminTab('System diagnostics');
   document.querySelector('.admin-diagnostic-actions button:first-child').click();
   await vi.waitFor(() => expect(document.body.textContent).toContain('still loading'));
-  document.querySelectorAll('#admin-tabs button')[0].click();
-  document.querySelectorAll('#admin-tabs button')[3].click();
+  clickAdminTab('Members');
+  clickAdminTab('System diagnostics');
   document.querySelector('.admin-diagnostic-actions button:first-child').click();
   await vi.waitFor(() => expect(document.body.textContent).toContain('2.0.0'));
   resolveFirstDiagnostics({generatedAt:'now',checks:{api:'ok',migrations:{status:'ok',applied:1,expected:1}},
