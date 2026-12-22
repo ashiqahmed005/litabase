@@ -254,7 +254,7 @@ the project's saved definitions.
 
 Publishing requires an admin to review the audience, layout, cards and pinned
 query revisions with access to the affected sources. Keep new dashboards
-private until explicitly published to the project or shared directly.
+private until explicitly published for a chosen audience or delivery channel.
 Project readers and authors can see current and future project publications.
 A direct grant only covers the named dashboard. Both audiences see its
 current approved publication. Removing the project audience leaves direct
@@ -267,6 +267,13 @@ results. It grants no source access, SQL, raw drill-through, export or
 delivery privileges. An author's separate source permissions still apply in
 the editor. An embed token remains an independent, expiring capability for
 one dashboard. It cannot list projects.
+
+Scheduled reports, manual report runs and embeds must use the current
+publication approved for that channel, including its exact layout, widgets
+and pinned query revisions. Deny execution if approval is missing or
+withdrawn. Never fall back to a live draft. Verify that the publication
+and authorization still match before sending a report or returning embedded
+results. Discard in-flight results if either changed.
 
 ### Two projects using the same connection
 
