@@ -73,6 +73,9 @@ jobs:
   frontend:
     name: Frontend — test, coverage & build
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
     defaults:
       run:
         working-directory: frontend
@@ -85,6 +88,10 @@ jobs:
           node-version: '22.14'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
+
+      - name: Test frontend artifact verifier
+        run: node --test .github/scripts/verify-frontend-artifact.test.mjs
+        working-directory: .
 
       - name: Install dependencies
         run: npm ci
@@ -107,23 +114,22 @@ jobs:
           retention-days: 7
 
       - name: Upload build artifact
+        id: upload-build-artifact
         uses: actions/upload-artifact@v7
         with:
           name: frontend-dist
           path: frontend/dist/
+          if-no-files-found: error
           retention-days: 7
 
       - name: Download and verify build artifact
-        uses: actions/download-artifact@v8
-        with:
-          name: frontend-dist
-          path: frontend/dist-artifact
-
-      - name: Verify artifact contents
-        run: |
-          test -s dist-artifact/index.html
-          grep -Eq 'assets/[^" ]+\.js' dist-artifact/index.html
-          grep -Eq 'assets/[^" ]+\.css' dist-artifact/index.html
+        run: node ../.github/scripts/verify-frontend-artifact.mjs
+        env:
+          ARTIFACT_DIGEST: ${{ steps.upload-build-artifact.outputs.artifact-digest }}
+          ARTIFACT_ID: ${{ steps.upload-build-artifact.outputs.artifact-id }}
+          ARTIFACT_OUTPUT: dist-artifact
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ github.token }}
 
   release-bundle:
     name: Docker release and persistent login
