@@ -189,6 +189,22 @@ CLICKHOUSE_TEST_PASSWORD=${CLICKHOUSE_DEMO_ADMIN_PASSWORD:-litabase-demo-admin} 
 npm --prefix backend test -- --runInBand tests/connectors/clickhouse.integration.test.js
 ```
 
+To create a ready-made dashboard from the sample data, start Litabase with `./dev.sh --clickhouse`, register or sign in as an administrator, then run this from the repository root:
+
+```bash
+printf 'Litabase admin email: '
+read -r LITABASE_EMAIL
+printf 'Litabase admin password: '
+read -r -s LITABASE_PASSWORD
+printf '\n'
+LITABASE_EMAIL="$LITABASE_EMAIL" LITABASE_PASSWORD="$LITABASE_PASSWORD" node clickhouse-demo/create-dashboard.mjs
+setup_status=$?
+unset LITABASE_PASSWORD
+if [ "$setup_status" -ne 0 ]; then exit "$setup_status"; fi
+```
+
+The script creates or reuses the `ClickHouse Demo` connection, four saved queries, and a `ClickHouse Sales Demo` dashboard with revenue trend, category revenue, regional sales, and sales-status widgets. It leaves existing dashboards untouched. The API URL defaults to `http://localhost:3000/api`; set `LITABASE_API_URL` or `CLICKHOUSE_DEMO_HOST` if your local setup uses different addresses.
+
 Stop all development containers, including the optional ClickHouse service, with `./dev.sh stop`.
 
 ---

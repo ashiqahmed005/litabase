@@ -68,7 +68,7 @@ services:
       - ./clickhouse-demo/seed.sql:/docker-entrypoint-initdb.d/10-seed.sql:ro
       - clickhouse_demo_data:/var/lib/clickhouse
     healthcheck:
-      test: ["CMD", "clickhouse-client", "--user", "litabase_admin", "--password", "${CLICKHOUSE_DEMO_ADMIN_PASSWORD:-litabase-demo-admin}", "--query", "SELECT 1"]
+      test: ["CMD", "clickhouse-client", "--user", "demo_reader", "--password", "demo", "--database", "analytics", "--query", "SELECT throwIf((SELECT count() FROM analytics.customers) != 10000 OR (SELECT count() FROM analytics.products) != 1000 OR (SELECT count() FROM analytics.sales) != 250000, 'ClickHouse demo seed is incomplete')"]
       interval: 5s
       timeout: 5s
       retries: 12

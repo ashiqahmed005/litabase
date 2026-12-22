@@ -51,7 +51,7 @@ error()   { echo -e "${RED}[dev]${RESET} $*" >&2; }
 # ── Stop mode ────────────────────────────────────────────────
 if [ "${1:-}" = "stop" ]; then
   info "Stopping Docker containers…"
-  "${COMPOSE[@]}" stop postgres example-db clickhouse-demo 2>/dev/null || true
+  "${COMPOSE[@]}" stop postgres example-db clickhouse-demo
   success "Done"
   exit 0
 fi
@@ -141,7 +141,8 @@ if [ "$WITH_CLICKHOUSE" = true ]; then
   info "Waiting for ClickHouse demo data to be ready…"
   TRIES=0
   until "${COMPOSE[@]}" exec -T clickhouse-demo clickhouse-client \
-      --user litabase_admin --password "$CLICKHOUSE_DEMO_ADMIN_PASSWORD" --query "SELECT 1" \
+      --user demo_reader --password demo --database analytics \
+      --query "SELECT throwIf((SELECT count() FROM analytics.customers) != 10000 OR (SELECT count() FROM analytics.products) != 1000 OR (SELECT count() FROM analytics.sales) != 250000, 'ClickHouse demo seed is incomplete')" \
       &>/dev/null; do
     TRIES=$((TRIES + 1))
     if [ $TRIES -ge 60 ]; then
