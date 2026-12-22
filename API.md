@@ -248,6 +248,9 @@ cards in drafts and for reading saved queries and models. Only the owning
 author or an admin can change a definition, and both need source access.
 Check the object's owning project even on direct lookups. A project grant
 must never create an installation-wide connection grant or vice versa.
+Removing a project grant leaves any independent installation grant intact.
+That grant can still authorize SQL against the database, but cannot open
+the project's saved definitions.
 
 Publishing requires an admin to review the audience, layout, cards and pinned
 query revisions with access to the affected sources. Keep new dashboards
@@ -298,14 +301,19 @@ Preserve existing IDs, URLs, creators, grants, query revisions and widget
 pins. Existing objects retain their current access rules until deliberately
 assigned to a project after review. Never infer membership from a setup name,
 a connection grant or a dashboard share. Keep ambiguous records under their
-existing restrictions for administrator review. Move a dashboard and its
+existing restrictions for administrator review. A missing creator stays
+unset until an admin explicitly assigns an owner. Move a dashboard and its
 dependencies together. If a query or model is still used outside that set,
 defer the move until the references are resolved. Never fall back to legacy
 access for a project object.
 
-Before upgrading, pause changes and outbound jobs. Record the current access
-matrix, back up metadata and rehearse a restore with the matching release
-and separately protected keys. Compare both allowed and denied operations
+Before upgrading, freeze changes and record the current access matrix and
+active jobs. Pause jobs, back up metadata and rehearse a restore with the
+matching release and separately protected keys. Both schedulers start with
+the API. Before starting it on upgraded or restored metadata, verify that
+schedules and threshold alerts are disabled. The bundled
+restore pauses schedules only. Disable restored alerts in the isolated
+metadata store before startup. Compare both allowed and denied operations
 after migration, including private drafts, direct links, embeds, alerts
 and scheduled reports. Discard old cache entries.
 Keep delivery disabled until owners, grants and recipients are verified.
@@ -313,8 +321,8 @@ Keep delivery disabled until owners, grants and recipients are verified.
 If the comparison fails, keep traffic paused. Use the
 [release recovery procedure](docker/release/README.md#before-upgrade) to
 restore the prior backup into clean storage with its matching release and
-encryption key. The bundled restore disables schedules and rotates the JWT
-signing key, invalidating sessions and signed embed tokens. Keep alert
-workers stopped separately. Reconcile later changes, especially revocations,
-before reopening access or replacing approved embed links. Never start the
-older application on migrated metadata.
+encryption key. The bundled restore removes pending invitations and rotates
+the JWT signing key, invalidating sessions and signed embed tokens. Reconcile
+later changes, especially revocations, before reopening access, reissuing
+invitations or replacing approved embed links. Never start the older
+application on migrated metadata.
