@@ -65,6 +65,7 @@ describe('compileMetricExpression()', () => {
     expect(compileMetricExpression(ast, aggregateSql, 'sqlite')).toContain('CAST(COUNT(*) AS REAL)');
     expect(compileMetricExpression(ast, aggregateSql, 'mysql')).not.toContain('CAST(');
     expect(compileMetricExpression(ast, aggregateSql, 'clickhouse')).not.toContain('CAST(');
+    expect(compileMetricExpression(ast, aggregateSql, 'duckdb')).not.toContain('CAST(');
   });
 
   it('rejects AST references without an SQL mapping', () => {

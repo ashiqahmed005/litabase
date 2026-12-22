@@ -40,6 +40,12 @@ describe('tableRef()', () => {
     expect(tableRef({ type: 'clickhouse', database_name: 'analytics' }, { name: 'orders' }))
       .toBe('"analytics"."orders"');
   });
+
+  it('uses the DuckDB main schema by default and preserves explicit schemas', () => {
+    expect(tableRef({ type: 'duckdb' }, { name: 'orders' })).toBe('"main"."orders"');
+    expect(tableRef({ type: 'duckdb' }, { schema: 'sales', name: 'orders' }))
+      .toBe('"sales"."orders"');
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

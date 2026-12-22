@@ -28,7 +28,7 @@ function chooseSource() {
   project.value = 'My first dashboard';
   project.required = true;
   const type = h('select', {class:'select','aria-label':'Data source'},
-    ...[['sample','Try sample data'],['postgres','PostgreSQL'],['mysql','MySQL'],['sqlite','SQLite'],['clickhouse','ClickHouse']].map(
+    ...[['sample','Try sample data'],['postgres','PostgreSQL'],['mysql','MySQL'],['sqlite','SQLite'],['duckdb','DuckDB'],['clickhouse','ClickHouse']].map(
       ([value,label]) => h('option',{value},label)));
   const host = input('Host');
   const port = input('Port','number');
@@ -54,8 +54,11 @@ function chooseSource() {
       details.append(field('Host',host),field('Port',port),field('Read-only user',username),
         field('Password',password), h('label',{},tls,' Verify TLS'));
     }
-    details.append(field(type.value === 'clickhouse' ? 'Database (default: default)'
-      : network ? 'Database' : 'Read-only path inside the API container',database));
+    const databaseLabel = type.value === 'clickhouse' ? 'Database (default: default)'
+      : network ? 'Database' : type.value === 'duckdb'
+        ? 'Read-only DuckDB file path inside the API container'
+        : 'Read-only path inside the API container';
+    details.append(field(databaseLabel, database));
   }
   type.addEventListener('change',refresh);
   tls.addEventListener('change',() => { if (type.value === 'clickhouse') refresh(); });
@@ -65,7 +68,7 @@ function chooseSource() {
   'Test and continue', async current => {
     const sample = type.value === 'sample';
     const source = { name:project.value, type:type.value, database_name:database.value };
-    if (!sample && type.value !== 'sqlite') Object.assign(source, {
+    if (type.value === 'postgres' || type.value === 'mysql' || type.value === 'clickhouse') Object.assign(source, {
       host:host.value,port:Number(port.value),username:username.value,
       password:password.value || undefined,ssl_enabled:tls.checked,
     });

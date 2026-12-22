@@ -38,6 +38,7 @@ const SQL_DIALECTS = {
   mysql: MySQL,
   sqlite: SQLite,
   clickhouse: PostgreSQL,
+  duckdb: PostgreSQL,
 };
 
 async function _loadConnectionsIntoSelect() {
@@ -128,6 +129,10 @@ function _quoteIdentifier(name, type) {
 function _tableRef(connection, table) {
   if (connection.type === 'mysql') return _quoteIdentifier(table.name, 'mysql');
   if (connection.type === 'sqlite') return _quoteIdentifier(table.name, 'sqlite');
+  if (connection.type === 'duckdb') {
+    const schema = table.schema || 'main';
+    return `${_quoteIdentifier(schema, 'postgres')}.${_quoteIdentifier(table.name, 'postgres')}`;
+  }
   const schema = table.schema || (connection.type === 'clickhouse' ? (connection.database_name || 'default') : 'public');
   return `${_quoteIdentifier(schema, 'postgres')}.${_quoteIdentifier(table.name, 'postgres')}`;
 }
@@ -279,6 +284,11 @@ function _tableSuggestions(connection, table, columns = []) {
     suggestions.push({
       label: 'Column metadata',
       sql: `PRAGMA table_info(${_quoteIdentifier(table.name, 'sqlite')});`,
+    });
+  } else if (connection.type === 'duckdb') {
+    suggestions.push({
+      label: 'Column metadata',
+      sql: `SELECT column_name, data_type, is_nullable\nFROM information_schema.columns\nWHERE table_catalog = current_database()\n  AND table_schema = '${(table.schema || 'main').replace(/'/g, "''")}'\n  AND table_name = '${String(table.name).replace(/'/g, "''")}'\nORDER BY ordinal_position;`,
     });
   }
 

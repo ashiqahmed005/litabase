@@ -25,5 +25,6 @@ describe('sqlLiteral', () => {
     expect(sqlLiteral(12.5, 'mysql')).toBe('12.5');
     expect(sqlLiteral(true, 'sqlite')).toBe('TRUE');
     expect(sqlLiteral("O'Neil\\North", 'sqlite')).toBe("'O''Neil\\North'");
+    expect(sqlLiteral("O'Neil\\North", 'duckdb')).toBe("'O''Neil\\North'");
   });
 });

@@ -12,6 +12,10 @@ export function quoteIdentifier(type, name) {
 export function tableRef(connection, table) {
   if (connection.type === 'mysql') return quoteIdentifier('mysql', table.name);
   if (connection.type === 'sqlite') return quoteIdentifier('sqlite', table.name);
+  if (connection.type === 'duckdb') {
+    const schema = table.schema || 'main';
+    return `${quoteIdentifier('duckdb', schema)}.${quoteIdentifier('duckdb', table.name)}`;
+  }
   const schema = table.schema || (connection.type === 'clickhouse' ? (connection.database_name || 'default') : 'public');
   return `${quoteIdentifier('postgres', schema)}.${quoteIdentifier('postgres', table.name)}`;
 }
@@ -104,7 +108,7 @@ function _columnName(column) {
 /**
  * Generates a SELECT with an optional single-table join.
  * @param {object} p
- * @param {string} p.connectionType  'postgres' | 'mysql' | 'sqlite'
+ * @param {string} p.connectionType  'postgres' | 'mysql' | 'sqlite' | 'clickhouse' | 'duckdb'
  * @param {string} [p.schema]
  * @param {string} p.tableName
  * @param {Array<{name:string}>} [p.columns]  known column metadata (empty = unvalidated)

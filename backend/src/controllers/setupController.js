@@ -25,7 +25,7 @@ async function connect(req, res) {
     ...source, password_encrypted:source.password ? encrypt(source.password) : null,
   };
   if (!candidate.database_name || (!sample && candidate.database_name === ':litabase-sample:')) {
-    throw new ValidationError('Enter your database name or mounted SQLite path.');
+    throw new ValidationError('Enter your database name or mounted file path.');
   }
   let tables;
   try {

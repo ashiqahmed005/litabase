@@ -18,6 +18,8 @@ const SQLITE_MAX_RESULT_BYTES = MAX_RESULT_BYTES;
 const SQLITE_MAX_CONCURRENT = 2;
 const MAX_RESULT_ROWS = 5_000;
 const SCHEMA_MAX_ROWS = 25_000;
+const DUCKDB_MEMORY_LIMIT = '64MB';
+const DUCKDB_THREADS = '1';
 let activeSqliteQueries = 0;
 
 const TABLE_LIST_SQL = {
@@ -64,6 +66,20 @@ const TABLE_LIST_SQL = {
     WHERE database = currentDatabase()
       AND database NOT IN ('system', 'information_schema', 'INFORMATION_SCHEMA')
     ORDER BY name
+  `,
+  duckdb: `
+    SELECT
+      table_schema AS schema,
+      table_name AS name,
+      CASE table_type
+        WHEN 'BASE TABLE' THEN 'table'
+        WHEN 'VIEW' THEN 'view'
+        ELSE LOWER(table_type)
+      END AS type
+    FROM information_schema.tables
+    WHERE table_catalog = current_database()
+      AND table_schema NOT IN ('information_schema', 'pg_catalog')
+    ORDER BY table_schema, table_name
   `,
 };
 
@@ -159,6 +175,39 @@ const SCHEMA_SQL = {
       AND c.database NOT IN ('system', 'information_schema', 'INFORMATION_SCHEMA')
     ORDER BY c.table, c.position
   `,
+  duckdb: `
+    SELECT
+      c.table_schema AS schema,
+      c.table_name AS name,
+      CASE t.table_type
+        WHEN 'BASE TABLE' THEN 'table'
+        WHEN 'VIEW' THEN 'view'
+        ELSE LOWER(t.table_type)
+      END AS type,
+      c.column_name AS column_name,
+      c.data_type,
+      c.data_type AS udt_name,
+      c.is_nullable = 'YES' AS nullable,
+      c.column_default,
+      c.ordinal_position,
+      EXISTS (
+        SELECT 1
+        FROM duckdb_constraints() dc
+        WHERE dc.database_name = c.table_catalog
+          AND dc.schema_name = c.table_schema
+          AND dc.table_name = c.table_name
+          AND dc.constraint_type = 'PRIMARY KEY'
+          AND list_contains(dc.constraint_column_names, c.column_name)
+      ) AS is_primary_key
+    FROM information_schema.columns c
+    JOIN information_schema.tables t
+      ON t.table_catalog = c.table_catalog
+     AND t.table_schema = c.table_schema
+     AND t.table_name = c.table_name
+    WHERE c.table_catalog = current_database()
+      AND c.table_schema NOT IN ('information_schema', 'pg_catalog')
+    ORDER BY c.table_schema, c.table_name, c.ordinal_position
+  `,
 };
 
 function normalizeIdentifier(value, label) {
@@ -175,6 +224,7 @@ function quoteIdentifier(identifier, type) {
 
 function normalizeColumnType(dataType, udtName = '') {
   const raw = `${dataType || ''} ${udtName || ''}`.toLowerCase();
+  if (/interval/.test(raw)) return 'other';
   if (/int|serial|numeric|decimal|real|double|float|money/.test(raw)) return 'number';
   if (/bool/.test(raw)) return 'boolean';
   if (/date|time|timestamp/.test(raw)) return 'date';
@@ -303,6 +353,49 @@ async function listClickhouseColumns(connection, { schema, table }) {
   }));
 }
 
+async function listDuckdbColumns(connection, { schema, table }) {
+  const tableName = normalizeIdentifier(table, 'table name');
+  const schemaName = schema ? normalizeIdentifier(schema, 'schema name') : 'main';
+  const result = await runQuery(connection, `
+    SELECT
+      c.column_name AS name,
+      c.data_type,
+      c.data_type AS udt_name,
+      c.is_nullable = 'YES' AS nullable,
+      c.column_default,
+      c.ordinal_position,
+      EXISTS (
+        SELECT 1
+        FROM duckdb_constraints() dc
+        WHERE dc.database_name = c.table_catalog
+          AND dc.schema_name = c.table_schema
+          AND dc.table_name = c.table_name
+          AND dc.constraint_type = 'PRIMARY KEY'
+          AND list_contains(dc.constraint_column_names, c.column_name)
+      ) AS is_primary_key
+    FROM information_schema.columns c
+    JOIN information_schema.tables t
+      ON t.table_catalog = c.table_catalog
+     AND t.table_schema = c.table_schema
+     AND t.table_name = c.table_name
+    WHERE c.table_catalog = current_database()
+      AND c.table_schema = ?
+      AND c.table_name = ?
+      AND c.table_schema NOT IN ('information_schema', 'pg_catalog')
+    ORDER BY c.ordinal_position
+  `, { values: [schemaName, tableName] });
+  if (!result.rows.length) return null;
+  return result.rows.map(row => ({
+    name: row[0],
+    data_type: row[1],
+    normalized_type: normalizeColumnType(row[1], row[2]),
+    nullable: Boolean(row[3]),
+    default: row[4] ?? null,
+    ordinal_position: Number(row[5]),
+    is_primary_key: Boolean(row[6]),
+  }));
+}
+
 const connectorRegistry = createConnectorRegistry({
   postgres: {
     readOnly: true,
@@ -348,6 +441,17 @@ const connectorRegistry = createConnectorRegistry({
     listColumns: listClickhouseColumns,
     quoteIdentifier: identifier => `\`${identifier.replace(/`/g, '``')}\``,
   },
+  duckdb: {
+    readOnly: true,
+    requiresHostLogin: false,
+    run: (connection, sqlText, signal, options = {}) => runDuckdb(
+      connection, sqlText, signal, options.values, options.maxRows, options.partialOnSizeLimit
+    ),
+    tablesSql: TABLE_LIST_SQL.duckdb,
+    schemaSql: SCHEMA_SQL.duckdb,
+    listColumns: listDuckdbColumns,
+    quoteIdentifier: identifier => `"${identifier.replace(/"/g, '""')}"`,
+  },
 });
 
 function getConnector(type) {
@@ -360,7 +464,7 @@ function getConnectorTypes() {
 
 /**
  * Runs a SQL query against a user-configured connection.
- * Supports: postgres, mysql, sqlite
+ * Supports: postgres, mysql, sqlite, clickhouse, duckdb
  */
 const { execute, interruptible } = require('./execution');
 
@@ -803,6 +907,140 @@ async function runClickhouse(connection, sqlText, signal, values, maxRows) {
   } finally {
     try { await client.close(); }
     finally { httpsAgent?.destroy(); }
+  }
+}
+
+function normalizeDuckdbValues(values) {
+  if (values === undefined) return [];
+  if (!Array.isArray(values)) throw new AppError('Query values must be an array', 400);
+  return values.map((value) => {
+    if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+    throw new AppError('DuckDB parameters must be finite strings, numbers, booleans, or null', 400);
+  });
+}
+
+function duckdbError(error) {
+  const message = String(error?.message || error || '');
+  const lower = message.toLowerCase();
+  if (lower.includes('database does not exist') || lower.includes('cannot open database')) {
+    return new AppError('DuckDB database file could not be opened', 400);
+  }
+  if (lower.includes('read-only') || lower.includes('read only')) {
+    return new ForbiddenError('DuckDB source only allows read-only queries');
+  }
+  if (lower.includes('file system operations are disabled')
+    || lower.includes('external access') || lower.includes('external extension')) {
+    return new ForbiddenError('DuckDB external file and extension access is disabled');
+  }
+  if (lower.includes('interrupt')) return new AppError('DuckDB query timed out', 504);
+  if (lower.includes('out of memory') || lower.includes('memory limit')) {
+    return new AppError('DuckDB query exceeded the memory limit', 422);
+  }
+  return new AppError('DuckDB query failed. Check the file, query and resource limits.', 400);
+}
+
+async function runDuckdb(connection, sqlText, signal, values, maxRows, partialOnSizeLimit = false) {
+  let filePath;
+  try {
+    filePath = normalizeIdentifier(connection.database_name, 'DuckDB file path');
+  } catch (error) {
+    throw new AppError(error.message, 400);
+  }
+  const boundValues = normalizeDuckdbValues(values);
+  const rowLimit = Number.isInteger(maxRows) && maxRows >= 0 ? maxRows : MAX_RESULT_ROWS;
+  if (signal?.aborted) signal.throwIfAborted();
+
+  const { DuckDBInstance, JsonDuckDBValueConverter, StatementType } = require('@duckdb/node-api');
+  let instance;
+  let conn;
+  let prepared;
+  let reader;
+  const interrupt = () => {
+    try { conn?.interrupt(); } catch { /* connection is already closing */ }
+  };
+
+  try {
+    instance = await DuckDBInstance.create(filePath, {
+      access_mode: 'READ_ONLY',
+      enable_external_access: 'false',
+      allow_community_extensions: 'false',
+      allow_unsigned_extensions: 'false',
+      autoinstall_known_extensions: 'false',
+      autoload_known_extensions: 'false',
+      lock_configuration: 'true',
+      memory_limit: DUCKDB_MEMORY_LIMIT,
+      threads: DUCKDB_THREADS,
+      max_temp_directory_size: '0B',
+    });
+    conn = await instance.connect();
+    if (signal?.aborted) signal.throwIfAborted();
+    signal?.addEventListener('abort', interrupt, { once: true });
+
+    const statements = await conn.extractStatements(sqlText);
+    if (statements.count !== 1) {
+      throw new AppError('DuckDB queries must contain exactly one read statement', 400);
+    }
+    prepared = await statements.prepare(0);
+    if (prepared.statementType !== StatementType.SELECT && prepared.statementType !== StatementType.EXPLAIN) {
+      throw new ForbiddenError('DuckDB source only allows read-only queries');
+    }
+    if (prepared.parameterCount !== boundValues.length) {
+      throw new AppError('Query parameter count does not match supplied values', 400);
+    }
+    if (boundValues.length) prepared.bind(boundValues);
+    if (signal?.aborted) signal.throwIfAborted();
+
+    reader = await prepared.streamAndReadUntil(rowLimit + 1);
+    if (signal?.aborted) signal.throwIfAborted();
+
+    const columns = reader.columnNames();
+    const columnTypes = columns.map((_, index) => reader.columnType(index));
+    const availableRows = Math.min(reader.currentRowCount, rowLimit + 1);
+    const rows = [];
+    let responseBytes = emptyResultByteSize(columns, 0);
+    if (responseBytes > RESULT_ROW_BYTES_LIMIT) {
+      if (partialOnSizeLimit) return { columns, rows: [], rowCount: 0, truncated: true };
+      throw new AppError('DuckDB query result exceeds the size limit', 422);
+    }
+
+    let truncated = false;
+    for (let rowIndex = 0; rowIndex < availableRows; rowIndex++) {
+      if ((rowIndex & 255) === 0 && signal?.aborted) signal.throwIfAborted();
+      if (rows.length >= rowLimit) {
+        truncated = true;
+        break;
+      }
+      const row = columns.map((_, columnIndex) => JsonDuckDBValueConverter(
+        reader.value(columnIndex, rowIndex),
+        columnTypes[columnIndex],
+        JsonDuckDBValueConverter,
+      ));
+      const nextBytes = appendResultRowByteSize(responseBytes, row, rows.length);
+      if (nextBytes > RESULT_ROW_BYTES_LIMIT) {
+        if (partialOnSizeLimit) {
+          truncated = true;
+          break;
+        }
+        throw new AppError('DuckDB query result exceeds the size limit', 422);
+      }
+      rows.push(row);
+      responseBytes = nextBytes;
+    }
+
+    const result = { columns, rows, rowCount: rows.length };
+    if (truncated) result.truncated = true;
+    return result;
+  } catch (error) {
+    if (signal?.aborted) signal.throwIfAborted();
+    if (error instanceof AppError) throw error;
+    throw duckdbError(error);
+  } finally {
+    signal?.removeEventListener('abort', interrupt);
+    try { reader?.closeSync(); } catch { /* best effort */ }
+    try { prepared?.destroySync(); } catch { /* best effort */ }
+    try { conn?.disconnectSync(); } catch { /* best effort */ }
+    try { instance?.closeSync(); } catch { /* best effort */ }
   }
 }
 

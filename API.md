@@ -25,7 +25,10 @@ queries, models, dashboards, schedules, and alerts. Administrators can manage
 accounts and shared resources. Viewers can read granted dashboards and run
 queries published to their dashboard widgets.
 
-Connections support `postgres`, `mysql`, `sqlite`, and `clickhouse`.
+Connections support `postgres`, `mysql`, `sqlite`, `clickhouse`, and `duckdb`.
+DuckDB connections use `database_name` for the local `.duckdb` file path exposed
+inside the backend container and open the file read-only with external file and
+extension access disabled.
 
 Example login:
 

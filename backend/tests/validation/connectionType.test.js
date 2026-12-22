@@ -9,6 +9,13 @@ describe('connection source types', () => {
     expect(error).toBeUndefined();
   });
 
+  it('accepts a local DuckDB file source', () => {
+    const { error } = connectionCreate.validate({
+      name: 'Local analytics', type: 'duckdb', database_name: '/data/analytics.duckdb',
+    });
+    expect(error).toBeUndefined();
+  });
+
   it('rejects unknown source types', () => {
     const { error } = connectionCreate.validate({ name: 'Other', type: 'oracle' });
     expect(error).toBeDefined();

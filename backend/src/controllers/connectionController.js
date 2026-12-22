@@ -62,7 +62,8 @@ async function columns(req, res) {
   res.json({
     schema: schema || (conn.type === 'postgres' ? 'public'
       : conn.type === 'sqlite' ? 'main'
-        : conn.type === 'clickhouse' ? (conn.database_name || 'default') : undefined),
+        : conn.type === 'duckdb' ? 'main'
+          : conn.type === 'clickhouse' ? (conn.database_name || 'default') : undefined),
     table,
     columns: items,
   });

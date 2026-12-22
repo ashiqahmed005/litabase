@@ -33,6 +33,7 @@ function _newConnectionFormEl() {
         h('option', { value: 'postgres' }, 'PostgreSQL'),
         h('option', { value: 'mysql' },    'MySQL'),
         h('option', { value: 'sqlite' },   'SQLite'),
+        h('option', { value: 'duckdb' },   'DuckDB'),
         h('option', { value: 'clickhouse' }, 'ClickHouse'),
       ),
     ),
@@ -67,7 +68,7 @@ function _newConnectionFormEl() {
     ),
     h('div', { id: 'conn-sqlite-fields', class: 'hidden' },
       h('div', { class: 'form-group' },
-        h('label', { for: 'conn-sqlite-path' }, 'Database File Path'),
+        h('label', { for: 'conn-sqlite-path', id: 'conn-file-label' }, 'SQLite Database File Path'),
         h('input', { class: 'form-input', id: 'conn-sqlite-path', placeholder: '/data/mydb.sqlite' }),
       ),
     ),
@@ -80,30 +81,38 @@ function _newConnectionFormEl() {
 
 // ── Private handlers ──────────────────────────────────────────────────────────
 
+function _isFileType(type) {
+  return type === 'sqlite' || type === 'duckdb';
+}
+
 function _toggleFields() {
   const type = document.getElementById('conn-type').value;
-  const isSqlite = type === 'sqlite';
+  const isFile = _isFileType(type);
   const isClickhouse = type === 'clickhouse';
-  document.getElementById('conn-host-fields').classList.toggle('hidden', isSqlite);
-  document.getElementById('conn-sqlite-fields').classList.toggle('hidden', !isSqlite);
+  document.getElementById('conn-host-fields').classList.toggle('hidden', isFile);
+  document.getElementById('conn-sqlite-fields').classList.toggle('hidden', !isFile);
+  document.getElementById('conn-file-label').textContent = type === 'duckdb'
+    ? 'DuckDB Database File Path' : 'SQLite Database File Path';
+  document.getElementById('conn-sqlite-path').placeholder = type === 'duckdb'
+    ? '/data/analytics.duckdb' : '/data/mydb.sqlite';
   document.getElementById('conn-port').placeholder = type === 'postgres' ? '5432'
     : type === 'mysql' ? '3306' : (document.getElementById('conn-tls').checked ? '8443' : '8123');
   document.getElementById('conn-database').placeholder = isClickhouse ? 'default' : 'mydb';
 }
 
 async function _handleSave() {
-  const type     = document.getElementById('conn-type').value;
-  const isSqlite = type === 'sqlite';
+  const type = document.getElementById('conn-type').value;
+  const isFile = _isFileType(type);
   const data = {
     name:          document.getElementById('conn-name').value.trim(),
     type,
-    host:          isSqlite ? undefined : document.getElementById('conn-host').value,
-    port:          isSqlite ? undefined : parseInt(document.getElementById('conn-port').value) || undefined,
-    database_name: isSqlite ? document.getElementById('conn-sqlite-path').value
-                            : document.getElementById('conn-database').value,
-    username:      isSqlite ? undefined : document.getElementById('conn-username').value,
-    password:      isSqlite ? undefined : document.getElementById('conn-password').value || undefined,
-    ssl_enabled: !isSqlite && document.getElementById('conn-tls').checked,
+    host:          isFile ? undefined : document.getElementById('conn-host').value,
+    port:          isFile ? undefined : parseInt(document.getElementById('conn-port').value) || undefined,
+    database_name: isFile ? document.getElementById('conn-sqlite-path').value
+                          : document.getElementById('conn-database').value,
+    username:      isFile ? undefined : document.getElementById('conn-username').value,
+    password:      isFile ? undefined : document.getElementById('conn-password').value || undefined,
+    ssl_enabled: !isFile && document.getElementById('conn-tls').checked,
   };
   if (!data.name) return Toast.error('Enter a connection name');
   try {

@@ -52,3 +52,22 @@ it('offers ClickHouse with the correct HTTP TLS port defaults', async () => {
   tls.dispatchEvent(new Event('change'));
   expect(content.querySelector('[aria-label="Port"]').value).toBe('8123');
 });
+
+it('offers DuckDB setup with a file path and without network fields', async () => {
+  document.body.innerHTML = '<button id="setup-btn"></button><div id="body"></div>';
+  const content = document.getElementById('body');
+  vi.spyOn(Modal, 'open').mockImplementation((title, form) => content.replaceChildren(form));
+  vi.spyOn(Http, 'get').mockResolvedValue({ fresh: true });
+  initSetup();
+  Events.emit('auth:login', { role: 'admin' });
+  document.getElementById('setup-btn').click();
+  await vi.waitFor(() => expect(content.querySelector('[aria-label="Data source"]')).not.toBeNull());
+
+  const type = content.querySelector('[aria-label="Data source"]');
+  expect([...type.options].map(option => option.value)).toContain('duckdb');
+  type.value = 'duckdb';
+  type.dispatchEvent(new Event('change'));
+  expect(content.querySelector('[aria-label="Host"]')).toBeNull();
+  expect(content.querySelector('[aria-label="Database or mounted file path"]')).not.toBeNull();
+  expect(content.textContent).toContain('Read-only DuckDB file path inside the API container');
+});

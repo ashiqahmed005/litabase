@@ -16,7 +16,7 @@ const connector = {
 
 describe('connector registry', () => {
   it('registers existing engines against one read-only driver contract', () => {
-    expect(getConnectorTypes().sort()).toEqual(['clickhouse', 'mysql', 'postgres', 'sqlite']);
+    expect(getConnectorTypes().sort()).toEqual(['clickhouse', 'duckdb', 'mysql', 'postgres', 'sqlite']);
     for (const type of getConnectorTypes()) {
       const current = getConnector(type);
       expect(current).toMatchObject({ type, readOnly: true });
