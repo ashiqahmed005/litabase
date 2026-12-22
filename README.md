@@ -156,6 +156,41 @@ The dev stack includes a pre-seeded PostgreSQL store (`db=shop`, `user=demo_read
 2. Open the **SQL Editor**, select the connection, and run any query.
 3. See `example-db/example-queries.sql` for ready-made queries (revenue by category, top customers, inventory levels, etc.).
 
+## Try the ClickHouse analytics demo
+
+ClickHouse is optional so it does not add another service or port to the normal dev startup. Run:
+
+```bash
+./dev.sh --clickhouse
+```
+
+This starts the normal development stack plus a local ClickHouse server on `127.0.0.1:8123`. Its synthetic `analytics` database contains 10,000 customers, 1,000 products, and 250,000 sales records. The seed runs the first time the `clickhouse_demo_data` volume is created.
+
+Add the connection in **Connections → New Connection**:
+
+| Setting | Value |
+|---|---|
+| Type | ClickHouse |
+| Host | `localhost` |
+| Port | `8123` |
+| Database | `analytics` |
+| Username | `demo_reader` |
+| Password | `demo` |
+| TLS | Off |
+
+The account has `SELECT` access to the demo database. Example analytics queries are in [`clickhouse-demo/example-queries.sql`](clickhouse-demo/example-queries.sql). To change the local integration-test admin password, set `CLICKHOUSE_DEMO_ADMIN_PASSWORD` before starting; the default is `litabase-demo-admin`. The existing ClickHouse integration suite can use the demo server with:
+
+```bash
+env -u NODE_ENV \
+CLICKHOUSE_TEST_URL=http://127.0.0.1:8123 \
+CLICKHOUSE_TEST_DATABASE=analytics \
+CLICKHOUSE_TEST_USER=litabase_admin \
+CLICKHOUSE_TEST_PASSWORD=${CLICKHOUSE_DEMO_ADMIN_PASSWORD:-litabase-demo-admin} \
+npm --prefix backend test -- --runInBand tests/connectors/clickhouse.integration.test.js
+```
+
+Stop all development containers, including the optional ClickHouse service, with `./dev.sh stop`.
+
 ---
 
 ## Running tests
