@@ -150,9 +150,12 @@ async function verify(port, password, cert) {
     await compare(viewer).expect(403);
     for (const actor of [admin, editor]) {
       const { body } = await compare(actor).expect(200);
-      assert.deepEqual(body.columns, ['previous', 'revenue', 'delta', 'pct', 'completed',
+      assert.deepEqual(body.columns, ['fixture_case', 'previous', 'revenue', 'delta', 'pct', 'completed',
         'priced', 'unassigned', 'median', 'mean']);
-      assert.deepEqual(body.rows, [['200.00', '190.00', '-10.00', '-5.00', 5, 4, 1, 35, '47.50']]);
+      assert.deepEqual(body.rows, [
+        ['canonical', '200.00', '190.00', '-10.00', '-5.00', 5, 4, 1, 35, '47.50'],
+        ['cutoff', '125.00', '50.00', '-75.00', '-60.00', 1, 1, 0, 50, '50.00'],
+      ]);
     }
     const credential = (await db.query('SELECT password_encrypted FROM connections')).rows[0];
     await assert.rejects(runQuery({ ...source, ...credential, username: 'postgres' }, 'SELECT 42'), /restricted/);
