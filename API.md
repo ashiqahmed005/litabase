@@ -216,3 +216,120 @@ corresponding settings are `AUTH_RATE_LIMIT_MAX`, `QUERY_RATE_LIMIT_MAX`,
 `METADATA_RATE_LIMIT_MAX`, and `ALERT_MUTATION_RATE_LIMIT_MAX`. See the
 [environment variable reference](README.md#environment-variable-reference) to
 configure these limits.
+
+## Proposed project access contract
+
+**For review only.** The endpoints above still use installation roles and
+resource grants. This proposal introduces no endpoints or database changes.
+Projects would organize dashboards and saved work inside one installation.
+
+### Permissions
+
+An administrator would create projects and manage membership. A project
+author must be an installation editor. A reader can be an editor or viewer.
+A direct dashboard grant remains available to a viewer. The rows below
+describe rights within one project. They confer no access to another project.
+
+| Action | Installation admin | Project author | Project reader | Dashboard guest |
+|---|---|---|---|---|
+| Discover project | All | Joined | Joined | No |
+| Manage members, sources and shares | Yes | No | No | No |
+| Edit private drafts | Any draft | Own only | No | No |
+| Publish or replace a publication | Review required | No | No | No |
+| Open dashboard results | Source access required | Project publications, own drafts with source access | Project publications | Directly shared publication only |
+| Inspect schema or SQL, query, export query results | Source access required | Source access required | No | No |
+| Schedule delivery | All pinned sources required | Own dashboard, delivery grant and all pinned sources | No | No |
+
+**Source access** requires an active link between the project and connection
+and an explicit authorization for that user to use that connection in that
+project. Check every referenced source, including for admins. Managing a
+connection does not authorize running it. Require source access for data
+cards in drafts and for reading saved queries and models. Only the owning
+author or an admin can change a definition, and both need source access.
+Check the object's owning project even on direct lookups. A project grant
+must never create an installation-wide connection grant or vice versa.
+Removing a project grant leaves any independent installation grant intact.
+That grant can still authorize SQL against the database, but cannot open
+the project's saved definitions.
+
+Publishing requires an admin to review the audience, layout, cards and pinned
+query revisions with access to the affected sources. Keep new dashboards
+private until explicitly published for a chosen audience or delivery channel.
+Project readers and authors can see current and future project publications.
+A direct grant only covers the named dashboard. Both audiences see its
+current approved publication. Removing the project audience leaves direct
+shares intact. Returning to private requires withdrawing all publication
+paths, including embeds and deliveries. A draft edit never changes a
+publication. Reject stale share or publication reviews with `409`.
+
+The published view returns only approved display fields and pinned widget
+results. It grants no source access, SQL, raw drill-through, export or
+delivery privileges. An author's separate source permissions still apply in
+the editor. An embed token remains an independent, expiring capability for
+one dashboard. It cannot list projects.
+
+Scheduled reports, manual report runs and embeds must use the current
+publication approved for that channel, including its exact layout, widgets
+and pinned query revisions. Deny execution if approval is missing or
+withdrawn. Never fall back to a live draft. Verify that the publication
+and authorization still match before sending a report or returning embedded
+results. Discard in-flight results if either changed.
+
+### Two projects using the same connection
+
+Projects A and B both use connection C. Each has a dashboard named Sales.
+Use IDs for all checks. The projects share one database identity, so anyone
+allowed to run SQL on C can read whatever that identity can read. Use
+different restricted database identities if the teams need different rows
+or tables.
+
+| Change | Expected result on the next request |
+|---|---|
+| An editor joins A as an author | Can create a blank draft. Cannot inspect C or run SQL. |
+| Grant that author use of C in A | Can query C in A. Cannot open B's saved work, even by ID. |
+| A viewer joins A as a reader and receives a direct share of A's Sales | Can open A's project publications and A's Sales. Cannot see B or query C. |
+| Remove the viewer from A | The direct Sales share still works. Project navigation and other publications disappear. |
+| Revoke the remaining direct share | Sales and its widget results are inaccessible, including from cache. |
+| Start with both grants and revoke the direct share first | Sales stays visible if published to A. Removing membership closes the remaining path. |
+
+Show all surviving access paths before revocation. A suspended or removed
+account loses all user access. Recheck permissions before serving cached
+results, running a job or sending a report. A role change must invalidate
+incompatible privileges. Removing membership clears project source and
+delivery rights so rejoining cannot revive them. Removing a user's source
+permission stops their source operations, including their alerts. Only an
+authorized query owner or admin can configure an alert on a pinned revision.
+Unlinking C from A stops all dependent execution in A, including published
+widgets, embeds and background jobs. B is unaffected.
+
+### Upgrade and rollback
+
+Preserve existing IDs, URLs, creators, grants, query revisions and widget
+pins. Existing objects retain their current access rules until deliberately
+assigned to a project after review. Never infer membership from a setup name,
+a connection grant or a dashboard share. Keep ambiguous records under their
+existing restrictions for administrator review. A missing creator stays
+unset until an admin explicitly assigns an owner. Move a dashboard and its
+dependencies together. If a query or model is still used outside that set,
+defer the move until the references are resolved. Never fall back to legacy
+access for a project object.
+
+Before upgrading, freeze changes and record the current access matrix and
+active jobs. Pause jobs, back up metadata and rehearse a restore with the
+matching release and separately protected keys. Both schedulers start with
+the API. Before starting it on upgraded or restored metadata, verify that
+schedules and threshold alerts are disabled. The bundled
+restore pauses schedules only. Disable restored alerts in the isolated
+metadata store before startup. Compare both allowed and denied operations
+after migration, including private drafts, direct links, embeds, alerts
+and scheduled reports. Discard old cache entries.
+Keep delivery disabled until owners, grants and recipients are verified.
+
+If the comparison fails, keep traffic paused. Use the
+[release recovery procedure](docker/release/README.md#before-upgrade) to
+restore the prior backup into clean storage with its matching release and
+encryption key. The bundled restore removes pending invitations and rotates
+the JWT signing key, invalidating sessions and signed embed tokens. Reconcile
+later changes, especially revocations, before reopening access, reissuing
+invitations or replacing approved embed links. Never start the older
+application on migrated metadata.
