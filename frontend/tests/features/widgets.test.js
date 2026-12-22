@@ -22,11 +22,13 @@ vi.mock('../../js/components/WidgetGrid.js', () => ({
       queueMicrotask(() => {
         const widgets = mocks.gridProps.widgets$.get() || [];
         widgets.forEach(widget => {
-          let container = root.querySelector(`#widget-content-${widget.id}`);
-          if (!container) {
-            container = document.createElement('div');
-            container.id = `widget-content-${widget.id}`;
-            root.appendChild(container);
+          for (const part of ['content', 'stat', 'meta']) {
+            const id = `widget-${part}-${widget.id}`;
+            if (!root.querySelector(`#${id}`)) {
+              const element = document.createElement('div');
+              element.id = id;
+              root.appendChild(element);
+            }
           }
           mocks.gridProps.onLoadData(widget, new Map());
         });
@@ -66,7 +68,7 @@ const widget = {
 };
 const emitSpy = vi.spyOn(Events, 'emit');
 
-describe('WidgetsFeature drill-down', () => {
+describe('WidgetsFeature', () => {
   beforeEach(() => {
     document.body.innerHTML = '<div id="dashboard-widgets"></div>';
     Store.setDashboardId('dashboard-1');
@@ -83,6 +85,49 @@ describe('WidgetsFeature drill-down', () => {
     Modal.open.mockImplementation((_title, content) => document.body.appendChild(content));
     Modal.close.mockReset();
     emitSpy.mockClear();
+  });
+
+  it('reports the returned row count for a percentage chart', async () => {
+    const rows = [['Web', 5], ['Retail', 12]];
+    mocks.runSaved.mockResolvedValue({
+      columns: ['channel', 'rate_pct'], rows, rowCount: rows.length, executionMs: 42,
+    });
+    WidgetsFeature.render([{
+      ...widget, chart_config: { x_column: 'channel', y_column: 'rate_pct' },
+    }]);
+
+    const stat = () => document.getElementById('widget-stat-widget-1');
+    await vi.waitFor(() => expect(stat()?.querySelector('.widget-stat-label')?.textContent).toBe('rows'));
+    expect(stat().querySelector('.widget-stat-value').textContent).toBe('2');
+    expect(document.getElementById('widget-meta-widget-1').textContent).toMatch(/^42ms · .+/);
+    expect(mocks.renderWidgetChart).toHaveBeenCalledWith(
+      expect.any(HTMLCanvasElement), expect.any(Object), 'bar',
+      ['channel', 'rate_pct'], rows, 'channel', 'rate_pct', expect.any(Object),
+    );
+  });
+
+  it('reports zero rows for an empty line chart', async () => {
+    mocks.runSaved.mockResolvedValue({ columns: ['month', 'revenue'], rows: [], rowCount: 0 });
+    WidgetsFeature.render([{
+      ...widget, chart_type: 'line', chart_config: { x_column: 'month', y_column: 'revenue' },
+    }]);
+
+    const stat = () => document.getElementById('widget-stat-widget-1');
+    await vi.waitFor(() => expect(stat()?.querySelector('.widget-stat-label')?.textContent).toBe('rows'));
+    expect(stat().querySelector('.widget-stat-value').textContent).toBe('0');
+  });
+
+  it('keeps the cap notice alongside the chart row count', async () => {
+    const rows = Array.from({ length: 5000 }, (_, index) => [index, 5]);
+    mocks.runSaved.mockResolvedValue({
+      columns: ['region', 'revenue'], rows, rowCount: rows.length, truncated: true,
+    });
+    WidgetsFeature.render([widget]);
+
+    const stat = () => document.getElementById('widget-stat-widget-1');
+    await vi.waitFor(() => expect(stat()?.querySelector('.widget-stat-label')?.textContent).toBe('rows'));
+    expect(stat().querySelector('.widget-stat-value').textContent).toBe('5000');
+    expect(document.getElementById('widget-meta-widget-1').textContent).toContain('Result capped at 5,000 rows');
   });
 
   it('opens a selected value and hands escaped filtered SQL to its saved-query connection', async () => {
