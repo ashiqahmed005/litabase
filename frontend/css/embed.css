@@ -8,6 +8,8 @@
 .embed-widget h2 { margin:0 0 12px; font-size:16px; }
 .embed-widget-content { min-height:80px; }
 .embed-widget-content.widget-chart-wrap { height:280px; }
+.embed-widget-content.widget-metric-wrap { min-height:160px; }
+.embed-widget-content.widget-text-wrap { min-height:0; }
 .embed-widget-note,.embed-status { color:var(--text-secondary); font-size:13px; }
 .embed-status[role="alert"],.embed-widget-error { color:var(--danger); }
 @media (max-width:520px) { .embed-widget { padding:12px; } .embed-widget-content.widget-chart-wrap { height:230px; } }

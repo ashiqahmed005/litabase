@@ -44,6 +44,14 @@ describe('findWithWidgets()', () => {
     expect(snapshotSql).toContain('jsonb_agg');
   });
 
+  it('orders widgets by saved numeric position before creation time', async () => {
+    db.query.mockResolvedValue({ rows: [] });
+    await repo.findWithWidgets('d1');
+    const widgetSql = db.query.mock.calls[1][0];
+    expect(widgetSql).toContain("jsonb_typeof(w.position->'order')='number'");
+    expect(widgetSql).toContain('NULLS LAST');
+  });
+
   it('returns dashboard merged with its widgets array', async () => {
     // Both queries run in parallel — mock resolves in order
     db.query
@@ -88,6 +96,41 @@ describe('findWithWidgets()', () => {
     expect(db.query.mock.calls[1][0]).not.toContain(', q.sql_text');
     expect(db.query.mock.calls[1][0]).not.toContain('c.type AS connection_type');
     expect(db.query.mock.calls[1][1]).toEqual(['d1', 'viewer-1']);
+  });
+});
+
+describe('findEmbeddedDashboard()', () => {
+  it('includes text cards and only currently published query cards', async () => {
+    db.query.mockResolvedValueOnce({ rows: [dash] }).mockResolvedValueOnce({ rows: [widget] });
+    const result = await repo.findEmbeddedDashboard('d1');
+    const widgetSql = db.query.mock.calls[1][0];
+    expect(widgetSql).toContain("w.chart_type='text'");
+    expect(widgetSql).toContain('EXISTS (');
+    expect(widgetSql).toContain('r.id=w.revision_id AND r.query_id=w.query_id');
+    expect(widgetSql).toContain("jsonb_typeof(w.position->'order')='number'");
+    expect(widgetSql).toContain('NULLS LAST');
+    expect(result).toEqual({ ...dash, widgets: [widget] });
+  });
+
+  it('returns null when the embedded dashboard is missing', async () => {
+    db.query.mockResolvedValueOnce({ rows: [] });
+    expect(await repo.findEmbeddedDashboard('nope')).toBeNull();
+    expect(db.query).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('findWidget()', () => {
+  it('loads a widget scoped to its dashboard and optional transaction client', async () => {
+    const client = { query: jest.fn().mockResolvedValue({ rows: [widget] }) };
+    expect(await repo.findWidget('d1', 'w1', client)).toEqual(widget);
+    expect(client.query).toHaveBeenCalledWith(
+      'SELECT * FROM widgets WHERE id=$1 AND dashboard_id=$2', ['w1', 'd1']
+    );
+  });
+
+  it('returns null when the widget is not in that dashboard', async () => {
+    db.query.mockResolvedValue({ rows: [] });
+    expect(await repo.findWidget('d1', 'nope')).toBeNull();
   });
 });
 
@@ -152,6 +195,12 @@ describe('addWidget()', () => {
     await repo.addWidget('d1', { query_id: 'q1' });
     expect(db.query.mock.calls[0][1]).toContain('table');
   });
+
+  it('stores a null query_id for a text card', async () => {
+    db.query.mockResolvedValue({ rows: [widget] });
+    await repo.addWidget('d1', { chart_type: 'text', chart_config: { content: 'Note' }, title: 'Note' });
+    expect(db.query.mock.calls[0][1].slice(0, 4)).toEqual(['d1', null, 'Note', 'text']);
+  });
 });
 
 describe('updateWidget()', () => {
@@ -180,6 +229,21 @@ describe('updateWidget()', () => {
       expect.stringContaining('SET title=$1'),
       ['Renamed', 'w1', 'd1']
     );
+  });
+
+  it('clears query_id and revision_id when saving a text card', async () => {
+    const text = { ...widget, chart_type: 'text', query_id: null, revision_id: null };
+    db.query.mockResolvedValue({ rows: [text] });
+
+    const result = await repo.updateWidget('d1', 'w1', {
+      query_id: 'ignored', chart_type: 'text', chart_config: { content: 'Note' },
+    });
+
+    const [sql, params] = db.query.mock.calls[0];
+    expect(sql).toContain('query_id=NULL, revision_id=NULL');
+    expect(sql).not.toContain('query_id=$');
+    expect(params).toEqual(['text', '{"content":"Note"}', 'w1', 'd1']);
+    expect(result).toEqual(text);
   });
 
   it('returns the existing widget when no fields are provided', async () => {

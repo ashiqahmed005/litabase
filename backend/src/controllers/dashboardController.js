@@ -1,6 +1,34 @@
 const dashRepo = require('../repositories/dashboardRepository');
 const { ValidationError, NotFoundError } = require('../errors/AppError');
 
+function validateWidgetDefinition(widget) {
+  const chartType = widget.chart_type || 'table';
+  const config = widget.chart_config && typeof widget.chart_config === 'object'
+    ? widget.chart_config
+    : {};
+
+  if (chartType === 'text') {
+    if (widget.query_id) throw new ValidationError('Text cards cannot use a saved query');
+    const content = typeof config.content === 'string' ? config.content.trim() : '';
+    if (!content) throw new ValidationError('Text card content is required');
+    if (content.length > 10_000) throw new ValidationError('Text card content is too long');
+    return;
+  }
+
+  if (!widget.query_id) throw new ValidationError('query_id is required');
+  if (chartType === 'metric') {
+    const column = typeof config.y_column === 'string' ? config.y_column.trim() : '';
+    if (!column) throw new ValidationError('y_column is required for metric cards');
+    if (column.length > 200) throw new ValidationError('y_column is too long');
+    if (config.unit != null && (typeof config.unit !== 'string' || config.unit.trim().length > 16)) {
+      throw new ValidationError('unit must be 16 characters or fewer');
+    }
+    if (config.number_format != null && !['number', 'compact'].includes(config.number_format)) {
+      throw new ValidationError('number_format must be number or compact');
+    }
+  }
+}
+
 async function list(req, res) {
   res.json(await dashRepo.findAll(req.user));
 }
@@ -35,7 +63,7 @@ async function remove(req, res) {
 }
 
 async function addWidget(req, res) {
-  if (!req.body.query_id) throw new ValidationError('query_id is required');
+  validateWidgetDefinition(req.body);
   const widget = await dashRepo.editDashboard(req.params.id, req.user,
     client => dashRepo.addWidget(req.params.id, req.body, client));
   res.status(201).json(widget);
@@ -51,8 +79,29 @@ async function updateWidget(req, res) {
     throw new ValidationError('At least one widget field is required');
   }
 
-  const widget = await dashRepo.editDashboard(req.params.id, req.user,
-    client => dashRepo.updateWidget(req.params.id, req.params.widgetId, data, client));
+  const widget = await dashRepo.editDashboard(req.params.id, req.user, async client => {
+    const current = await dashRepo.findWidget(req.params.id, req.params.widgetId, client);
+    if (!current) return null;
+    const chartType = data.chart_type ?? current.chart_type ?? 'table';
+    const hasConfig = Object.prototype.hasOwnProperty.call(data, 'chart_config');
+    if (!hasConfig && chartType !== 'text' && current.chart_type === 'text') {
+      data.chart_config = {};
+    }
+    const config = hasConfig
+      ? data.chart_config
+      : (chartType === 'text'
+        ? (current.chart_type === 'text' ? current.chart_config : null)
+        : (current.chart_type === 'text' ? {} : current.chart_config));
+    const merged = {
+      chart_type: chartType,
+      query_id: Object.prototype.hasOwnProperty.call(data, 'query_id')
+        ? data.query_id
+        : (chartType === 'text' ? null : current.query_id),
+      chart_config: config,
+    };
+    validateWidgetDefinition(merged);
+    return dashRepo.updateWidget(req.params.id, req.params.widgetId, data, client);
+  });
   if (!widget) throw new NotFoundError('Widget not found');
   res.json(widget);
 }

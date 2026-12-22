@@ -372,6 +372,9 @@ body.widget-resizing { user-select: none; cursor: nwse-resize; }
   transition: opacity .15s;
 }
 .widget-resize-handle:hover { opacity: 1; }
+.widget-resize-handle:focus { outline: none; }
+.widget-resize-handle:focus-visible { opacity: 1; outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.widget-menu-item:focus-visible, .widget-menu-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .widget-resize-handle::after {
   content: ''; position: absolute; right: 4px; bottom: 4px;
   width: 8px; height: 8px;
@@ -422,6 +425,30 @@ body.widget-resizing { user-select: none; cursor: nwse-resize; }
 .widget-table-wrap { flex: 1; overflow: auto; border: none; background: transparent; border-radius: 0; }
 .widget-loading { flex: 1; display: grid; place-items: center; color: var(--text-muted); font-size: 13px; min-height: 240px; }
 .widget-content .empty-state { padding: 40px 20px; margin: auto; }
+
+.widget-card--text .widget-footer { display: none; }
+.widget-card--text .widget-body { padding-bottom: 12px; }
+.widget-text-wrap { overflow: auto; }
+.widget-text-content {
+  padding: 8px 8px 12px; color: var(--text); font-size: 15px; line-height: 1.6;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.widget-metric-wrap { justify-content: center; }
+.metric-card {
+  flex: 1; width: 100%; min-width: 0; padding: 16px 10px;
+  display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 10px;
+}
+.metric-value {
+  max-width: 100%; color: var(--text); font-size: clamp(32px, 5vw, 52px);
+  font-weight: 750; line-height: 1.05; letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.metric-context { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; color: var(--text-muted); }
+.metric-field { color: var(--text-secondary); font-weight: 600; }
+.metric-message { max-width: 48ch; font-size: 14px; line-height: 1.5; color: var(--text-secondary); }
+.metric-card--missing .metric-message { color: var(--text-muted); }
+.metric-card--incomplete .metric-message { color: #f59e0b; }
+.metric-card--error .metric-message { color: var(--danger); }
 
 .widget-footer {
   display: flex; align-items: flex-end; justify-content: space-between; gap: 12px;

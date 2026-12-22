@@ -161,6 +161,14 @@ are skipped so unrelated widgets can still run.
 | PUT | `/api/alerts/:id` | Admin/Editor | Update an alert you own (admins can manage all) |
 | DELETE | `/api/alerts/:id` | Admin/Editor | Delete an alert you own (admins can manage all) |
 
+Widget definitions accept `table`, `bar`, `line`, `pie`, `scatter`, `metric`
+and `text` card types. Chart, table and `metric` cards require a `query_id`.
+`metric` cards require `chart_config.y_column` plus optional `unit` (up to 16
+characters) and `number_format` (`number` or `compact`). `text` cards require
+trimmed `chart_config.content` (1–10,000 characters) and must not supply a
+`query_id`; saving a text card clears `query_id` and `revision_id`. Published
+text cards appear in dashboard reads and embeds without a query run endpoint.
+
 ### Signed dashboard embeds
 
 Embedding is disabled unless `EMBED_ALLOWED_ORIGINS` contains one or more exact

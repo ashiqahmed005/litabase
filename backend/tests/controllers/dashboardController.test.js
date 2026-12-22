@@ -17,6 +17,7 @@ function makeRes() {
 
 const dash   = { id: 'd1', name: 'Sales', description: null };
 const widget = { id: 'w1', title: 'Revenue', chart_type: 'bar' };
+const queryWidget = { ...widget, query_id: 'q1', chart_config: { x_column: 'region', y_column: 'revenue' } };
 const user   = { id: 'u1', role: 'editor' };
 
 describe('list()', () => {
@@ -96,12 +97,38 @@ describe('remove()', () => {
 });
 
 describe('addWidget()', () => {
-  it('throws ValidationError when query_id is missing', async () => {
+  it('throws ValidationError when query_id is missing for a query widget', async () => {
     await expect(ctrl.addWidget({ params: { id: 'd1' }, body: {} }, makeRes()))
       .rejects.toBeInstanceOf(ValidationError);
   });
 
-  it('adds a widget and returns 201', async () => {
+  it('rejects a text card that references a saved query', async () => {
+    await expect(ctrl.addWidget({ params: { id: 'd1' }, body: {
+      query_id: 'q1', chart_type: 'text', chart_config: { content: 'Note' },
+    } }, makeRes())).rejects.toBeInstanceOf(ValidationError);
+  });
+
+  it('rejects blank text card content and metrics without a field', async () => {
+    await expect(ctrl.addWidget({ params: { id: 'd1' }, body: {
+      chart_type: 'text', chart_config: { content: '   ' },
+    } }, makeRes())).rejects.toBeInstanceOf(ValidationError);
+    await expect(ctrl.addWidget({ params: { id: 'd1' }, body: {
+      query_id: 'q1', chart_type: 'metric', chart_config: {},
+    } }, makeRes())).rejects.toBeInstanceOf(ValidationError);
+  });
+
+  it('adds a text card without a saved query and returns 201', async () => {
+    const text = { id: 'w-text', chart_type: 'text', query_id: null, chart_config: { content: 'Note' } };
+    dashRepo.addWidget.mockResolvedValue(text);
+    const res = makeRes();
+    const body = { chart_type: 'text', chart_config: { content: 'Note' }, title: null };
+    await ctrl.addWidget({ params: { id: 'd1' }, body }, res);
+    expect(dashRepo.addWidget).toHaveBeenCalledWith('d1', body, undefined);
+    expect(res.status).toHaveBeenCalledWith(201);
+    expect(res.json).toHaveBeenCalledWith(text);
+  });
+
+  it('adds a query widget and returns 201', async () => {
     dashRepo.addWidget.mockResolvedValue(widget);
     const res = makeRes();
     await ctrl.addWidget({ params: { id: 'd1' }, body: { query_id: 'q1' } }, res);
@@ -117,18 +144,82 @@ describe('updateWidget()', () => {
   });
 
   it('throws NotFoundError when widget is not found', async () => {
-    dashRepo.updateWidget.mockResolvedValue(null);
+    dashRepo.findWidget.mockResolvedValue(null);
     await expect(ctrl.updateWidget({ params: { id: 'd1', widgetId: 'nope' }, body: { title: 'X' } }, makeRes()))
       .rejects.toBeInstanceOf(NotFoundError);
   });
 
+  it('validates the merged widget before a partial update', async () => {
+    dashRepo.findWidget.mockResolvedValue(queryWidget);
+    await expect(ctrl.updateWidget({ params: { id: 'd1', widgetId: 'w1' }, body: {
+      chart_type: 'metric', chart_config: {},
+    } }, makeRes())).rejects.toBeInstanceOf(ValidationError);
+    expect(dashRepo.updateWidget).not.toHaveBeenCalled();
+  });
+
+  it('requires a query when switching a text card back to a query widget', async () => {
+    dashRepo.findWidget.mockResolvedValue({
+      ...queryWidget, chart_type: 'text', query_id: null, chart_config: { content: 'Old note' },
+    });
+    await expect(ctrl.updateWidget({ params: { id: 'd1', widgetId: 'w1' }, body: {
+      chart_type: 'bar',
+    } }, makeRes())).rejects.toBeInstanceOf(ValidationError);
+    expect(dashRepo.updateWidget).not.toHaveBeenCalled();
+  });
+
+  it('clears stale text content when switching a text card to a chart', async () => {
+    const current = { ...queryWidget, chart_type: 'text', query_id: null, chart_config: { content: 'Old note' } };
+    const updated = { ...current, chart_type: 'bar', query_id: 'q1', chart_config: {} };
+    dashRepo.findWidget.mockResolvedValue(current);
+    dashRepo.updateWidget.mockResolvedValue(updated);
+    const res = makeRes();
+    await ctrl.updateWidget({ params: { id: 'd1', widgetId: 'w1' }, body: {
+      chart_type: 'bar', query_id: 'q1',
+    } }, res);
+    expect(dashRepo.updateWidget).toHaveBeenCalledWith('d1', 'w1', {
+      chart_type: 'bar', query_id: 'q1', chart_config: {},
+    }, undefined);
+    expect(res.json).toHaveBeenCalledWith(updated);
+  });
+
+  it('requires text content when switching a chart to a text card', async () => {
+    dashRepo.findWidget.mockResolvedValue(queryWidget);
+    await expect(ctrl.updateWidget({ params: { id: 'd1', widgetId: 'w1' }, body: {
+      chart_type: 'text',
+    } }, makeRes())).rejects.toBeInstanceOf(ValidationError);
+    expect(dashRepo.updateWidget).not.toHaveBeenCalled();
+  });
+
   it('updates and returns the widget', async () => {
     const updated = { ...widget, title: 'New' };
+    dashRepo.findWidget.mockResolvedValue(queryWidget);
     dashRepo.updateWidget.mockResolvedValue(updated);
     const res = makeRes();
     await ctrl.updateWidget({ params: { id: 'd1', widgetId: 'w1' }, body: { title: 'New' } }, res);
+    expect(dashRepo.findWidget).toHaveBeenCalledWith('d1', 'w1', undefined);
     expect(dashRepo.updateWidget).toHaveBeenCalledWith('d1', 'w1', { title: 'New' }, undefined);
     expect(res.json).toHaveBeenCalledWith(updated);
+  });
+
+  it('updates a text card without requiring a query and can replace its content', async () => {
+    const current = { ...queryWidget, chart_type: 'text', query_id: null, chart_config: { content: 'Old' } };
+    const updated = { ...current, chart_config: { content: 'New note' } };
+    dashRepo.findWidget.mockResolvedValue(current);
+    dashRepo.updateWidget.mockResolvedValue(updated);
+    const res = makeRes();
+    const body = { chart_config: { content: 'New note' } };
+    await ctrl.updateWidget({ params: { id: 'd1', widgetId: 'w1' }, body }, res);
+    expect(dashRepo.updateWidget).toHaveBeenCalledWith('d1', 'w1', body, undefined);
+    expect(res.json).toHaveBeenCalledWith(updated);
+  });
+
+  it('can switch a query widget to a text card and drops its query reference', async () => {
+    const updated = { ...queryWidget, chart_type: 'text', query_id: null, chart_config: { content: 'Note' } };
+    dashRepo.findWidget.mockResolvedValue(queryWidget);
+    dashRepo.updateWidget.mockResolvedValue(updated);
+    const body = { chart_type: 'text', chart_config: { content: 'Note' } };
+    await ctrl.updateWidget({ params: { id: 'd1', widgetId: 'w1' }, body }, makeRes());
+    expect(dashRepo.updateWidget).toHaveBeenCalledWith('d1', 'w1', body, undefined);
   });
 });
 
