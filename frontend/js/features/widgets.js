@@ -191,12 +191,7 @@ async function _openWidgetDrilldown(widget, point, dashboardFilters = []) {
 }
 
 // Called by WidgetGrid for each widget after render.
-function _fmtCompact(n) {
-  if (!Number.isFinite(n)) return '—';
-  return new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(n);
-}
-
-function _fillFooter(widgetId, result, opts = {}) {
+function _fillFooter(widgetId, result) {
   const meta = document.getElementById(`widget-meta-${widgetId}`);
   const stat = document.getElementById(`widget-stat-${widgetId}`);
   if (meta) {
@@ -206,17 +201,10 @@ function _fillFooter(widgetId, result, opts = {}) {
     meta.textContent = `${ms}${when}${capNotice ? ` · ${capNotice}` : ''}`;
   }
   if (!stat) return;
-  if (opts.statLabel != null) {
-    stat.replaceChildren(
-      h('span', { class: 'widget-stat-label' }, opts.statLabel),
-      h('span', { class: 'widget-stat-value' }, String(opts.statValue ?? '—')),
-    );
-  } else {
-    stat.replaceChildren(
-      h('span', { class: 'widget-stat-label' }, 'rows'),
-      h('span', { class: 'widget-stat-value' }, String(result.rowCount ?? '—')),
-    );
-  }
+  stat.replaceChildren(
+    h('span', { class: 'widget-stat-label' }, 'rows'),
+    h('span', { class: 'widget-stat-value' }, String(result.rowCount ?? '—')),
+  );
 }
 
 const enqueueWidget = createWidgetQueue();
@@ -252,8 +240,6 @@ async function _loadWidgetData(widget, chartsMap) {
     if (!widget.chart_type || widget.chart_type === 'table') {
       container.className = 'widget-content widget-table-wrap';
       Charts.renderTable(container, result.columns, result.rows);
-      applyHeight();
-      _fillFooter(widget.id, result);
     } else {
       container.className = 'widget-content widget-chart-wrap';
       const canvas   = document.createElement('canvas');
@@ -273,13 +259,9 @@ async function _loadWidgetData(widget, chartsMap) {
           ...(Store.getUser()?.role === 'viewer' ? {} : { onClick: (point) => _openWidgetDrilldown(widget, point, dashboardFilters) }),
         },
       );
-      applyHeight();
-      const yIdx = result.columns.indexOf(yCol);
-      const total = yIdx >= 0
-        ? result.rows.reduce((acc, r) => acc + (parseFloat(r[yIdx]) || 0), 0)
-        : NaN;
-      _fillFooter(widget.id, result, { statLabel: yCol, statValue: _fmtCompact(total) });
     }
+    applyHeight();
+    _fillFooter(widget.id, result);
   } catch(err) {
     if (stale()) return;
     const stat = document.getElementById(`widget-stat-${widget.id}`);
