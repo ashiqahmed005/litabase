@@ -244,13 +244,16 @@ SQL is self-contained across PostgreSQL, MySQL, SQLite, and ClickHouse.
 reviewed cards in one transaction. The body requires `create_key` (UUIDv4),
 `project_id`, `connection_id`, `schema`, `table`, `name`, `reviewed: true`, and
 1–8 `cards`. Project membership/source access and the hide-list are rechecked
-inside the transaction before any insert. Repeating the same
-`(created_by, create_key)` returns the existing dashboard with
-`reused: true` and HTTP `200` without creating duplicate queries or widgets; a
-first save returns `201`. Failures roll back the dashboard, queries, and
-widgets together. Saved queries embed escaped literals rather than runtime
-bound parameters, and sharing, publication, or scheduling remain separate
-explicit actions.
+inside the transaction before any insert. The save key is bound to a
+fingerprint of the resolved project, connection, schema, table, name, and card
+content. Repeating the same `(created_by, create_key)` with the same content
+returns the existing dashboard with `reused: true` and HTTP `200` without
+creating duplicate queries or widgets; a first save returns `201`. Reusing the
+same key with different content in the same project returns HTTP `409` without
+returning or overwriting the existing draft. Failures roll back the dashboard,
+queries, and widgets together. Saved queries embed escaped literals rather than
+runtime bound parameters, and sharing, publication, or scheduling remain
+separate explicit actions.
 
 Example ad-hoc PostgreSQL query with a bound parameter:
 
@@ -328,7 +331,7 @@ alongside affected cards because the card result is not narrowed by them.
 | GET | `/api/dashboards` | Any | List dashboards available to the user |
 | GET | `/api/dashboards/:id` | Any | Read an authorized dashboard and its widgets |
 | POST | `/api/dashboards` | Admin/Editor | Create a dashboard |
-| POST | `/api/dashboards/draft` | Admin/Editor | Atomically save a reviewed table dashboard draft in a project; idempotent by `create_key` and rechecks source access/hide-list in the transaction |
+| POST | `/api/dashboards/draft` | Admin/Editor | Atomically save a reviewed table dashboard draft in a project; idempotent by `create_key` and request fingerprint, rejects changed retries, and rechecks source access/hide-list in the transaction |
 | PUT | `/api/dashboards/:id` | Admin/Editor | Update a dashboard you own if it has no dashboard/delivery grants or schedules (admins can manage any) |
 | DELETE | `/api/dashboards/:id` | Admin/Editor | Delete a dashboard you own if it has no dashboard/delivery grants or schedules (admins can manage any) |
 | POST | `/api/dashboards/:id/widgets` | Admin/Editor | Add a widget to an editable dashboard (admins can manage any) |

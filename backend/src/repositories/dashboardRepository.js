@@ -201,18 +201,19 @@ async function create({ name, description, createdBy, projectId }) {
 }
 
 async function createDraft({
-  name, description, createdBy, projectId, connectionId, schema, table, createKey, widgets, recheck,
+  name, description, createdBy, projectId, connectionId, schema, table, createKey, fingerprint,
+  widgets, recheck,
 }) {
   const client = await db.pool.connect();
   try {
     await client.query('BEGIN');
     await recheck(client);
     const inserted = await client.query(
-      `INSERT INTO dashboards (name, description, created_by, project_id, create_key)
-       VALUES ($1, $2, $3, $4, $5)
+      `INSERT INTO dashboards (name, description, created_by, project_id, create_key, create_fingerprint)
+       VALUES ($1, $2, $3, $4, $5, $6)
        ON CONFLICT (created_by, create_key) DO NOTHING
        RETURNING *`,
-      [name, description ?? null, createdBy, projectId, createKey]
+      [name, description ?? null, createdBy, projectId, createKey, fingerprint]
     );
     if (!inserted.rowCount) {
       const existing = await client.query(
@@ -223,6 +224,11 @@ async function createDraft({
       if (!dashboard) throw new ConflictError('Dashboard draft could not be saved. Retry.');
       if (dashboard.project_id !== projectId) {
         throw new ConflictError('This draft key was already used for another project. Start a new draft.');
+      }
+      if (dashboard.create_fingerprint !== fingerprint) {
+        throw new ConflictError(
+          'This draft key was already used with different draft content. Start a new draft.'
+        );
       }
       const existingWidgets = await client.query(
         `SELECT * FROM widgets WHERE dashboard_id=$1

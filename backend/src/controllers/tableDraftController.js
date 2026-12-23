@@ -5,7 +5,7 @@ const adminRepo = require('../repositories/adminRepository');
 const { runQuery, listColumns } = require('../services/queryRunner');
 const { resolveSchema, isTableHidden, filterColumns } = require('../services/tableVisibility');
 const {
-  analyzeTable, buildSuggestions, renderCard, buildDraft, PREVIEW_MAX_ROWS,
+  analyzeTable, buildSuggestions, renderCard, buildDraft, draftRequestFingerprint, PREVIEW_MAX_ROWS,
 } = require('../services/tableDraft');
 const { AppError, ValidationError, NotFoundError } = require('../errors/AppError');
 
@@ -122,6 +122,9 @@ async function createDraft(req, res) {
   });
   const analysis = await analyzeTable(conn, { schema, table, columns: visible });
   const draft = buildDraft({ conn, schema, table, analysis, name, cards });
+  const fingerprint = draftRequestFingerprint({
+    projectId, connectionId, schema: schema ?? null, table, name, cards,
+  });
   const tableLabel = schema ? `${schema}.${table}` : table;
   const description = `Private draft from ${tableLabel} (${analysis.row_count} rows analyzed). ` +
     'Private until shared or scheduled.';
@@ -134,6 +137,7 @@ async function createDraft(req, res) {
     schema: schema ?? null,
     table,
     createKey,
+    fingerprint,
     widgets: draft.widgets,
     recheck: async client => {
       await projectRepo.assertCanCreateInProject(projectId, req.user, client);

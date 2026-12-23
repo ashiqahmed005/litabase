@@ -197,6 +197,7 @@ describe('createDraft()', () => {
     expect(dashRepo.createDraft).toHaveBeenCalledWith(expect.objectContaining({
       name: 'Orders draft', createdBy: user.id, projectId: body.project_id,
       connectionId: body.connection_id, createKey: body.create_key,
+      fingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
       widgets: [{ title: 'Summary', chart_type: 'metric', chart_config: { y_column: 'value' } }],
     }));
     expect(res.status).toHaveBeenCalledWith(201);
@@ -214,6 +215,20 @@ describe('createDraft()', () => {
     await ctrl.createDraft({ body, user }, res);
     expect(res.status).toHaveBeenCalledWith(200);
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ reused: true }));
+  });
+
+  it('binds the idempotency key to the submitted card content', async () => {
+    dashRepo.createDraft.mockResolvedValue({
+      dashboard: { id: 'dashboard-1' }, widgets: [], reused: false,
+    });
+    await ctrl.createDraft({ body, user }, makeRes());
+    await ctrl.createDraft({
+      body: { ...body, cards: [{ ...body.cards[0], title: 'Revenue' }] }, user,
+    }, makeRes());
+    const first = dashRepo.createDraft.mock.calls[0][0].fingerprint;
+    const second = dashRepo.createDraft.mock.calls[1][0].fingerprint;
+    expect(first).toMatch(/^[a-f0-9]{64}$/);
+    expect(second).not.toBe(first);
   });
 
   it('refuses initial source access and hidden columns before calling the repository', async () => {

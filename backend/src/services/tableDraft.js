@@ -1,3 +1,4 @@
+const crypto = require('node:crypto');
 const { ValidationError } = require('../errors/AppError');
 const { runQuery, quoteIdentifier, normalizeColumnType } = require('./queryRunner');
 
@@ -211,13 +212,19 @@ function findColumn(analysis, name, label) {
   return column;
 }
 
-function monthExpression(conn, columnSql) {
+function monthExpression(conn, columnSql, column) {
+  const textDate = column?.type === 'string';
   switch (conn.type) {
-    case 'postgres': return `TO_CHAR(${columnSql}, 'YYYY-MM')`;
-    case 'mysql': return `DATE_FORMAT(${columnSql}, '%Y-%m')`;
-    case 'sqlite': return `substr(CAST(${columnSql} AS TEXT), 1, 7)`;
-    case 'clickhouse': return `formatDateTime(${columnSql}, '%Y-%m')`;
-    default: throw new ValidationError('This source type does not support monthly trends.');
+    case 'postgres':
+      return textDate ? `substr(CAST(${columnSql} AS TEXT), 1, 7)` : `TO_CHAR(${columnSql}, 'YYYY-MM')`;
+    case 'mysql':
+      return textDate ? `SUBSTRING(CAST(${columnSql} AS CHAR), 1, 7)` : `DATE_FORMAT(${columnSql}, '%Y-%m')`;
+    case 'sqlite':
+      return `substr(CAST(${columnSql} AS TEXT), 1, 7)`;
+    case 'clickhouse':
+      return textDate ? `substring(toString(${columnSql}), 1, 7)` : `formatDateTime(${columnSql}, '%Y-%m')`;
+    default:
+      throw new ValidationError('This source type does not support monthly trends.');
   }
 }
 
@@ -385,7 +392,8 @@ function renderCard(conn, { schema, table, analysis, card }) {
       `${fullInputSentence} ${unitSentence}`;
   } else if (kind === 'trend') {
     if (!dateColumn) throw new ValidationError('Trend cards need a date column.');
-    const monthSql = monthExpression(conn, quote(conn, dateColumn));
+    const dateSource = analysis.columns.find(column => column.name === dateColumn);
+    const monthSql = monthExpression(conn, quote(conn, dateColumn), dateSource);
     sql = `SELECT ${monthSql} AS "month", ${aggregateExpression} AS "value" FROM ${ref}${where} ` +
       `GROUP BY ${monthSql} ORDER BY ${monthSql} ASC LIMIT ${TREND_LIMIT}`;
     chartConfig = {
@@ -562,11 +570,54 @@ function buildDraft({ conn, schema, table, analysis, name, cards }) {
   return { widgets, referenced_columns: [...referencedColumns] };
 }
 
+function canonicalJson(value) {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).sort()
+      .map(key => `${JSON.stringify(key)}:${canonicalJson(value[key])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value === undefined ? null : value);
+}
+
+function draftRequestFingerprint({ projectId, connectionId, schema, table, name, cards }) {
+  const payload = {
+    project_id: projectId,
+    connection_id: connectionId,
+    schema: schema ?? null,
+    table,
+    name,
+    cards: cards.map(card => ({
+      id: card.id ?? null,
+      kind: card.kind,
+      title: card.title,
+      chart_type: card.chart_type,
+      measure: {
+        column: card.measure?.column ?? null,
+        aggregation: card.measure?.aggregation,
+      },
+      unit: card.unit ?? '',
+      number_format: card.number_format ?? 'number',
+      date_column: card.date_column ?? null,
+      date_range: {
+        kind: card.date_range?.kind ?? 'all',
+        days: card.date_range?.days ?? null,
+      },
+      status_column: card.status_column ?? null,
+      status_value: card.status_value ?? null,
+      category_column: card.category_column ?? null,
+      columns: Array.isArray(card.columns) ? card.columns : null,
+    })),
+  };
+  return crypto.createHash('sha256').update(canonicalJson(payload)).digest('hex');
+}
+
 module.exports = {
   analyzeTable,
   buildSuggestions,
   renderCard,
   buildDraft,
+  draftRequestFingerprint,
   quoteLiteral,
   PREVIEW_MAX_ROWS,
 };

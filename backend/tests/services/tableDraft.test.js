@@ -4,7 +4,7 @@ const path = require('node:path');
 const Database = require('better-sqlite3');
 const { listColumns, runQuery } = require('../../src/services/queryRunner');
 const {
-  analyzeTable, buildSuggestions, renderCard, buildDraft, quoteLiteral,
+  analyzeTable, buildSuggestions, renderCard, buildDraft, draftRequestFingerprint, quoteLiteral,
 } = require('../../src/services/tableDraft');
 const { ValidationError } = require('../../src/errors/AppError');
 
@@ -207,6 +207,64 @@ it('validates card definitions and escapes literal filters without backslash amb
     schema: 'main', table: 'orders', analysis,
     card: { ...base, date_range: { kind: 'last_days', days: 10 }, date_column: null },
   })).toThrow(/Choose a date column/);
+});
+
+it('uses text-safe month grouping for promoted text date columns', () => {
+  const cases = [
+    [{ type: 'postgres' }, 'substr(CAST("order_day" AS TEXT), 1, 7)'],
+    [{ type: 'mysql' }, 'SUBSTRING(CAST(`order_day` AS CHAR), 1, 7)'],
+    [{ type: 'sqlite' }, 'substr(CAST("order_day" AS TEXT), 1, 7)'],
+    [{ type: 'clickhouse' }, 'substring(toString(`order_day`), 1, 7)'],
+  ];
+  const card = {
+    kind: 'trend', title: 'Monthly', chart_type: 'line',
+    measure: { column: null, aggregation: 'count' },
+    date_column: 'order_day', date_range: { kind: 'all', days: null },
+  };
+  for (const [conn, expected] of cases) {
+    const analysis = {
+      columns: [{ name: 'order_day', role: 'date', type: 'string', max: '2026-03-30' }],
+    };
+    const rendered = renderCard(conn, {
+      schema: 'public', table: 'orders', analysis, card,
+    });
+    expect(rendered.sql).toContain(expected);
+    expect(rendered.sql).not.toMatch(/TO_CHAR|DATE_FORMAT|formatDateTime/);
+  }
+  const nativeAnalysis = {
+    columns: [{ name: 'order_day', role: 'date', type: 'date', max: '2026-03-30' }],
+  };
+  const native = renderCard({ type: 'postgres' }, {
+    schema: 'public', table: 'orders', analysis: nativeAnalysis, card,
+  });
+  expect(native.sql).toContain(`TO_CHAR("order_day", 'YYYY-MM')`);
+});
+
+it('fingerprints draft request content for idempotent saves', () => {
+  const request = {
+    projectId: 'project-1',
+    connectionId: 'connection-1',
+    schema: 'public',
+    table: 'orders',
+    name: 'Orders draft',
+    cards: [{
+      kind: 'metric', title: 'Summary', chart_type: 'metric',
+      measure: { column: 'amount', aggregation: 'sum' },
+      date_range: { kind: 'all', days: null },
+      status_column: 'status', status_value: 'completed',
+    }],
+  };
+  const fingerprint = draftRequestFingerprint(request);
+  expect(fingerprint).toMatch(/^[a-f0-9]{64}$/);
+  expect(draftRequestFingerprint({ ...request, cards: [{ ...request.cards[0] }] })).toBe(fingerprint);
+  expect(draftRequestFingerprint({
+    ...request, cards: [{ ...request.cards[0], title: 'Revenue' }],
+  })).not.toBe(fingerprint);
+  expect(draftRequestFingerprint({
+    ...request, cards: [{ ...request.cards[0], status_value: 'pending' }],
+  })).not.toBe(fingerprint);
+  expect(draftRequestFingerprint({ ...request, name: 'Other' })).not.toBe(fingerprint);
+  expect(draftRequestFingerprint({ ...request, table: 'other' })).not.toBe(fingerprint);
 });
 
 it('builds widget and query definitions together and tracks referenced columns', async () => {

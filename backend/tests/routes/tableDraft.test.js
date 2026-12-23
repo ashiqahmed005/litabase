@@ -12,6 +12,7 @@ jest.mock('../../src/services/tableDraft', () => ({
   buildSuggestions: jest.fn(),
   renderCard: jest.fn(),
   buildDraft: jest.fn(),
+  draftRequestFingerprint: jest.fn(() => 'a'.repeat(64)),
   PREVIEW_MAX_ROWS: 300,
 }));
 jest.mock('../../src/services/crypto');

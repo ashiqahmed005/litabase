@@ -16,6 +16,7 @@ const draftArgs = {
   schema: 'public',
   table: 'orders',
   createKey: '123e4567-e89b-42d3-a456-426614174000',
+  fingerprint: 'draft-fingerprint-1',
   widgets: [
     {
       query: { name: 'Draft · Summary', description: 'Summary', sql_text: 'SELECT SUM("amount") AS "value" FROM "orders"' },
@@ -79,7 +80,7 @@ it('inserts a dashboard, self-contained queries and widgets in one transaction',
   expect(statements.at(-1)).toBe('COMMIT');
   const dashInsert = client.query.mock.calls[1];
   expect(dashInsert[1]).toEqual([
-    'Orders draft', 'Private draft', 'user-1', 'project-1', draftArgs.createKey,
+    'Orders draft', 'Private draft', 'user-1', 'project-1', draftArgs.createKey, draftArgs.fingerprint,
   ]);
   const queryInserts = client.query.mock.calls.filter(([sql]) => sql.startsWith('INSERT INTO queries'));
   expect(queryInserts[0][1]).toEqual([
@@ -129,7 +130,10 @@ it('rolls back and releases when the in-transaction recheck rejects', async () =
 });
 
 it('reuses the existing dashboard and widgets when the create key conflicts', async () => {
-  const existing = { id: 'existing-dashboard', project_id: 'project-1', create_key: draftArgs.createKey };
+  const existing = {
+    id: 'existing-dashboard', project_id: 'project-1', create_key: draftArgs.createKey,
+    create_fingerprint: draftArgs.fingerprint,
+  };
   queryBy(sql => {
     if (sql === 'BEGIN' || sql === 'COMMIT') return { rows: [] };
     if (sql.startsWith('INSERT INTO dashboards')) return { rows: [], rowCount: 0 };
@@ -149,6 +153,26 @@ it('reuses the existing dashboard and widgets when the create key conflicts', as
   expect(statements.some(sql => sql.startsWith('INSERT INTO widgets'))).toBe(false);
   expect(statements.at(-1)).toBe('COMMIT');
   expect(recheck).toHaveBeenCalledWith(client);
+});
+
+it('rejects a create key reused with changed draft content in the same project', async () => {
+  queryBy(sql => {
+    if (sql === 'BEGIN' || sql === 'ROLLBACK') return { rows: [] };
+    if (sql.startsWith('INSERT INTO dashboards')) return { rows: [], rowCount: 0 };
+    if (sql.startsWith('SELECT * FROM dashboards WHERE created_by')) {
+      return { rows: [{
+        id: 'existing-dashboard', project_id: 'project-1',
+        create_key: draftArgs.createKey, create_fingerprint: 'old-fingerprint',
+      }] };
+    }
+    throw new Error('Unexpected SQL: ' + sql);
+  });
+  await expect(repo.createDraft({ ...draftArgs, recheck: jest.fn() }))
+    .rejects.toThrow(/different draft content/);
+  const statements = client.query.mock.calls.map(call => call[0]);
+  expect(statements).toContain('ROLLBACK');
+  expect(statements).not.toContain('COMMIT');
+  expect(statements.some(sql => sql.startsWith('SELECT * FROM widgets'))).toBe(false);
 });
 
 it('rejects a create key reused for another project and rolls back', async () => {
