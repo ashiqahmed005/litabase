@@ -1,6 +1,7 @@
 import { h } from '../core/dom.js';
 import { Http } from '../core/http.js';
 import { Store } from '../core/store.js';
+import { Router } from '../core/router.js';
 import { Events } from '../framework/events.js';
 import { Modal } from '../ui/modal.js';
 import { Toast } from '../ui/toast.js';
@@ -209,17 +210,28 @@ async function chooseTable(connection, current = () => true, project = null) {
   await inspect();
 }
 
-async function openProjectDashboard(current) {
+function _navigationState() {
+  const route = Router.current();
+  return {
+    projectId: Store.getActiveProjectId() || null,
+    route: route ? `${route.page}:${route.id || ''}:${route.query?.project || ''}` : null,
+  };
+}
+
+async function openProjectDashboard(current, isCurrent = () => true) {
+  if (!isCurrent()) return;
   const project = await ProjectFeature.ensureProject(current.project_id);
+  if (!isCurrent()) return;
   if (!project) {
     Toast.error('This project is unavailable.');
     return;
   }
   if (current.dashboard_id && current.connection_id) {
     await ProjectFeature.activateProject(project.id, { navigate:false });
+    if (!isCurrent()) return;
     return DashboardFeature.open(current.dashboard_id, { query: { project: project.id } });
   }
-  if (current.connection_id) return chooseTable(current.connection_id, () => true, project);
+  if (current.connection_id) return chooseTable(current.connection_id, isCurrent, project);
   chooseSource({ project, mode: 'connect' });
 }
 
@@ -231,13 +243,19 @@ export function initSetup() {
   async function resume(auto) {
     try {
       const projectId = Store.getActiveProjectId();
+      const navigation = _navigationState();
+      const isCurrent = () => {
+        const current = _navigationState();
+        return current.projectId === navigation.projectId && current.route === navigation.route;
+      };
       const current = await Http.get(
         projectId ? '/setup?project_id=' + encodeURIComponent(projectId) : '/setup'
       );
+      if (!isCurrent()) return;
       if (auto && !current.fresh) return;
-      if (current.project_id) return await openProjectDashboard(current);
+      if (current.project_id) return await openProjectDashboard(current, isCurrent);
       if (current.dashboard_id && current.connection_id) return DashboardFeature.open(current.dashboard_id);
-      if (current.connection_id) return await chooseTable(current.connection_id);
+      if (current.connection_id) return await chooseTable(current.connection_id, isCurrent);
       if (current.fresh) {
         if (Store.getProjects().length === 0) return chooseProject({ firstUse: true });
         if (auto) return;

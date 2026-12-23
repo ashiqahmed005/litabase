@@ -8,6 +8,7 @@ import { ProjectFeature } from '../../js/features/project.js';
 import { DashboardService } from '../../js/services/dashboard.service.js';
 import { ProjectService } from '../../js/services/project.service.js';
 import { Store } from '../../js/core/store.js';
+import { Router } from '../../js/core/router.js';
 
 beforeEach(() => {
   Store.clearUser();
@@ -216,4 +217,54 @@ it('resumes setup for the active project independently', async () => {
   await vi.waitFor(() => expect(open).toHaveBeenCalledWith('d2', { query: { project: 'p2' } }));
   expect(get).toHaveBeenCalledWith('/setup?project_id=p2');
   expect(activate).toHaveBeenCalledWith('p2', { navigate: false });
+});
+
+it('discards a delayed setup response after the active project changes', async () => {
+  document.body.innerHTML = '<button id="setup-btn"></button><div id="body"></div><div id="toast-container"></div>';
+  Store.setUser({ id: 'admin-1', role: 'admin' });
+  Store.setProjects([{ id: 'p2', name: 'Beta' }]);
+  Store.setActiveProjectId('p1');
+  let resolveSetup;
+  const get = vi.spyOn(Http, 'get').mockImplementation(() => new Promise(resolve => {
+    resolveSetup = resolve;
+  }));
+  const ensure = vi.spyOn(ProjectFeature, 'ensureProject').mockResolvedValue({ id: 'p1', name: 'Alpha' });
+  const activate = vi.spyOn(ProjectFeature, 'activateProject').mockResolvedValue({ id: 'p1', name: 'Alpha' });
+  const open = vi.spyOn(DashboardFeature, 'open').mockResolvedValue();
+
+  initSetup();
+  document.getElementById('setup-btn').click();
+  await vi.waitFor(() => expect(resolveSetup).toBeTypeOf('function'));
+  expect(get).toHaveBeenCalledWith('/setup?project_id=p1');
+
+  ProjectFeature.switchToProject('p2');
+  resolveSetup({ project: 'Alpha', project_id: 'p1', connection_id: 'c1', dashboard_id: 'd1' });
+  await new Promise(resolve => setTimeout(resolve, 0));
+
+  expect(Store.getActiveProjectId()).toBe('p2');
+  expect(ensure).not.toHaveBeenCalled();
+  expect(activate).not.toHaveBeenCalled();
+  expect(open).not.toHaveBeenCalled();
+});
+
+it('discards a delayed setup response before opening a wizard after route navigation', async () => {
+  document.body.innerHTML = '<button id="setup-btn"></button><div id="body"></div><div id="toast-container"></div>';
+  Store.setUser({ id: 'admin-1', role: 'admin' });
+  Store.setActiveProjectId('p1');
+  let resolveSetup;
+  const get = vi.spyOn(Http, 'get').mockImplementation(() => new Promise(resolve => {
+    resolveSetup = resolve;
+  }));
+  const openModal = vi.spyOn(Modal, 'open').mockImplementation(() => {});
+
+  initSetup();
+  document.getElementById('setup-btn').click();
+  await vi.waitFor(() => expect(resolveSetup).toBeTypeOf('function'));
+
+  Router.navigate('editor');
+  resolveSetup({ project: 'Alpha', project_id: 'p1', connection_id: 'c1', dashboard_id: null });
+  await new Promise(resolve => setTimeout(resolve, 0));
+
+  expect(get).toHaveBeenCalledTimes(1);
+  expect(openModal).not.toHaveBeenCalled();
 });
