@@ -1,5 +1,4 @@
 const NUMERIC_TEXT = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
-const NUMBER_FORMAT = new Intl.NumberFormat('en-US');
 
 function escapeHtml(value) {
   if (value == null) return '';
@@ -57,7 +56,10 @@ function formatMetricNumber(value, numberFormat = 'number') {
       notation: 'compact', maximumSignificantDigits: 3,
     }).format(numeric);
   }
-  return NUMBER_FORMAT.format(numeric);
+  const options = Number.isSafeInteger(numeric)
+    ? { maximumFractionDigits: 0 }
+    : { maximumSignificantDigits: 15 };
+  return new Intl.NumberFormat('en-US', options).format(numeric);
 }
 
 function formatMetricDisplay(value, config = {}) {

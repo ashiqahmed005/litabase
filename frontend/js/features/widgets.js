@@ -23,6 +23,7 @@ const widgets$ = signal([]);
 const widgetFilter$ = signal({ text: '' });
 let _widgetGrid = null;
 let _allWidgets = [];
+let _widgetStateVersion = 0;
 
 // ── Form factory ──────────────────────────────────────────────────────────────
 function _widgetFormEl(queries, widget = null) {
@@ -652,6 +653,8 @@ export const WidgetsFeature = {
     const visible = widgets$.get();
     const visibleIds = new Set(visible.map(w => w.id));
     if (!visibleIds.has(widgetId)) return;
+    const dashboardId = Store.getDashboardId();
+    const operationVersion = ++_widgetStateVersion;
 
     const reordered = [...visible];
     const from = reordered.findIndex(w => w.id === widgetId);
@@ -668,11 +671,11 @@ export const WidgetsFeature = {
     _allWidgets = nextWidgets;
     _applyWidgetFilter();
 
-    const dashboardId = Store.getDashboardId();
     try {
       await DashboardService.reorderWidgets(dashboardId,
         nextWidgets.map(w => ({ id: w.id, position: w.position })));
     } catch (err) {
+      if (Store.getDashboardId() !== dashboardId || operationVersion !== _widgetStateVersion) return;
       _allWidgets = previous;
       _applyWidgetFilter();
       Toast.error(err.message);
@@ -681,6 +684,7 @@ export const WidgetsFeature = {
 
   // Called by DashboardFeature when a dashboard is opened.
   render(widgets) {
+    _widgetStateVersion += 1;
     _allWidgets = Array.isArray(widgets) ? [...widgets].map(w => ({ ...w, layout: { ...(w.position || {}), size: _widgetSize(w) } })) : [];
     _widgetGrid?.destroy();
     _widgetGrid = new WidgetGrid({

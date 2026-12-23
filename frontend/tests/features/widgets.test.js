@@ -465,6 +465,46 @@ describe('WidgetsFeature', () => {
     expect(mocks.gridProps.widgets$.get().map(w => w.id)).toEqual(['w-c', 'w-a', 'w-b']);
   });
 
+  it('does not restore a late reorder failure into a different dashboard', async () => {
+    WidgetsFeature.render([
+      { ...widget, id: 'w-a', title: 'A', position: { order: 0, size: 'md' } },
+      { ...widget, id: 'w-b', title: 'B', position: { order: 1, size: 'sm' } },
+    ]);
+    let rejectReorder;
+    mocks.reorderWidgets.mockReturnValueOnce(new Promise((_, reject) => { rejectReorder = reject; }));
+    const pending = WidgetsFeature._reorder('w-b', 0);
+    expect(mocks.gridProps.widgets$.get().map(w => w.id)).toEqual(['w-b', 'w-a']);
+
+    WidgetsFeature.render([
+      { ...widget, id: 'other-1', title: 'Other dashboard card', position: { order: 0, size: 'md' } },
+    ]);
+    Store.setDashboardId('dashboard-2');
+    rejectReorder(new Error('late reorder failure'));
+    await pending;
+
+    expect(mocks.gridProps.widgets$.get().map(w => w.id)).toEqual(['other-1']);
+    expect(mocks.toastError).not.toHaveBeenCalled();
+  });
+
+  it('does not roll back an earlier reorder after a newer reorder starts', async () => {
+    WidgetsFeature.render([
+      { ...widget, id: 'w-a', title: 'A', position: { order: 0, size: 'md' } },
+      { ...widget, id: 'w-b', title: 'B', position: { order: 1, size: 'sm' } },
+      { ...widget, id: 'w-c', title: 'C', position: { order: 2, size: 'lg' } },
+    ]);
+    let rejectFirst;
+    mocks.reorderWidgets
+      .mockReturnValueOnce(new Promise((_, reject) => { rejectFirst = reject; }))
+      .mockResolvedValueOnce({});
+    const first = WidgetsFeature._reorder('w-b', 0);
+    await WidgetsFeature._reorder('w-c', 0);
+    rejectFirst(new Error('stale reorder failure'));
+    await first;
+
+    expect(mocks.gridProps.widgets$.get().map(w => w.id)).toEqual(['w-c', 'w-b', 'w-a']);
+    expect(mocks.toastError).not.toHaveBeenCalled();
+  });
+
   it('marks the grid read-only for viewers', () => {
     Store.setUser({ id: 'viewer-1', role: 'viewer' });
     WidgetsFeature.render([widget]);

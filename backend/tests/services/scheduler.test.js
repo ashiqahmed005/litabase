@@ -331,6 +331,22 @@ describe('runSchedule()', () => {
     expect(csvAttachment.content).toBe('metric,value\nrevenue,"9,007,199,254,740,993 USD"\n');
   });
 
+  it('preserves fractional precision for nonzero numeric KPI values', async () => {
+    const kpiWidget = {
+      ...widget, widget_id: 'kpi-small', title: 'Conversion', chart_type: 'metric',
+      chart_config: { y_column: 'revenue', number_format: 'number' }, delivery_input: [],
+    };
+    scheduleRepo.findWidgetsForDashboard.mockResolvedValue([kpiWidget]);
+    runQuery.mockResolvedValue({ columns: ['revenue'], rows: [[0.00049]], rowCount: 1 });
+
+    await runScheduled(sched);
+
+    const { html, csvAttachment } = sendReport.mock.calls[0][0];
+    expect(html).toContain('>0.00049<');
+    expect(html).not.toContain('>0<');
+    expect(csvAttachment.content).toBe('metric,value\nrevenue,0.00049\n');
+  });
+
   it('renders a safe KPI helper state when the metric result is invalid', async () => {
     const kpiWidget = {
       ...widget, widget_id: 'kpi-2', title: 'Revenue', chart_type: 'metric',
