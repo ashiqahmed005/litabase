@@ -17,7 +17,7 @@ const PREVIEW_ROW_LIMIT = 100;
 const PREVIEW_TIMEOUT_MS = 10_000;
 
 async function list(req, res) {
-  res.json(await connRepo.findAll(req.user));
+  res.json(await connRepo.findAll(req.user, req.query?.project_id));
 }
 
 async function create(req, res) {

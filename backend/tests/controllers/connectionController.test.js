@@ -32,6 +32,16 @@ describe('list()', () => {
     connRepo.findAll.mockResolvedValue([conn]);
     const res = makeRes();
     await ctrl.list({}, res);
+    expect(connRepo.findAll).toHaveBeenCalledWith(undefined, undefined);
+    expect(res.json).toHaveBeenCalledWith([conn]);
+  });
+
+  it('passes the requested project scope to the repository', async () => {
+    connRepo.findAll.mockResolvedValue([conn]);
+    const res = makeRes();
+    const projectId = '75686df8-6d3e-446d-93b0-c49f4f80dd46';
+    await ctrl.list({ user: adminUser, query: { project_id: projectId } }, res);
+    expect(connRepo.findAll).toHaveBeenCalledWith(adminUser, projectId);
     expect(res.json).toHaveBeenCalledWith([conn]);
   });
 });

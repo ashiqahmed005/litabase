@@ -35,6 +35,13 @@ async function verify(port, password, cert) {
     execFileSync(process.execPath, [path.join(__dirname, 'upgrade-check.js')], {
       env: { ...process.env, DATABASE_URL: legacyUrl.href }, stdio: 'inherit',
     });
+    await db.query('CREATE DATABASE project_migration');
+    const projectMigrationUrl = new URL(process.env.DATABASE_URL);
+    projectMigrationUrl.pathname = '/project_migration';
+    execFileSync(process.execPath, [path.join(__dirname, 'project-upgrade-check.js')], {
+      env: { ...process.env, DATABASE_URL: projectMigrationUrl.href,
+        EMBED_ALLOWED_ORIGINS: 'https://parent.example' }, stdio: 'inherit',
+    });
     await api('get', 'health').expect(200);
     const claims = await Promise.all(['one@example.org', 'two@example.org']
       .map(email => register(email, process.env.BOOTSTRAP_TOKEN)));
@@ -302,6 +309,182 @@ async function verify(port, password, cert) {
     await adhoc(editor).expect(403);
     await api('get', 'dashboards/' + dash, editor).expect(404);
 
+    // LITA-316: persistent project ownership and authorization.
+    const viewerUser = (await api('get', 'auth/me', viewer).expect(200)).body;
+    await api('post', 'projects', editor).send({ name: 'Denied' }).expect(403);
+    await api('post', 'projects', viewer).send({ name: 'Denied' }).expect(403);
+    const projectA = (await api('post', 'projects', admin).send({ name: 'Shared' }).expect(201)).body;
+    const projectB = (await api('post', 'projects', admin).send({ name: 'Shared' }).expect(201)).body;
+    assert.notEqual(projectA.id, projectB.id);
+    assert.equal((await api('get', 'projects', editor).expect(200)).body.length, 0);
+    await api('get', 'projects/' + projectA.id, editor).expect(404);
+    const projectQueryPayload = {
+      connection_id, name: 'Shared', sql_text: 'SELECT 1 AS n', project_id: projectA.id,
+    };
+    await api('post', 'dashboards', editor)
+      .send({ name: 'Sales', project_id: projectA.id }).expect(403);
+    await api('post', 'queries', editor).send(projectQueryPayload).expect(403);
+
+    await api('put', 'projects/' + projectA.id + '/members/' + editorUser.id, admin)
+      .send({ role: 'author' }).expect(200);
+    await api('put', 'projects/' + projectA.id + '/members/' + viewerUser.id, admin)
+      .send({ role: 'reader' }).expect(200);
+    await api('put', 'projects/' + projectA.id + '/members/' + viewerUser.id, admin)
+      .send({ role: 'author' }).expect(400);
+    await api('put', 'projects/' + projectA.id + '/members/' + adminUser.id, admin)
+      .send({ role: 'reader' }).expect(400);
+    assert.equal((await api('get', 'projects', editor).expect(200)).body
+      .some(p => p.id === projectA.id && p.member_role === 'author'), true);
+    assert.equal((await api('get', 'projects', viewer).expect(200)).body
+      .some(p => p.id === projectA.id && p.member_role === 'reader'), true);
+    await api('get', 'projects/' + projectB.id, editor).expect(404);
+
+    const projectDash = (await api('post', 'dashboards', editor)
+      .send({ name: 'Sales', project_id: projectA.id }).expect(201)).body;
+    assert.equal(projectDash.project_id, projectA.id);
+    await api('post', 'dashboards', editor)
+      .send({ name: 'Sales', project_id: projectB.id }).expect(403);
+    await api('post', 'dashboards', editor)
+      .send({ name: 'Sales', project_id: '99999999-9999-4999-8999-999999999999' }).expect(404);
+    await api('get', 'dashboards/' + projectDash.id, viewer).expect(404);
+    assert.equal((await api('get', 'dashboards', viewer).expect(200)).body
+      .some(d => d.id === projectDash.id), false);
+    await api('get', 'dashboards/' + projectDash.id, editor).expect(200);
+
+    await api('put', 'projects/' + projectA.id + '/sources/' + connection_id + '/grants/' + editorUser.id, admin)
+      .expect(404);
+    await api('put', 'projects/' + projectA.id + '/sources/' + connection_id, admin).expect(204);
+    await api('post', 'queries/run', editor)
+      .send({ connection_id, sql: 'SELECT 42', project_id: projectA.id }).expect(403);
+    await api('get', 'connections/' + connection_id + '/tables?project_id=' + projectA.id, editor).expect(403);
+    assert.equal((await api('get', 'connections?project_id=' + projectA.id, editor).expect(200)).body.length, 0);
+    await api('post', 'queries', editor).send(projectQueryPayload).expect(403);
+    await grant('editor', 'connection', connection_id, true);
+    await api('post', 'queries', editor).send(projectQueryPayload).expect(403);
+    await api('post', 'queries', admin).send(projectQueryPayload).expect(403);
+    await api('post', 'queries/run', editor)
+      .send({ connection_id, sql: 'SELECT 42', project_id: projectA.id }).expect(403);
+    await api('post', 'queries/run', admin)
+      .send({ connection_id, sql: 'SELECT 42', project_id: projectA.id }).expect(403);
+    await api('put', 'projects/' + projectA.id + '/sources/' + connection_id + '/grants/' + editorUser.id, admin)
+      .expect(204);
+    assert.equal((await api('get', 'connections?project_id=' + projectA.id, editor).expect(200)).body
+      .some(c => c.id === connection_id), true);
+    await api('get', 'connections/' + connection_id + '/tables?project_id=' + projectA.id, editor).expect(200);
+    await db.query('CREATE TABLE project_source_fixture(id integer)');
+    await db.query('INSERT INTO project_source_fixture VALUES (1)');
+    await db.query('GRANT SELECT ON project_source_fixture TO reader');
+    try {
+      const preview = await api('post', 'connections/' + connection_id + '/preview', editor)
+        .send({ schema: 'public', table: 'project_source_fixture', project_id: projectA.id }).expect(200);
+      assert.deepEqual(preview.body.rows, [[1]]);
+    } finally {
+      await db.query('DROP TABLE project_source_fixture');
+    }
+    await api('post', 'queries/run', editor)
+      .send({ connection_id, sql: 'SELECT 42', project_id: projectA.id }).expect(200);
+    await api('post', 'queries/run', editor)
+      .send({ connection_id, sql: 'SELECT 42', project_id: projectB.id }).expect(403);
+    const projectQuery = (await api('post', 'queries', editor).send(projectQueryPayload).expect(201)).body;
+    assert.equal(projectQuery.project_id, projectA.id);
+    assert.equal((await api('get', 'connections?project_id=' + projectA.id, admin).expect(200)).body.length, 0);
+    await api('post', 'queries/run', admin)
+      .send({ connection_id, sql: 'SELECT 42', project_id: projectA.id }).expect(403);
+    await api('put', 'projects/' + projectA.id + '/sources/' + connection_id + '/grants/' + adminUser.id, admin)
+      .expect(204);
+    const adminProjectQuery = (await api('post', 'queries', admin)
+      .send({ ...projectQueryPayload, name: 'Admin Shared' }).expect(201)).body;
+    await adhoc(admin).expect(403);
+    await grant('editor', 'connection', connection_id, false);
+    await api('get', 'queries/' + projectQuery.id, editor).expect(200);
+    await api('get', 'queries/' + q.body.id, editor).expect(403);
+    await adhoc(editor).expect(403);
+    await api('get', 'connections/' + connection_id + '/tables', editor).expect(403);
+    await api('get', 'connections/' + connection_id + '/tables?project_id=' + projectA.id, editor).expect(200);
+    await api('post', 'queries/run', admin)
+      .send({ connection_id, sql: 'SELECT 42', project_id: projectA.id }).expect(200);
+    await api('get', 'connections/' + connection_id + '/tables?project_id=' + projectA.id, viewer).expect(403);
+    await api('post', 'queries/run', viewer)
+      .send({ connection_id, sql: 'SELECT 42', project_id: projectA.id }).expect(403);
+    const projectModel = (await api('post', 'models', editor).send({
+      name: 'Shared', sql_text: 'SELECT 1', connection_id, project_id: projectA.id,
+    }).expect(201)).body;
+    assert.equal(projectModel.project_id, projectA.id);
+    assert.equal((await api('get', 'models', editor).expect(200)).body
+      .some(m => m.id === projectModel.id), true);
+
+    const projectWidget = (await api('post', 'dashboards/' + projectDash.id + '/widgets', editor)
+      .send({ query_id: projectQuery.id }).expect(201)).body;
+    await api('put', 'projects/' + projectB.id + '/sources/' + connection_id, admin).expect(204);
+    await api('put', 'projects/' + projectB.id + '/sources/' + connection_id + '/grants/' + adminUser.id, admin)
+      .expect(204);
+    const projectBQuery = (await api('post', 'queries', admin)
+      .send({ ...projectQueryPayload, name: 'Shared', project_id: projectB.id }).expect(201)).body;
+    const projectBDash = (await api('post', 'dashboards', admin)
+      .send({ name: 'Sales', project_id: projectB.id }).expect(201)).body;
+    assert.notEqual(projectBDash.id, projectDash.id);
+    await api('get', 'dashboards/' + projectBDash.id, admin).expect(200);
+    await api('get', 'dashboards/' + projectBDash.id, editor).expect(404);
+    await api('post', 'dashboards/' + projectDash.id + '/widgets', admin)
+      .send({ query_id: projectBQuery.id }).expect(403);
+    const legacyDash = (await api('post', 'dashboards', admin)
+      .send({ name: 'Legacy Target' }).expect(201)).body;
+    await api('post', 'dashboards/' + legacyDash.id + '/widgets', admin)
+      .send({ query_id: projectQuery.id }).expect(403);
+    await api('post', 'dashboards/' + projectDash.id + '/widgets', editor)
+      .send({ query_id: q.body.id }).expect(403);
+    await assert.rejects(
+      db.query('INSERT INTO widgets(dashboard_id,query_id) VALUES($1,$2)', [projectDash.id, projectBQuery.id]),
+      /Widget query must belong to the dashboard project/
+    );
+    assert.deepEqual((await api('get',
+      'dashboards/' + projectDash.id + '/widgets/' + projectWidget.id + '/revisions', admin).expect(200)).body, []);
+    await api('delete', 'projects/' + projectA.id, admin).expect(409);
+
+    await api('put', 'projects/' + projectA.id + '/members/' + editorUser.id, admin)
+      .send({ role: 'reader' }).expect(200);
+    assert.equal((await db.query(
+      'SELECT count(*) FROM project_source_grants WHERE project_id=$1 AND user_id=$2',
+      [projectA.id, editorUser.id])).rows[0].count, '0');
+    await api('get', 'queries/' + projectQuery.id, editor).expect(403);
+    await api('get', 'dashboards/' + projectDash.id, editor).expect(404);
+    assert.equal((await api('get', 'connections?project_id=' + projectA.id, editor).expect(200)).body.length, 0);
+    await api('get', 'connections/' + connection_id + '/tables?project_id=' + projectA.id, editor).expect(403);
+    await api('post', 'queries/run', editor)
+      .send({ connection_id, sql: 'SELECT 42', project_id: projectA.id }).expect(403);
+    await api('put', 'projects/' + projectA.id + '/members/' + editorUser.id, admin)
+      .send({ role: 'author' }).expect(200);
+    await api('get', 'queries/' + projectQuery.id, editor).expect(403);
+    await api('put', 'projects/' + projectA.id + '/sources/' + connection_id + '/grants/' + editorUser.id, admin)
+      .expect(204);
+    await api('get', 'queries/' + projectQuery.id, editor).expect(200);
+    await api('get', 'connections/' + connection_id + '/tables?project_id=' + projectA.id, editor).expect(200);
+
+    await api('delete', 'projects/' + projectA.id + '/members/' + editorUser.id, admin).expect(200);
+    assert.equal((await db.query(
+      'SELECT count(*) FROM project_source_grants WHERE project_id=$1 AND user_id=$2',
+      [projectA.id, editorUser.id])).rows[0].count, '0');
+    await api('put', 'projects/' + projectA.id + '/members/' + editorUser.id, admin)
+      .send({ role: 'author' }).expect(200);
+    await api('get', 'queries/' + projectQuery.id, editor).expect(403);
+    await api('put', 'projects/' + projectA.id + '/sources/' + connection_id + '/grants/' + editorUser.id, admin)
+      .expect(204);
+    await api('get', 'queries/' + projectQuery.id, editor).expect(200);
+    assert.equal((await api('get', 'queries', editor).expect(200)).body
+      .some(row => row.id === adminProjectQuery.id), true);
+    await api('get', 'queries/' + adminProjectQuery.id, editor).expect(200);
+    await api('delete', 'projects/' + projectA.id + '/sources/' + connection_id + '/grants/' + editorUser.id, admin)
+      .expect(204);
+    await api('get', 'queries/' + projectQuery.id, editor).expect(403);
+    await api('get', 'dashboards/' + projectDash.id, editor).expect(404);
+    await api('get', 'connections/' + connection_id + '/tables?project_id=' + projectA.id, editor).expect(403);
+    await api('post', 'queries/run', editor)
+      .send({ connection_id, sql: 'SELECT 42', project_id: projectA.id }).expect(403);
+
+    const emptyProject = (await api('post', 'projects', admin).send({ name: 'Empty' }).expect(201)).body;
+    await api('delete', 'projects/' + emptyProject.id, admin).expect(200);
+    await api('get', 'projects/' + emptyProject.id, admin).expect(404);
+
     await api('get', 'admin', viewer).expect(403);
     await api('get', 'admin', editor).expect(403);
     const roster = (await api('get', 'admin', admin).expect(200)).body;
@@ -327,6 +510,8 @@ async function verify(port, password, cert) {
     await grant('viewer','dashboard',dash,true);
     await updateUser({action:'role',role:'editor'});
     await api('get','auth/me',renewed).expect(401);
+    assert.equal((await db.query('SELECT count(*) FROM project_members WHERE user_id=$1',[member.id])).rows[0].count,'0');
+    assert.equal((await db.query('SELECT count(*) FROM project_source_grants WHERE user_id=$1',[member.id])).rows[0].count,'0');
     assert.equal((await api('get','admin',admin).expect(200)).body.grants.length,0);
     const changed = (await login().expect(200)).body;
     assert.equal(changed.user.role,'editor');

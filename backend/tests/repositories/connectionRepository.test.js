@@ -13,6 +13,18 @@ describe('findAll()', () => {
     expect(db.query).toHaveBeenCalledWith(expect.stringContaining('SELECT'), []);
     expect(result).toEqual([conn]);
   });
+
+  it('lists only explicitly granted project sources when given a project context', async () => {
+    db.query.mockResolvedValue({ rows: [conn] });
+    const projectId = '75686df8-6d3e-446d-93b0-c49f4f80dd46';
+    const result = await repo.findAll({ id: 'u1', role: 'editor' }, projectId);
+    const [sql, params] = db.query.mock.calls[0];
+    expect(sql).toContain('project_source_grants');
+    expect(sql).toContain('project_sources');
+    expect(sql).not.toContain('connection_grants');
+    expect(params).toEqual([projectId, 'u1']);
+    expect(result).toEqual([conn]);
+  });
 });
 
 describe('findById()', () => {

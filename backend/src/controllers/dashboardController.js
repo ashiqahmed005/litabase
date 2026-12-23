@@ -1,4 +1,5 @@
 const dashRepo = require('../repositories/dashboardRepository');
+const projectRepo = require('../repositories/projectRepository');
 const { ValidationError, NotFoundError } = require('../errors/AppError');
 
 function validateWidgetDefinition(widget) {
@@ -40,10 +41,13 @@ async function findOne(req, res) {
 }
 
 async function create(req, res) {
-  const { name, description } = req.body;
+  const { name, description, project_id } = req.body;
   if (!name) throw new ValidationError('name is required');
+  if (project_id) await projectRepo.assertCanCreateInProject(project_id, req.user);
 
-  const dashboard = await dashRepo.create({ name, description, createdBy: req.user.id });
+  const dashboard = await dashRepo.create({
+    name, description, createdBy: req.user.id, ...(project_id ? { projectId: project_id } : {}),
+  });
   res.status(201).json(dashboard);
 }
 
@@ -64,8 +68,12 @@ async function remove(req, res) {
 
 async function addWidget(req, res) {
   validateWidgetDefinition(req.body);
-  const widget = await dashRepo.editDashboard(req.params.id, req.user,
-    client => dashRepo.addWidget(req.params.id, req.body, client));
+  const widget = await dashRepo.editDashboard(req.params.id, req.user, async client => {
+    if (req.body.query_id) {
+      await dashRepo.assertWidgetQuery(req.params.id, req.body.query_id, req.user, client);
+    }
+    return dashRepo.addWidget(req.params.id, req.body, client);
+  });
   res.status(201).json(widget);
 }
 
@@ -100,6 +108,9 @@ async function updateWidget(req, res) {
       chart_config: config,
     };
     validateWidgetDefinition(merged);
+    if (Object.prototype.hasOwnProperty.call(data, 'query_id') && data.query_id) {
+      await dashRepo.assertWidgetQuery(req.params.id, data.query_id, req.user, client);
+    }
     return dashRepo.updateWidget(req.params.id, req.params.widgetId, data, client);
   });
   if (!widget) throw new NotFoundError('Widget not found');

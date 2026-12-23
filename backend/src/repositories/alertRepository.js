@@ -10,7 +10,9 @@ const alertSummary = `SELECT a.id, a.name, a.query_id, a.revision_id, a.column_n
 
 async function findAll(user) {
   const { rows } = await db.query(
-    `${alertSummary} ${user.role === 'admin' ? '' : 'WHERE a.created_by=$1'} ORDER BY a.created_at DESC`,
+    `${alertSummary} ${user.role === 'admin'
+      ? 'WHERE q.project_id IS NULL'
+      : 'WHERE a.created_by=$1 AND q.project_id IS NULL'} ORDER BY a.created_at DESC`,
     user.role === 'admin' ? [] : [user.id]
   );
   return rows;
@@ -18,7 +20,7 @@ async function findAll(user) {
 
 async function findById(id, user) {
   const { rows } = await db.query(
-    `${alertSummary} WHERE a.id=$1 AND ($3 OR a.created_by=$2)`,
+    `${alertSummary} WHERE a.id=$1 AND q.project_id IS NULL AND ($3 OR a.created_by=$2)`,
     [id, user.id, user.role === 'admin']
   );
   return rows[0] ?? null;
@@ -29,7 +31,7 @@ async function create({ name, queryId, columnName, operator, threshold, cronExpr
     `INSERT INTO threshold_alerts(name,query_id,revision_id,column_name,operator,threshold,cron_expression,created_by,is_active)
      SELECT $1,$2,r.id,$3,$4,$5,$6,$7,$9
      FROM query_revisions r JOIN queries q ON q.id=r.query_id
-     WHERE r.query_id=$2
+     WHERE r.query_id=$2 AND q.project_id IS NULL
        AND r.revision=(SELECT MAX(latest.revision) FROM query_revisions latest WHERE latest.query_id=$2)
        AND EXISTS (SELECT 1 FROM connection_grants g WHERE g.user_id=$7 AND g.connection_id=r.connection_id)
        AND (q.created_by=$7 OR $8)
@@ -50,6 +52,8 @@ async function update(id, { userId, admin, name, columnName, operator, threshold
          run_claim_token=NULL, run_claimed_until=NULL,
          updated_at=NOW()
      WHERE id=$1 AND ($2 OR created_by=$9)
+       AND EXISTS (SELECT 1 FROM queries q
+         WHERE q.id=threshold_alerts.query_id AND q.project_id IS NULL)
      RETURNING id`, [id, admin, name, columnName, operator, threshold, cronExpression, isActive, userId]
   );
   return rows[0] ?? null;
@@ -57,7 +61,10 @@ async function update(id, { userId, admin, name, columnName, operator, threshold
 
 async function remove(id, userId, admin) {
   const { rowCount } = await db.query(
-    'DELETE FROM threshold_alerts WHERE id=$1 AND ($3 OR created_by=$2)', [id, userId, admin]
+    `DELETE FROM threshold_alerts WHERE id=$1 AND ($3 OR created_by=$2)
+       AND EXISTS (SELECT 1 FROM queries q
+         WHERE q.id=threshold_alerts.query_id AND q.project_id IS NULL)`,
+    [id, userId, admin]
   );
   return rowCount > 0;
 }
@@ -77,6 +84,7 @@ async function findByIdForExecution(id) {
      JOIN query_revisions r ON r.id=a.revision_id AND r.query_id=a.query_id
      JOIN connections c ON c.id=r.connection_id
      WHERE a.id=$1 AND a.is_active AND NOT u.suspended
+       AND q.project_id IS NULL
        AND u.role IN ('admin','editor')
        AND (q.created_by=a.created_by OR u.role='admin')
        AND EXISTS (SELECT 1 FROM connection_grants g
@@ -110,6 +118,7 @@ async function canDeliver(alert, runToken) {
      JOIN query_revisions r ON r.id=a.revision_id AND r.query_id=a.query_id
      JOIN connections c ON c.id=r.connection_id
      WHERE a.id=$1 AND a.is_active AND a.updated_at::text=$2 AND a.revision_id=$3
+       AND q.project_id IS NULL
        AND a.run_claim_token=$5 AND a.run_claimed_until > NOW()
        AND c.xmin::text=$4 AND NOT u.suspended AND u.role IN ('admin','editor')
        AND (q.created_by=a.created_by OR u.role='admin')

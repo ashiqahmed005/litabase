@@ -4,7 +4,7 @@ const queryRepo = require('../repositories/queryRepository');
 const connRepo  = require('../repositories/connectionRepository');
 const { runQuery } = require('../services/queryRunner');
 const queryResultCache = require('../services/queryResultCache');
-const { AppError, ValidationError, NotFoundError } = require('../errors/AppError');
+const { AppError, ValidationError, NotFoundError, ForbiddenError } = require('../errors/AppError');
 const adminRepo = require('../repositories/adminRepository');
 const {
   validateDashboardFilters,
@@ -98,12 +98,16 @@ async function runAdHoc(req, res) {
 }
 
 async function create(req, res) {
-  const { name, description, sql_text, connection_id } = req.body;
+  const { name, description, sql_text, connection_id, project_id } = req.body;
   if (!name || !sql_text || !connection_id) {
     throw new ValidationError('name, sql_text, and connection_id are required');
   }
 
-  const query = await queryRepo.create({ name, description, sql_text, connection_id, createdBy: req.user.id });
+  const query = await queryRepo.create({
+    name, description, sql_text, connection_id, createdBy: req.user.id,
+    ...(project_id ? { projectId: project_id } : {}),
+  });
+  if (!query) throw new ForbiddenError();
   res.status(201).json(query);
 }
 

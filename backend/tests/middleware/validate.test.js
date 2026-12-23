@@ -1,4 +1,4 @@
-const { validate } = require('../../src/middleware/validate');
+const { validate, validateProjectContext } = require('../../src/middleware/validate');
 const Joi = require('joi');
 const { ValidationError } = require('../../src/errors/AppError');
 
@@ -40,5 +40,31 @@ describe('validate() middleware', () => {
     const { req, next } = run({ name: 'abc', type: 'a', evil: 'inject' });
     expect(next).toHaveBeenCalledWith();
     expect(req.body).toEqual({ name: 'abc', type: 'a' });
+  });
+});
+
+describe('validateProjectContext() middleware', () => {
+  const projectId = '75686df8-6d3e-446d-93b0-c49f4f80dd46';
+
+  it('leaves requests without a project context unchanged', () => {
+    const next = jest.fn();
+    const req = { query: { table: 'orders' } };
+    validateProjectContext(req, {}, next);
+    expect(next).toHaveBeenCalledWith();
+    expect(req.query).toEqual({ table: 'orders' });
+  });
+
+  it('normalizes a valid project_id query parameter', () => {
+    const next = jest.fn();
+    const req = { query: { project_id: projectId.toUpperCase(), table: 'orders' } };
+    validateProjectContext(req, {}, next);
+    expect(next).toHaveBeenCalledWith();
+    expect(req.query).toEqual({ project_id: projectId, table: 'orders' });
+  });
+
+  it('returns a 400 ValidationError for an invalid project_id', () => {
+    const next = jest.fn();
+    validateProjectContext({ query: { project_id: 'not-a-uuid' } }, {}, next);
+    expect(next.mock.calls[0][0]).toBeInstanceOf(ValidationError);
   });
 });

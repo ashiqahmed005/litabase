@@ -1,5 +1,6 @@
 jest.mock('../../src/repositories/userRepository');
 jest.mock('../../src/repositories/connectionRepository');
+jest.mock('../../src/repositories/projectRepository');
 jest.mock('../../src/repositories/adminRepository');
 jest.mock('../../src/services/queryRunner');
 jest.mock('../../src/services/crypto');
@@ -8,7 +9,9 @@ jest.mock('../../src/db');
 const users = require('../../src/repositories/userRepository');
 const db = require('../../src/db');
 const connRepo = require('../../src/repositories/connectionRepository');
+const projectRepo = require('../../src/repositories/projectRepository');
 const adminRepo = require('../../src/repositories/adminRepository');
+const { ForbiddenError } = require('../../src/errors/AppError');
 const { runQuery, listColumns, quoteIdentifier } = require('../../src/services/queryRunner');
 const request = require('supertest');
 const jwt = require('jsonwebtoken');
@@ -36,6 +39,7 @@ beforeEach(() => {
     [viewerId]: { id: viewerId, role: 'viewer', session_version: 0 },
   })[id]);
   connRepo.findById.mockResolvedValue(connection);
+  projectRepo.assertCanUseProjectSource.mockResolvedValue();
   adminRepo.recordEvent.mockResolvedValue();
   quoteIdentifier.mockImplementation(identifier => `"${identifier}"`);
   listColumns.mockResolvedValue([
@@ -53,6 +57,48 @@ it('refuses table previews for viewers before touching the source', async () => 
   expect(listColumns).not.toHaveBeenCalled();
   expect(runQuery).not.toHaveBeenCalled();
   expect(adminRepo.recordEvent).not.toHaveBeenCalled();
+});
+
+it('authorizes previews through explicit project source access instead of legacy grants', async () => {
+  const projectId = '123e4567-e89b-42d3-a456-426614174001';
+  db.query.mockResolvedValue({ rows: [] });
+  projectRepo.assertCanUseProjectSource.mockResolvedValueOnce();
+  await request(app).post(`/api/connections/${connectionId}/preview`)
+    .set('Authorization', 'Bearer ' + tokenFor(editorId))
+    .send({ schema: 'public', table: 'orders', project_id: projectId })
+    .expect(200);
+  expect(projectRepo.assertCanUseProjectSource).toHaveBeenCalledWith(
+    projectId, connectionId, expect.objectContaining({ id: editorId })
+  );
+
+  await request(app).post(`/api/connections/${connectionId}/preview`)
+    .set('Authorization', 'Bearer ' + tokenFor(editorId))
+    .send({ schema: 'public', table: 'orders' })
+    .expect(403);
+
+  projectRepo.assertCanUseProjectSource.mockRejectedValueOnce(new ForbiddenError());
+  await request(app).post(`/api/connections/${connectionId}/preview`)
+    .set('Authorization', 'Bearer ' + tokenFor(editorId))
+    .send({ schema: 'public', table: 'orders', project_id: projectId })
+    .expect(403);
+});
+
+it('lists only project-authorized connections when project_id is supplied', async () => {
+  const projectId = '123e4567-e89b-42d3-a456-426614174001';
+  connRepo.findAll.mockResolvedValue([connection]);
+  const response = await request(app)
+    .get(`/api/connections?project_id=${projectId}`)
+    .set('Authorization', 'Bearer ' + tokenFor(editorId))
+    .expect(200);
+  expect(response.body).toEqual([connection]);
+  expect(connRepo.findAll).toHaveBeenCalledWith(
+    expect.objectContaining({ id: editorId }), projectId
+  );
+
+  await request(app)
+    .get('/api/connections?project_id=nope')
+    .set('Authorization', 'Bearer ' + tokenFor(editorId))
+    .expect(400);
 });
 
 it('returns a bounded table preview to an authorized editor and audits it', async () => {

@@ -6,12 +6,15 @@ const dashboards = require('../repositories/dashboardRepository');
 const { NotFoundError } = require('../errors/AppError');
 
 async function list(req, res) {
-  if (!await dashboards.findById(req.params.id)) throw new NotFoundError('Dashboard not found');
+  const dashboard = await dashboards.findById(req.params.id);
+  if (!dashboard || dashboard.project_id) throw new NotFoundError('Dashboard not found');
   const rows = await grants.listForDashboard(req.params.id);
   res.set('Cache-Control', 'no-store').json(rows);
 }
 
 async function create(req, res) {
+  const dashboard = await dashboards.findById(req.params.id);
+  if (!dashboard || dashboard.project_id) throw new NotFoundError('Dashboard not found');
   const parentOrigin = embedConfig.normalizeAllowedOrigin(req.body.parent_origin);
   const ttl = embedConfig.validateTtl(req.body.expires_in_seconds);
   const id = crypto.randomUUID();
@@ -30,6 +33,7 @@ async function create(req, res) {
       expiresAt,
     })
   );
+  if (!row) throw new NotFoundError('Dashboard not found');
   res.status(201).set('Cache-Control', 'no-store').json({ ...row, token });
 }
 

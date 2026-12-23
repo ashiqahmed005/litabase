@@ -33,9 +33,19 @@ async function check() {
     const pinned = await id('SELECT revision_id AS id FROM widgets');
     assert.ok(pinned);
     assert.equal((await db.query('SELECT * FROM query_revisions')).rowCount, 1);
-    assert.equal((await db.query('SELECT * FROM litabase_migrations')).rowCount, 11);
+    assert.equal((await db.query('SELECT * FROM litabase_migrations')).rowCount, 12);
     assert.equal((await db.query("SELECT to_regclass('threshold_alerts') AS alerts")).rows[0].alerts, 'threshold_alerts');
     assert.equal((await db.query("SELECT to_regclass('data_models') AS models")).rows[0].models, 'data_models');
+    assert.equal((await db.query("SELECT to_regclass('projects') AS projects")).rows[0].projects, 'projects');
+    assert.equal((await db.query("SELECT to_regclass('project_members') AS members")).rows[0].members, 'project_members');
+    assert.equal((await db.query("SELECT to_regclass('project_sources') AS sources")).rows[0].sources, 'project_sources');
+    assert.equal((await db.query("SELECT to_regclass('project_source_grants') AS grants")).rows[0].grants, 'project_source_grants');
+    assert.equal((await db.query('SELECT count(*) FROM projects')).rows[0].count, '0');
+    assert.equal((await db.query('SELECT count(*) FROM project_members')).rows[0].count, '0');
+    assert.equal((await db.query('SELECT count(*) FROM project_source_grants')).rows[0].count, '0');
+    assert.equal((await db.query('SELECT count(*) FROM dashboards WHERE project_id IS NOT NULL')).rows[0].count, '0');
+    assert.equal((await db.query('SELECT count(*) FROM queries WHERE project_id IS NOT NULL')).rows[0].count, '0');
+    assert.equal((await db.query('SELECT count(*) FROM data_models WHERE project_id IS NOT NULL')).rows[0].count, '0');
 
     async function login(role) {
       const result = await request(app).post('/api/auth/login')
@@ -67,9 +77,9 @@ async function check() {
     await db.query("INSERT INTO admin_events(actor,action,target,detail) VALUES (NULL,'query.run.scheduled','test-schedule','{}')");
     await db.query("DELETE FROM admin_events WHERE actor IS NULL AND action='query.run.scheduled' AND target='test-schedule'");
     // A previous release cannot run against a newer metadata history.
-    await db.query("INSERT INTO litabase_migrations(version,filename,checksum) VALUES (12,'future.sql','test')");
+    await db.query("INSERT INTO litabase_migrations(version,filename,checksum) VALUES (13,'future.sql','test')");
     await assert.rejects(db.migrate(), /newer than this release/);
-    await db.query('DELETE FROM litabase_migrations WHERE version=12');
+    await db.query('DELETE FROM litabase_migrations WHERE version=13');
     await db.migrate();
     await db.query("UPDATE litabase_migrations SET checksum='changed'");
     await assert.rejects(db.migrate(), /Migration history mismatch/);

@@ -65,22 +65,54 @@ the relevant resource grant where applicable.
 | POST | `/api/dashboards/:id/embed-grants` | Admin | Create a revocable, expiring read-only dashboard capability |
 | DELETE | `/api/dashboards/:id/embed-grants/:grantId` | Admin | Disable a dashboard embed capability immediately |
 
+### Projects
+
+Projects organize new saved work inside one installation. Existing resources
+remain in the legacy scope (`project_id` unset) under their current access
+checks. Project routes require an authenticated account; mutation endpoints
+require an administrator.
+
+| Method | Path | Access | Purpose |
+|---|---|---|---|
+| GET | `/api/projects` | Any | List all projects for an administrator or joined projects for a member |
+| POST | `/api/projects` | Admin | Create a project |
+| GET | `/api/projects/:id` | Admin/Joined member | Read a project |
+| PUT | `/api/projects/:id` | Admin | Rename a project |
+| DELETE | `/api/projects/:id` | Admin | Delete an empty project |
+| GET | `/api/projects/:id/members` | Admin | List project members |
+| PUT | `/api/projects/:id/members/:userId` | Admin | Set a member as `author` (installation editor) or `reader` |
+| DELETE | `/api/projects/:id/members/:userId` | Admin | Remove a member and their project source grants |
+| GET | `/api/projects/:id/sources` | Admin | List linked sources and explicit source grants |
+| PUT | `/api/projects/:id/sources/:connectionId` | Admin | Link a connection to the project |
+| DELETE | `/api/projects/:id/sources/:connectionId` | Admin | Unlink a connection from the project |
+| PUT | `/api/projects/:id/sources/:connectionId/grants/:userId` | Admin | Grant a project author or administrator source access in this project |
+| DELETE | `/api/projects/:id/sources/:connectionId/grants/:userId` | Admin | Revoke the project source grant |
+
+`POST /api/queries`, `POST /api/models`, and `POST /api/dashboards` accept an
+optional `project_id` to create project-owned work. Their update endpoints do
+not move resources between projects. A project query or model requires an
+explicit project source grant in addition to the project source link; legacy
+installation connection grants never imply project access and project grants
+never create legacy connection grants. Project dashboards and saved
+definitions are not exposed through legacy shares, embed grants, schedules, or
+alerts. Project publication and delivery support is not part of this release.
+
 ### Connections and query execution
 
 | Method | Path | Access | Purpose |
 |---|---|---|---|
-| GET | `/api/connections` | Admin/Editor | List connections available to the user |
+| GET | `/api/connections` | Admin/Editor | List connections available to the user; `?project_id=` lists explicit project sources |
 | POST | `/api/connections` | Admin | Create a connection |
-| POST | `/api/connections/:id/test` | Admin/Editor | Test an authorized connection |
-| GET | `/api/connections/:id/tables` | Admin/Editor | List source tables |
-| GET | `/api/connections/:id/columns?table=...&schema=...` | Admin/Editor | List columns for a table |
-| GET | `/api/connections/:id/schema` | Admin/Editor | Read source schema metadata (respects the connection hide-list) |
-| POST | `/api/connections/:id/preview` | Admin/Editor | Preview at most 100 rows of a visible table; audited as `table.preview` |
+| POST | `/api/connections/:id/test` | Admin/Editor | Test an authorized connection (optional `?project_id=` context) |
+| GET | `/api/connections/:id/tables` | Admin/Editor | List source tables (optional `?project_id=` context) |
+| GET | `/api/connections/:id/columns?table=...&schema=...` | Admin/Editor | List columns for a table (optional `project_id` query parameter) |
+| GET | `/api/connections/:id/schema` | Admin/Editor | Read source schema metadata (respects the connection hide-list; optional `?project_id=` context) |
+| POST | `/api/connections/:id/preview` | Admin/Editor | Preview at most 100 rows of a visible table; audited as `table.preview` (optional `project_id` body field) |
 | GET | `/api/connections/:id/visibility` | Admin | Read the hidden table and column hide-list and its version |
 | PUT | `/api/connections/:id/visibility` | Admin | Replace the hidden table and column hide-list using its current version (stale writes return `409`) |
 | PUT | `/api/connections/:id` | Admin | Update a connection |
 | DELETE | `/api/connections/:id` | Admin | Delete a connection with no dependent saved queries or models |
-| POST | `/api/queries/run` | Admin/Editor | Run ad-hoc SQL on an authorized connection |
+| POST | `/api/queries/run` | Admin/Editor | Run ad-hoc SQL on an authorized connection (optional `project_id` body field) |
 | GET | `/api/queries/history` | Any | Read the current user's latest 50 run outcomes (metadata only) |
 | GET | `/api/queries` | Admin/Editor | List saved queries |
 | GET | `/api/queries/:id` | Admin/Editor | Read an authorized saved query |
@@ -93,6 +125,14 @@ the relevant resource grant where applicable.
 and `version`. Send that `version` with the replacement lists to
 `PUT /api/connections/:id/visibility`. A stale version returns `409` without
 changing the persisted list; reload and retry.
+
+Connection discovery, testing, metadata, preview, and ad-hoc SQL accept an
+optional project context: `project_id` as a query parameter for `GET
+/api/connections`, `POST /api/connections/:id/test`, and the metadata routes,
+or as a JSON body field for `POST /api/connections/:id/preview` and `POST
+/api/queries/run`. With `project_id`, the caller must hold an explicit project
+source grant for that connection and project; installation connection grants
+do not apply. Without it, the legacy connection grant is required.
 
 Example ad-hoc PostgreSQL query with a bound parameter:
 
@@ -258,11 +298,21 @@ corresponding settings are `AUTH_RATE_LIMIT_MAX`, `QUERY_RATE_LIMIT_MAX`,
 [environment variable reference](README.md#environment-variable-reference) to
 configure these limits.
 
-## Proposed project access contract
+## Project access contract (LITA-316)
 
-**For review only.** The endpoints above still use installation roles and
-resource grants. This proposal introduces no endpoints or database changes.
-Projects would organize dashboards and saved work inside one installation.
+LITA-316 implements persistent project ownership, membership, linked sources,
+and explicit project source authorization. Existing installations keep their
+IDs, URLs, creators, grants, query revisions, widget pins, schedules, alerts,
+and embed links in the legacy scope (`project_id IS NULL`).
+
+Project readers can discover project metadata but cannot open project drafts
+or use project sources. Project authors can create and edit their own drafts
+when they also hold explicit source access. Administrators manage projects,
+members, and sources, but still require explicit source access to use a
+project connection. Project publication, embedding, and delivery paths are
+planned follow-up work; requests that would expose a project object through
+those legacy paths fail closed. The table and examples below describe the
+full project permission contract and future publication behavior.
 
 ### Permissions
 

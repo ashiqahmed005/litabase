@@ -12,7 +12,7 @@ async function findOne(req, res) {
 }
 
 async function create(req, res) {
-  const { name, description, sql_text, connection_id, fields } = req.body;
+  const { name, description, sql_text, connection_id, fields, project_id } = req.body;
   const model = await modelRepo.create({
     name,
     description,
@@ -20,6 +20,7 @@ async function create(req, res) {
     connection_id,
     fields: fields ?? [],
     createdBy: req.user.id,
+    ...(project_id ? { projectId: project_id } : {}),
   });
   if (!model) throw new ForbiddenError();
   res.status(201).json(model);
