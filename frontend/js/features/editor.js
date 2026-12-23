@@ -28,6 +28,9 @@ let _tableContext = null;
 let _connectionTypes = new Map();
 let _editorEntryPromise = Promise.resolve();
 const _columnCache = new Map();
+const _visibilityEpochs = new Map();
+let _visibilityEpoch = 0;
+let _suggestionRequest = 0;
 const _sqlLanguage = new Compartment();
 let _schemaRequest = 0;
 let _schemaAbortController = null;
@@ -155,6 +158,20 @@ function _clearColumnCache(connectionId = null) {
   }
 }
 
+function _visibilityEpochFor(connectionId) {
+  const key = String(connectionId);
+  return `${_visibilityEpoch}:${_visibilityEpochs.get(key) || 0}`;
+}
+
+function _markVisibilityChanged(connectionId) {
+  if (connectionId == null) {
+    _visibilityEpoch++;
+    return;
+  }
+  const key = String(connectionId);
+  _visibilityEpochs.set(key, (_visibilityEpochs.get(key) || 0) + 1);
+}
+
 async function _loadColumns(connection, table) {
   const key = `${connection.id}:${table.schema || ''}:${table.name}`;
   let pending = _columnCache.get(key);
@@ -168,6 +185,57 @@ async function _loadColumns(connection, table) {
   } catch (error) {
     if (_columnCache.get(key) === pending) _columnCache.delete(key);
     throw error;
+  }
+}
+
+async function _loadCurrentColumns(connection, table, isCurrent = () => true) {
+  while (true) {
+    const epoch = _visibilityEpochFor(connection.id);
+    let columns;
+    try {
+      columns = await _loadColumns(connection, table);
+    } catch (error) {
+      if (!isCurrent()) return null;
+      if (_visibilityEpochFor(connection.id) !== epoch) continue;
+      throw error;
+    }
+    if (!isCurrent()) return null;
+    if (_visibilityEpochFor(connection.id) === epoch) return columns;
+  }
+}
+
+function _columnMetadataResult(columns = []) {
+  const rows = columns.map(column => [
+    column.name,
+    column.data_type || column.normalized_type || '',
+    typeof column.nullable === 'boolean' ? (column.nullable ? 'YES' : 'NO') : '',
+    column.is_primary_key ? 'YES' : 'NO',
+  ]);
+  return {
+    columns: ['name', 'data_type', 'nullable', 'primary_key'],
+    rows,
+    rowCount: rows.length,
+    truncated: false,
+  };
+}
+
+async function _showColumnMetadata(connection, table, context) {
+  const request = _beginEditorOpen();
+  try {
+    const columns = await _loadCurrentColumns(connection, table, () =>
+      request === _editorOpenRequest && _tableContext === context);
+    if (request !== _editorOpenRequest || columns == null || _tableContext !== context) return;
+    _lastResult = _columnMetadataResult(columns);
+    const execTime = document.getElementById('exec-time');
+    if (execTime) execTime.textContent = '';
+    _displayResults(_lastResult);
+  } catch (error) {
+    if (request !== _editorOpenRequest) return;
+    if (error?.status === 404 && _tableContext === context) {
+      _tableContext = null;
+      _renderTableSuggestions();
+    }
+    Toast.error(error.message || 'Unable to load column metadata');
   }
 }
 
@@ -283,23 +351,7 @@ function _tableSuggestions(connection, table, columns = []) {
   const suggestions = [];
   if (previewSql) suggestions.push({ label: 'Preview rows', sql: previewSql });
   suggestions.push({ label: 'Count rows', sql: `SELECT COUNT(*) AS row_count\nFROM ${ref};` });
-
-  if (connection.type === 'postgres') {
-    suggestions.push({
-      label: 'Column metadata',
-      sql: `SELECT column_name, data_type, is_nullable\nFROM information_schema.columns\nWHERE table_schema = '${(table.schema || 'public').replace(/'/g, "''")}'\n  AND table_name = '${String(table.name).replace(/'/g, "''")}'\nORDER BY ordinal_position;`,
-    });
-  } else if (connection.type === 'mysql') {
-    suggestions.push({
-      label: 'Column metadata',
-      sql: `SELECT column_name, data_type, is_nullable\nFROM information_schema.columns\nWHERE table_schema = DATABASE()\n  AND table_name = '${String(table.name).replace(/'/g, "''")}'\nORDER BY ordinal_position;`,
-    });
-  } else if (connection.type === 'sqlite') {
-    suggestions.push({
-      label: 'Column metadata',
-      sql: `PRAGMA table_info(${_quoteIdentifier(table.name, 'sqlite')});`,
-    });
-  }
+  suggestions.push({ label: 'Column metadata', action: 'column-metadata' });
 
   const dateCol = _pickColumn(columns, ['date']);
   const numCol = _pickColumn(columns, ['number']);
@@ -343,6 +395,7 @@ function _tableSuggestions(connection, table, columns = []) {
 }
 
 async function _renderTableSuggestions() {
+  const renderRequest = ++_suggestionRequest;
   const wrap = document.getElementById('table-suggestions');
   if (!wrap) return;
   wrap.replaceChildren();
@@ -373,11 +426,12 @@ async function _renderTableSuggestions() {
   actions.appendChild(h('div', { class: 'conn-tables-empty' }, 'Loading suggestions...'));
   wrap.appendChild(actions);
 
+  const isCurrent = () => renderRequest === _suggestionRequest && _tableContext === context && wrap.isConnected;
   let columns = [];
   try {
-    columns = await _loadColumns(connection, table);
+    columns = await _loadCurrentColumns(connection, table, isCurrent);
   } catch (error) {
-    if (_tableContext !== context || !wrap.isConnected) return;
+    if (!isCurrent()) return;
     if (error?.status === 404) {
       _tableContext = null;
       _renderTableSuggestions();
@@ -385,7 +439,7 @@ async function _renderTableSuggestions() {
     }
     // Fall back to static suggestions.
   }
-  if (_tableContext !== context || !wrap.isConnected) return;
+  if (!isCurrent() || columns == null) return;
 
   actions.replaceChildren();
   _tableSuggestions(connection, table, columns).forEach(suggestion => {
@@ -394,6 +448,10 @@ async function _renderTableSuggestions() {
         type: 'button',
         class: 'btn btn-sm btn-secondary',
         onClick: () => {
+          if (suggestion.action === 'column-metadata') {
+            _showColumnMetadata(connection, table, context);
+            return;
+          }
           EditorFeature.setSql(suggestion.sql);
           _run();
         },
@@ -784,7 +842,7 @@ export const EditorFeature = {
         _clearResults();
         let columns;
         try {
-          columns = await _loadColumns(connection, table);
+          columns = await _loadCurrentColumns(connection, table, () => request === _editorOpenRequest);
         } catch (error) {
           if (request !== _editorOpenRequest) return;
           if (_tableContext === context) {
@@ -794,7 +852,7 @@ export const EditorFeature = {
           Toast.error(error.message || 'Unable to load table columns');
           return;
         }
-        if (request !== _editorOpenRequest) return;
+        if (request !== _editorOpenRequest || columns == null) return;
         const previewSql = _previewSql(connection, table, columns);
         if (!previewSql) {
           Toast.error('No visible columns to preview');
@@ -806,6 +864,7 @@ export const EditorFeature = {
     });
 
     Events.on('connection:visibility-changed', ({ id } = {}) => {
+      _markVisibilityChanged(id);
       _clearColumnCache(id);
       if (id == null) return;
       const selectedId = document.getElementById('connection-select')?.value;

@@ -479,6 +479,74 @@ describe('EditorFeature SQL editing and execution', () => {
     await vi.waitFor(() => expect(mocks.schema.mock.calls.length).toBeGreaterThan(schemaCalls));
   });
 
+  it('loads Column metadata suggestions through the visibility-filtered columns API', async () => {
+    mocks.columns.mockResolvedValue({ columns: [
+      { name: 'order_id', data_type: 'integer', normalized_type: 'number', nullable: false, is_primary_key: true },
+      { name: 'total', data_type: 'numeric', normalized_type: 'number', nullable: true, is_primary_key: false },
+    ] });
+    await mocks.enter();
+    await new Promise(resolve => requestAnimationFrame(resolve));
+
+    Events.emit('connection:table-open', {
+      connection: { id: 'connection-1', type: 'postgres' },
+      table: { schema: 'public', name: 'metadata_orders' },
+    });
+    await vi.waitFor(() => expect(document.getElementById('table-suggestions').textContent).toContain('Column metadata'));
+    await vi.waitFor(() => expect(mocks.run).toHaveBeenCalled());
+    const runCount = mocks.run.mock.calls.length;
+
+    const metadataButton = [...document.querySelectorAll('#table-suggestions button')]
+      .find(button => button.textContent === 'Column metadata');
+    metadataButton.click();
+
+    await vi.waitFor(() => {
+      const lastCall = mocks.renderTable.mock.calls.at(-1);
+      expect(lastCall?.[1]).toEqual(['name', 'data_type', 'nullable', 'primary_key']);
+    });
+    const [, columns, rows] = mocks.renderTable.mock.calls.at(-1);
+    expect(columns).toEqual(['name', 'data_type', 'nullable', 'primary_key']);
+    expect(rows).toEqual([
+      ['order_id', 'integer', 'NO', 'YES'],
+      ['total', 'numeric', 'YES', 'NO'],
+    ]);
+    expect(mocks.columns).toHaveBeenCalledWith('connection-1', { schema: 'public', table: 'metadata_orders' });
+    expect(mocks.run.mock.calls.length).toBe(runCount);
+    const lastSql = mocks.run.mock.calls.at(-1)[1];
+    expect(lastSql).not.toContain('information_schema');
+    expect(lastSql).not.toContain('PRAGMA table_info');
+  });
+
+  it('discards stale columns from a handoff when visibility changes in flight', async () => {
+    let resolveFirst;
+    const staleColumns = [
+      { name: 'id', is_primary_key: true },
+      { name: 'secret_note', is_primary_key: false },
+    ];
+    const freshColumns = [
+      { name: 'id', is_primary_key: true },
+      { name: 'total', is_primary_key: false },
+    ];
+    mocks.columns.mockReset()
+      .mockImplementationOnce(() => new Promise(resolve => { resolveFirst = resolve; }))
+      .mockResolvedValue({ columns: freshColumns });
+    await mocks.enter();
+    await new Promise(resolve => requestAnimationFrame(resolve));
+
+    Events.emit('connection:table-open', {
+      connection: { id: 'connection-1', type: 'postgres' },
+      table: { schema: 'public', name: 'handoff_orders' },
+    });
+    await vi.waitFor(() => expect(resolveFirst).toBeTypeOf('function'));
+    Events.emit('connection:visibility-changed', { id: 'connection-1' });
+    resolveFirst({ columns: staleColumns });
+
+    await vi.waitFor(() => expect(mocks.run).toHaveBeenCalled());
+    const lastSql = mocks.run.mock.calls.at(-1)[1];
+    expect(lastSql).toContain('SELECT "id", "total"');
+    expect(lastSql).not.toContain('secret_note');
+    expect(EditorFeature.getSql()).not.toContain('secret_note');
+  });
+
   it('discloses when the backend capped the result rows', async () => {
     await mocks.enter();
     EditorFeature.setSql('SELECT * FROM large_table;');
