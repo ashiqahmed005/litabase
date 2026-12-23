@@ -74,6 +74,8 @@ async function modify(actor, id, action, role) {
       await client.query('DELETE FROM dashboard_grants WHERE user_id=$1', [id]);
       await client.query('DELETE FROM delivery_grants WHERE user_id=$1', [id]);
       await client.query('DELETE FROM connection_grants WHERE user_id=$1', [id]);
+      await client.query('DELETE FROM project_members WHERE user_id=$1', [id]);
+      await client.query('DELETE FROM project_source_grants WHERE user_id=$1', [id]);
     }
     if (action === 'suspend' || (role && role !== 'admin')) {
       await client.query('UPDATE schedules SET is_active=false WHERE created_by=$1', [id]);

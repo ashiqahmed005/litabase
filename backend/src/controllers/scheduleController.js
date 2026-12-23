@@ -17,6 +17,7 @@ async function create(req, res) {
   const schedule = await scheduleRepo.create({
     name, dashboard_id, cron_expression, recipients, format, createdBy: req.user.id,
   });
+  if (!schedule) throw new NotFoundError('Dashboard not found');
   scheduler.startSchedule(schedule);
   res.status(201).json(schedule);
 }

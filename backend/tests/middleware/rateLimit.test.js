@@ -1,7 +1,7 @@
 const express = require('express');
 const request = require('supertest');
 const { ipKeyGenerator } = require('express-rate-limit');
-const { makeLimiter } = require('../../src/middleware/rateLimit');
+const { makeLimiter, embedAccessLimiter, embedRunLimiter } = require('../../src/middleware/rateLimit');
 
 process.env.NODE_ENV = 'development'; // instances from the factory must NOT skip
 
@@ -41,6 +41,20 @@ describe('makeLimiter()', () => {
     await request(app).get('/ping').set('x-user', 'alice').expect(429);
     // Different user → separate bucket
     await request(app).get('/ping').set('x-user', 'bob').expect(200);
+  });
+
+  it('keys embed limiters by grant or IP without failing with missing helpers', async () => {
+    const app = express();
+    app.use((req, _res, next) => {
+      if (req.get('x-grant')) req.embedGrant = { id: req.get('x-grant') };
+      next();
+    });
+    app.use(embedAccessLimiter);
+    app.use(embedRunLimiter);
+    app.get('/ping', (_req, res) => res.json({ ok: true }));
+
+    await request(app).get('/ping').expect(200);
+    await request(app).get('/ping').set('x-grant', 'grant-1').expect(200);
   });
 
   it('includes standard RateLimit headers and no legacy ones', async () => {

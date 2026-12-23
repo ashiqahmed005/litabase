@@ -1,20 +1,44 @@
 const db = require('../db');
 const { ForbiddenError, ConflictError } = require('../errors/AppError');
 const shareSnapshotExpression = require('./dashboardSnapshot');
+const projectRepo = require('./projectRepository');
+const projectSource = (projectExpr, connectionExpr, userExpr) => projectRepo.sourceAccessSql(projectExpr, connectionExpr, userExpr);
 
 async function editDashboard(id, user, write) {
   const client = await db.pool.connect();
   try {
     await client.query('BEGIN');
-    const row = await client.query('SELECT created_by FROM dashboards WHERE id=$1 FOR UPDATE', [id]);
-    if (!row.rowCount || (user.role !== 'admin' && row.rows[0].created_by !== user.id)) throw new ForbiddenError();
-    if (user.role !== 'admin') {
-      const shared = await client.query(`SELECT 1 FROM dashboard_grants WHERE dashboard_id=$1
-        UNION ALL SELECT 1 FROM schedules WHERE dashboard_id=$1
-        UNION ALL SELECT 1 FROM delivery_grants WHERE dashboard_id=$1
-        UNION ALL SELECT 1 FROM dashboard_embed_grants
-          WHERE dashboard_id=$1 AND revoked_at IS NULL AND expires_at>NOW() LIMIT 1`, [id]);
-      if (shared.rowCount) throw new ForbiddenError();
+    const row = await client.query('SELECT created_by, project_id FROM dashboards WHERE id=$1 FOR UPDATE', [id]);
+    if (!row.rowCount) throw new ForbiddenError();
+    const dashboard = row.rows[0];
+    if (dashboard.project_id) {
+      if (user.role === 'viewer') throw new ForbiddenError();
+      if (user.role !== 'admin') {
+        if (dashboard.created_by !== user.id) throw new ForbiddenError();
+        const member = await client.query(
+          `SELECT 1 FROM project_members pm JOIN users u ON u.id=pm.user_id
+           WHERE pm.project_id=$1 AND pm.user_id=$2 AND pm.role='author'
+             AND u.role='editor' AND NOT u.suspended`,
+          [dashboard.project_id, user.id]
+        );
+        if (!member.rowCount) throw new ForbiddenError();
+      }
+      const missing = await client.query(
+        `SELECT 1 FROM widgets w JOIN query_revisions q ON q.id=w.revision_id
+         WHERE w.dashboard_id=$1 AND NOT (${projectSource('$2', 'q.connection_id', '$3')}) LIMIT 1`,
+        [id, dashboard.project_id, user.id]
+      );
+      if (missing.rowCount) throw new ForbiddenError();
+    } else {
+      if (user.role !== 'admin' && dashboard.created_by !== user.id) throw new ForbiddenError();
+      if (user.role !== 'admin') {
+        const shared = await client.query(`SELECT 1 FROM dashboard_grants WHERE dashboard_id=$1
+          UNION ALL SELECT 1 FROM schedules WHERE dashboard_id=$1
+          UNION ALL SELECT 1 FROM delivery_grants WHERE dashboard_id=$1
+          UNION ALL SELECT 1 FROM dashboard_embed_grants
+            WHERE dashboard_id=$1 AND revoked_at IS NULL AND expires_at>NOW() LIMIT 1`, [id]);
+        if (shared.rowCount) throw new ForbiddenError();
+      }
     }
     const result = await write(client);
     await client.query('COMMIT');
@@ -27,13 +51,27 @@ async function editDashboard(id, user, write) {
 
 function scope(user, param) {
   if (user?.role === 'viewer') {
-    return `EXISTS (SELECT 1 FROM dashboard_grants WHERE dashboard_id=d.id AND user_id=${param})`;
+    return `d.project_id IS NULL AND EXISTS (SELECT 1 FROM dashboard_grants WHERE dashboard_id=d.id AND user_id=${param})`;
   }
   if (user?.role === 'editor') {
-    return `d.created_by=${param} AND NOT EXISTS (
-      SELECT 1 FROM widgets w JOIN query_revisions q ON w.revision_id=q.id
-      WHERE w.dashboard_id=d.id AND NOT EXISTS (
-        SELECT 1 FROM connection_grants WHERE user_id=${param} AND connection_id=q.connection_id
+    return `(
+      (d.project_id IS NULL AND d.created_by=${param} AND NOT EXISTS (
+        SELECT 1 FROM widgets w JOIN query_revisions q ON w.revision_id=q.id
+        WHERE w.dashboard_id=d.id AND NOT EXISTS (
+          SELECT 1 FROM connection_grants WHERE user_id=${param} AND connection_id=q.connection_id
+        )
+      ))
+      OR (
+        d.project_id IS NOT NULL AND d.created_by=${param}
+        AND EXISTS (
+          SELECT 1 FROM project_members pm JOIN users pu ON pu.id=pm.user_id
+          WHERE pm.project_id=d.project_id AND pm.user_id=${param}
+            AND pm.role='author' AND pu.role='editor' AND NOT pu.suspended
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM widgets w JOIN query_revisions q ON w.revision_id=q.id
+          WHERE w.dashboard_id=d.id AND NOT (${projectSource('d.project_id', 'q.connection_id', param)})
+        )
       )
     )`;
   }
@@ -41,14 +79,15 @@ function scope(user, param) {
 }
 
 async function findAll(user) {
-  const access = scope(user, '$1');
+  const scoped = user?.id ? scope(user, '$1') : null;
+  const access = user?.id ? scoped : 'd.project_id IS NULL';
   const { rows } = await db.query(
     `SELECT d.*, u.name AS created_by_name,
        (SELECT COUNT(*) FROM widgets w WHERE w.dashboard_id = d.id) AS widget_count
      FROM dashboards d
      LEFT JOIN users u ON u.id = d.created_by
      ${access ? 'WHERE ' + access : ''}
-     ORDER BY d.updated_at DESC`, access ? [user.id] : []
+     ORDER BY d.updated_at DESC`, scoped ? [user.id] : []
   );
   return rows;
 }
@@ -60,7 +99,7 @@ async function findById(id) {
 
 async function findEmbeddedDashboard(id) {
   const { rows } = await db.query(
-    'SELECT id,name,description FROM dashboards WHERE id=$1', [id]
+    'SELECT id,name,description FROM dashboards WHERE id=$1 AND project_id IS NULL', [id]
   );
   if (!rows[0]) return null;
   const widgets = await db.query(
@@ -90,9 +129,10 @@ async function findEmbeddedWidget(dashboardId, widgetId) {
     `SELECT w.id AS widget_id,r.sql_text,c.id AS connection_id,c.type,c.host,c.port,
        c.database_name,c.username,c.password_encrypted,c.ssl_enabled
      FROM widgets w
+     JOIN dashboards d ON d.id=w.dashboard_id
      JOIN query_revisions r ON r.id=w.revision_id AND r.query_id=w.query_id
      JOIN connections c ON c.id=r.connection_id
-     WHERE w.dashboard_id=$1 AND w.id=$2`, [dashboardId, widgetId]
+     WHERE w.dashboard_id=$1 AND w.id=$2 AND d.project_id IS NULL`, [dashboardId, widgetId]
   );
   return rows[0] ?? null;
 }
@@ -101,23 +141,31 @@ async function findEmbeddedWidget(dashboardId, widgetId) {
  * Fetches a dashboard with its widgets in a single round-trip pair (parallel queries).
  */
 async function findWithWidgets(id, user) {
-  const access = scope(user, '$2');
-  const args = access ? [id, user.id] : [id];
+  const access = user?.id ? scope(user, '$2') : 'd.project_id IS NULL';
   const admin = user?.role === 'admin';
+  const dashArgs = user?.id && !admin ? [id, user.id] : [id];
+  const widgetArgs = user?.id ? [id, user.id] : [id];
   const canDrillDown = user?.role === 'admin' || user?.role === 'editor';
+  const legacyJoin = admin
+    ? 'EXISTS (SELECT 1 FROM connection_grants WHERE user_id=$2 AND connection_id=q.connection_id)'
+    : 'TRUE';
+  const widgetJoin = user?.id
+    ? `(CASE WHEN d.project_id IS NULL THEN (${legacyJoin})
+        ELSE ${projectSource('d.project_id', 'q.connection_id', '$2')} END)`
+    : 'd.project_id IS NULL';
   const [dashResult, widgetResult] = await Promise.all([
     db.query(`SELECT d.*,
        ${shareSnapshotExpression()} AS share_snapshot
-       FROM dashboards d WHERE d.id = $1 ${access ? 'AND ' + access : ''}`, args),
+       FROM dashboards d WHERE d.id = $1 ${access ? 'AND ' + access : ''}`, dashArgs),
     db.query(
       `SELECT w.*, q.name AS query_name${canDrillDown ? ', q.sql_text, q.connection_id, c.type AS connection_type' : ''}
        FROM widgets w JOIN dashboards d ON d.id=w.dashboard_id
-       LEFT JOIN query_revisions q ON q.id = w.revision_id AND (${user?.role !== 'admin'} OR EXISTS (SELECT 1 FROM connection_grants WHERE user_id=$2 AND connection_id=q.connection_id))
+       LEFT JOIN query_revisions q ON q.id = w.revision_id AND ${widgetJoin}
        LEFT JOIN connections c ON c.id=q.connection_id
        WHERE w.dashboard_id = $1 ${access ? 'AND ' + access : ''}
        ORDER BY CASE WHEN jsonb_typeof(w.position->'order')='number'
          THEN (w.position->>'order')::numeric END NULLS LAST, w.created_at ASC, w.id ASC`,
-      admin ? [id, user.id] : args
+      widgetArgs
     ),
   ]);
 
@@ -125,12 +173,40 @@ async function findWithWidgets(id, user) {
   return { ...dashResult.rows[0], widgets: widgetResult.rows };
 }
 
-async function create({ name, description, createdBy }) {
-  const { rows } = await db.query(
-    `INSERT INTO dashboards (name, description, created_by) VALUES ($1, $2, $3) RETURNING *`,
-    [name, description ?? null, createdBy]
-  );
+async function create({ name, description, createdBy, projectId }) {
+  const { rows } = projectId
+    ? await db.query(
+      `INSERT INTO dashboards (name, description, created_by, project_id) VALUES ($1, $2, $3, $4) RETURNING *`,
+      [name, description ?? null, createdBy, projectId]
+    )
+    : await db.query(
+      `INSERT INTO dashboards (name, description, created_by) VALUES ($1, $2, $3) RETURNING *`,
+      [name, description ?? null, createdBy]
+    );
   return rows[0];
+}
+
+async function assertWidgetQuery(dashboardId, queryId, user, client = db) {
+  const { rows } = await client.query(
+    `SELECT d.project_id, q.project_id AS query_project_id, q.connection_id
+     FROM dashboards d LEFT JOIN queries q ON q.id=$2
+     WHERE d.id=$1`, [dashboardId, queryId]
+  );
+  const row = rows[0];
+  if (!row || !row.connection_id) throw new ForbiddenError();
+  if (row.project_id === null) {
+    if (row.query_project_id !== null) throw new ForbiddenError();
+    const grant = await client.query(
+      'SELECT 1 FROM connection_grants WHERE user_id=$1 AND connection_id=$2',
+      [user.id, row.connection_id]
+    );
+    if (!grant.rows.length) throw new ForbiddenError();
+    return;
+  }
+  if (row.query_project_id !== row.project_id) throw new ForbiddenError();
+  if (!await projectRepo.canUseProjectSource(row.project_id, row.connection_id, user.id, client)) {
+    throw new ForbiddenError();
+  }
 }
 
 async function update(id, { name, description, layout }, client = db) {
@@ -218,5 +294,5 @@ async function removeWidget(dashboardId, widgetId, client = db) {
 module.exports = {
   editDashboard, findAll, findById, findWithWidgets, findEmbeddedDashboard,
   findEmbeddedWidget, findWidget, create, update, remove, addWidget, updateWidget,
-  reorderWidgets, removeWidget,
+  reorderWidgets, removeWidget, assertWidgetQuery,
 };

@@ -40,14 +40,14 @@ const queryRunLimiter = makeLimiter({
 const embedRunLimiter = makeLimiter({
   windowMs: 60 * 1000,
   max: parseInt(process.env.EMBED_QUERY_RATE_LIMIT_MAX, 10) || 60,
-  keyGenerator: req => req.embedGrant?.id || rateLimit.ipKeyGenerator(req.ip),
+  keyGenerator: req => req.embedGrant?.id || ipKeyGenerator(req.ip),
   message: 'Embedded query rate limit exceeded, please slow down.',
 });
 
 const embedAccessLimiter = makeLimiter({
   windowMs: 60 * 1000,
   max: parseInt(process.env.EMBED_ACCESS_RATE_LIMIT_MAX, 10) || 120,
-  keyGenerator: req => rateLimit.ipKeyGenerator(req.ip),
+  keyGenerator: req => ipKeyGenerator(req.ip),
   message: 'Embedded dashboard request limit exceeded, please slow down.',
 });
 

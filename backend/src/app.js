@@ -59,6 +59,7 @@ app.use('/api/setup', require('./routes/setup'));
 app.use('/api/admin', require('./routes/admin'));
 app.use('/api/auth',        require('./routes/auth'));
 app.use('/api/connections', require('./routes/connections'));
+app.use('/api/projects',    require('./routes/projects'));
 app.use('/api/queries',     require('./routes/queries'));
 app.use('/api/models',      require('./routes/models'));
 app.use('/api/dashboards',  require('./routes/dashboards'));

@@ -20,13 +20,22 @@ function validate(schema) {
 }
 
 const uuid = require('joi').string().uuid({ version: ['uuidv4'] }).required();
+const optionalUuid = require('joi').string().uuid({ version: ['uuidv4'] });
+
+function validateProjectContext(req, _res, next) {
+  if (req.query?.project_id === undefined) return next();
+  const { value, error } = optionalUuid.validate(req.query.project_id);
+  if (error) return next(new ValidationError('Invalid project ID'));
+  req.query.project_id = value.toLowerCase();
+  next();
+}
 
 function validateId(req, _res, next, value) {
   if (uuid.validate(value).error) return next(new ValidationError('Invalid resource ID'));
-  for (const key of ['id', 'widgetId', 'grantId', 'dashboardId']) {
+  for (const key of ['id', 'widgetId', 'grantId', 'dashboardId', 'userId', 'connectionId']) {
     if (req.params[key] === value) req.params[key] = value.toLowerCase();
   }
   next();
 }
 
-module.exports = { validate, validateId };
+module.exports = { validate, validateId, validateProjectContext };

@@ -6,9 +6,9 @@ const { validate, validateId } = require('../middleware/validate');
 const schemas      = require('../validation/schemas');
 const ctrl         = require('../controllers/queryController');
 
-const { sourceGrant, queryGrant } = require('../middleware/access');
+const { connectionAccess, queryGrant, queryConnectionAccess } = require('../middleware/access');
 const author = requireRole('admin', 'editor');
-const checkSource = sourceGrant(req => req.body.connection_id);
+const checkSource = connectionAccess(req => req.body.connection_id);
 const checkQuery = queryGrant(req => req.params.id);
 const checkOwner = queryGrant(req => req.params.id, { requireOwner: true });
 router.param('id', validateId);
@@ -21,8 +21,8 @@ router.post('/run', author, queryRunLimiter, validate(schemas.queryRun), checkSo
 router.get('/history', asyncHandler(ctrl.history));
 router.get('/', author, asyncHandler(ctrl.list));
 router.get('/:id', author, checkQuery, asyncHandler(ctrl.findOne));
-router.post('/',         requireRole('admin', 'editor'), validate(schemas.queryCreate), checkSource, asyncHandler(ctrl.create));
-router.put('/:id',       requireRole('admin', 'editor'), validate(schemas.queryUpdate), checkOwner, checkSource, asyncHandler(ctrl.update));
+router.post('/',         requireRole('admin', 'editor'), validate(schemas.queryCreate), queryConnectionAccess, asyncHandler(ctrl.create));
+router.put('/:id',       requireRole('admin', 'editor'), validate(schemas.queryUpdate), checkOwner, queryConnectionAccess, asyncHandler(ctrl.update));
 router.delete('/:id',    requireRole('admin', 'editor'), checkOwner, asyncHandler(ctrl.remove));
 router.post('/:id/run',  queryRunLimiter, validate(schemas.queryRunSaved), asyncHandler(ctrl.runSaved));
 

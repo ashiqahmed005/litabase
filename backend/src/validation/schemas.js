@@ -33,10 +33,22 @@ const login = Joi.object({
   password: Joi.string().min(1).max(128).required(),
 });
 
+// ── Projects ──────────────────────────────────────────────────────────────────
+const projectCreate = Joi.object({
+  name: name.required(),
+}).required();
+const projectUpdate = Joi.object({
+  name: name.required(),
+}).required();
+const projectMember = Joi.object({
+  role: Joi.string().valid('author', 'reader').required(),
+}).required();
+
 // ── Connections ───────────────────────────────────────────────────────────────
+const connectionType = Joi.string().valid('postgres', 'mysql', 'sqlite', 'clickhouse');
 const connectionFields = {
   name,
-  type: Joi.string().valid('postgres', 'mysql', 'sqlite', 'clickhouse').required(),
+  type: connectionType.required(),
   host: Joi.string().trim().allow('').max(255),
   port: Joi.number().integer().min(1).max(65535),
   database_name: Joi.string().trim().allow('').max(255),
@@ -45,12 +57,16 @@ const connectionFields = {
   ssl_enabled: Joi.boolean(),
 };
 const connectionCreate = Joi.object(connectionFields);
-const connectionUpdate = Joi.object(connectionFields).min(1);
+const connectionUpdate = Joi.object({
+  ...connectionFields,
+  type: connectionType,
+}).min(1);
 
 const identifier = Joi.string().min(1).max(255).pattern(/^[^\u0000]+$/);
 const connectionPreview = Joi.object({
   schema: identifier,
   table: identifier.required(),
+  project_id: uuid,
 }).required();
 const hiddenTable = Joi.object({
   schema: identifier,
@@ -73,6 +89,7 @@ const queryCreate = Joi.object({
   description: shortText,
   sql_text: Joi.string().min(1).max(100_000).required(),
   connection_id: uuid.required(),
+  project_id: uuid,
 });
 const queryUpdate = Joi.object({
   name,
@@ -83,6 +100,7 @@ const queryUpdate = Joi.object({
 const queryRun = Joi.object({
   connection_id: uuid.required(),
   sql: Joi.string().min(1).max(100_000).required(),
+  project_id: uuid,
   parameters: Joi.array().max(100).items(Joi.alternatives().try(
     Joi.string().allow('').max(4096),
     Joi.number().strict(),
@@ -130,6 +148,7 @@ const modelCreate = Joi.object({
   name: modelFields.name.required(),
   sql_text: modelFields.sql_text.required(),
   connection_id: modelFields.connection_id.required(),
+  project_id: uuid,
 });
 const modelUpdate = Joi.object(modelFields).min(1);
 
@@ -149,6 +168,7 @@ const metricCardConfig = Joi.object({
 const dashboardCreate = Joi.object({
   name: name.required(),
   description: shortText,
+  project_id: uuid,
 });
 const dashboardUpdate = Joi.object({
   name,
@@ -244,6 +264,7 @@ const alertUpdate = Joi.object(alertFields).min(1);
 
 module.exports = {
   register, login, invite, grant,
+  projectCreate, projectUpdate, projectMember,
   connectionCreate, connectionUpdate, connectionPreview, tableVisibility,
   queryCreate, queryUpdate, queryRun, queryRunSaved, dashboardFilter, dashboardFilters,
   modelCreate, modelUpdate,

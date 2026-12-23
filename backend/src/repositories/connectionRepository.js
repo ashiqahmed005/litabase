@@ -1,7 +1,20 @@
 const { ConflictError } = require('../errors/AppError');
 const db = require('../db');
+const projectRepo = require('./projectRepository');
 
-async function findAll(user) {
+async function findAll(user, projectId) {
+  if (projectId) {
+    if (!user?.id) return [];
+    const { rows } = await db.query(
+      `SELECT c.id, c.name, c.type, c.host, c.port, c.database_name, c.username,
+         c.ssl_enabled, c.created_at
+       FROM connections c
+       WHERE ${projectRepo.sourceAccessSql('$1', 'c.id', '$2')}
+       ORDER BY c.created_at DESC`,
+      [projectId, user.id]
+    );
+    return rows;
+  }
   const scoped = user?.role === 'editor';
   const { rows } = await db.query(
     `SELECT id, name, type, host, port, database_name, username, ssl_enabled, created_at
@@ -56,7 +69,8 @@ async function remove(id) {
   const removed = await db.query(
     `DELETE FROM connections WHERE id = $1
      AND NOT EXISTS (SELECT 1 FROM query_revisions WHERE connection_id=$1)
-     AND NOT EXISTS (SELECT 1 FROM data_models WHERE connection_id=$1)`, [id]);
+     AND NOT EXISTS (SELECT 1 FROM data_models WHERE connection_id=$1)
+     AND NOT EXISTS (SELECT 1 FROM project_sources WHERE connection_id=$1)`, [id]);
   if (removed.rowCount === 0) throw new ConflictError('Remove dependent saved queries and data models before deleting this source.');
 }
 

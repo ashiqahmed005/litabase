@@ -32,6 +32,16 @@ describe('list()', () => {
     connRepo.findAll.mockResolvedValue([conn]);
     const res = makeRes();
     await ctrl.list({}, res);
+    expect(connRepo.findAll).toHaveBeenCalledWith(undefined, undefined);
+    expect(res.json).toHaveBeenCalledWith([conn]);
+  });
+
+  it('passes the requested project scope to the repository', async () => {
+    connRepo.findAll.mockResolvedValue([conn]);
+    const res = makeRes();
+    const projectId = '75686df8-6d3e-446d-93b0-c49f4f80dd46';
+    await ctrl.list({ user: adminUser, query: { project_id: projectId } }, res);
+    expect(connRepo.findAll).toHaveBeenCalledWith(adminUser, projectId);
     expect(res.json).toHaveBeenCalledWith([conn]);
   });
 });
@@ -393,6 +403,43 @@ describe('update()', () => {
     expect(encrypt).not.toHaveBeenCalled();
     expect(connRepo.update).toHaveBeenCalledWith('c1',
       expect.objectContaining({ passwordEncrypted: 'enc' })
+    );
+  });
+
+  it('preserves omitted fields during a partial update', async () => {
+    const existing = {
+      ...conn, host: 'db.internal', port: 5432, database_name: 'app',
+      username: 'reader', ssl_enabled: true,
+    };
+    connRepo.findById.mockResolvedValue(existing);
+    connRepo.update.mockResolvedValue(existing);
+
+    await ctrl.update({ params: { id: 'c1' }, body: { host: 'new.internal' } }, makeRes());
+
+    expect(connRepo.update).toHaveBeenCalledWith('c1', {
+      name: 'Prod',
+      type: 'postgres',
+      host: 'new.internal',
+      port: 5432,
+      database_name: 'app',
+      username: 'reader',
+      passwordEncrypted: 'enc',
+      ssl_enabled: true,
+    });
+  });
+
+  it('allows explicitly disabling ssl without overwriting other fields', async () => {
+    const existing = {
+      ...conn, host: 'db.internal', port: 5432, database_name: 'app',
+      username: 'reader', ssl_enabled: true,
+    };
+    connRepo.findById.mockResolvedValue(existing);
+    connRepo.update.mockResolvedValue(existing);
+
+    await ctrl.update({ params: { id: 'c1' }, body: { ssl_enabled: false } }, makeRes());
+
+    expect(connRepo.update).toHaveBeenCalledWith('c1',
+      expect.objectContaining({ ssl_enabled: false, host: 'db.internal' })
     );
   });
 

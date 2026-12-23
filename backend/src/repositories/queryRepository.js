@@ -1,14 +1,32 @@
 const db = require('../db');
+const projectRepo = require('./projectRepository');
+
+function projectSource(projectExpr, connectionExpr, userExpr) {
+  return projectRepo.sourceAccessSql(projectExpr, connectionExpr, userExpr);
+}
 
 async function findAll(user) {
-  const scoped = Boolean(user);
+  if (!user?.id) {
+    const { rows } = await db.query(
+      `SELECT q.*, c.name AS connection_name, c.type AS connection_type, u.name AS created_by_name
+       FROM queries q
+       LEFT JOIN connections c ON c.id = q.connection_id
+       LEFT JOIN users u ON u.id = q.created_by
+       WHERE q.project_id IS NULL
+       ORDER BY q.updated_at DESC`,
+      []
+    );
+    return rows;
+  }
   const { rows } = await db.query(
     `SELECT q.*, c.name AS connection_name, c.type AS connection_type, u.name AS created_by_name
      FROM queries q
      LEFT JOIN connections c ON c.id = q.connection_id
      LEFT JOIN users u ON u.id = q.created_by
-     ${scoped ? 'JOIN connection_grants g ON g.connection_id=q.connection_id AND g.user_id=$1' : ''}
-     ORDER BY q.updated_at DESC`, scoped ? [user.id] : []
+     LEFT JOIN connection_grants g ON g.connection_id = q.connection_id AND g.user_id = $1
+     WHERE (q.project_id IS NULL AND g.user_id IS NOT NULL)
+        OR (q.project_id IS NOT NULL AND ${projectSource('q.project_id', 'q.connection_id', '$1')})
+     ORDER BY q.updated_at DESC`, [user.id]
   );
   return rows;
 }
@@ -28,23 +46,46 @@ async function findById(id) {
  * Fetches a query joined with its full connection row (needed to execute the query).
  */
 async function findWithConnection(id, user) {
-  const access = {
-    admin: 'AND EXISTS (SELECT 1 FROM connection_grants WHERE user_id=$2 AND connection_id=q.connection_id)',
-    editor: 'AND EXISTS (SELECT 1 FROM connection_grants WHERE user_id=$2 AND connection_id=q.connection_id)',
-    viewer: `AND EXISTS (SELECT 1 FROM widgets w JOIN dashboard_grants g ON g.dashboard_id=w.dashboard_id
+  if (!user?.id) {
+    const { rows } = await db.query(
+      `SELECT q.*, c.*
+       FROM queries q
+       JOIN connections c ON c.id = q.connection_id
+       WHERE q.id = $1 AND q.project_id IS NULL`,
+      [id]
+    );
+    return rows[0] ?? null;
+  }
+  const legacy = {
+    admin: 'EXISTS (SELECT 1 FROM connection_grants WHERE user_id=$2 AND connection_id=q.connection_id)',
+    editor: 'EXISTS (SELECT 1 FROM connection_grants WHERE user_id=$2 AND connection_id=q.connection_id)',
+    viewer: `EXISTS (SELECT 1 FROM widgets w JOIN dashboard_grants g ON g.dashboard_id=w.dashboard_id
                          WHERE w.query_id=q.id AND g.user_id=$2)`,
-  }[user?.role];
+  }[user.role] || 'FALSE';
   const { rows } = await db.query(
     `SELECT q.*, c.*
      FROM queries q
      JOIN connections c ON c.id = q.connection_id
-     WHERE q.id = $1 ${access || ''}`,
-    access ? [id, user.id] : [id]
+     WHERE q.id = $1 AND (
+       (q.project_id IS NULL AND ${legacy})
+       OR (q.project_id IS NOT NULL AND ${projectSource('q.project_id', 'q.connection_id', '$2')})
+     )`,
+    [id, user.id]
   );
   return rows[0] ?? null;
 }
 
-async function create({ name, description, sql_text, connection_id, createdBy }) {
+async function create({ name, description, sql_text, connection_id, createdBy, projectId }) {
+  if (projectId) {
+    const { rows } = await db.query(
+      `INSERT INTO queries (name, description, sql_text, connection_id, created_by, project_id)
+       SELECT $1, $2, $3, $4, $5, $6
+       WHERE ${projectSource('$6', '$4', '$5')}
+       RETURNING *`,
+      [name, description ?? null, sql_text, connection_id, createdBy, projectId]
+    );
+    return rows[0] ?? null;
+  }
   const { rows } = await db.query(
     `INSERT INTO queries (name, description, sql_text, connection_id, created_by)
      VALUES ($1, $2, $3, $4, $5) RETURNING *`,

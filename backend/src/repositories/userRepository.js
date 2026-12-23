@@ -1,6 +1,6 @@
 const db = require('../db');
 const shareSnapshotExpression = require('./dashboardSnapshot');
-const { ConflictError } = require('../errors/AppError');
+const { ConflictError, ValidationError } = require('../errors/AppError');
 
 async function findByEmail(email) {
   const { rows } = await db.query('SELECT * FROM users WHERE email = $1', [email]);
@@ -79,9 +79,12 @@ async function grant(userId, resource, id, enabled, client, dashboardSnapshot) {
       : ['connection_grants', 'connection_id'];
   if (!client) throw new TypeError('An administrative transaction client is required');
   if (resource === 'dashboard' || resource === 'delivery') {
-    const dashboard = await client.query(`SELECT ${shareSnapshotExpression()} AS share_snapshot
+    const dashboard = await client.query(`SELECT ${shareSnapshotExpression()} AS share_snapshot, d.project_id
       FROM dashboards d WHERE d.id=$1 FOR UPDATE`, [id]);
     if (!dashboard.rowCount) throw Object.assign(new Error('Dashboard not found'), { statusCode: 404 });
+    if (dashboard.rows[0].project_id) {
+      throw new ValidationError('Project dashboard access is managed through project membership');
+    }
     if (resource === 'dashboard' && enabled &&
         (!dashboardSnapshot || dashboard.rows[0].share_snapshot !== dashboardSnapshot)) {
       throw new ConflictError('Dashboard changed since it was reviewed. Review the current dashboard and grant access again.');
