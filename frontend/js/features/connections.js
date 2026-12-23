@@ -109,14 +109,17 @@ async function _handleSave() {
     ssl_enabled: !isSqlite && document.getElementById('conn-tls').checked,
   };
   if (!data.name) return Toast.error('Enter a connection name');
+  const user = Store.getUser();
+  const projectId = Store.getActiveProjectId();
+  const linkProject = Boolean(
+    projectId && user?.role === 'admin' && !Store.isProjectUnavailable()
+  );
   let conn;
   try {
     conn = await ConnectionService.create(data);
   } catch(err) { return Toast.error(err.message); }
-  const user = Store.getUser();
-  const projectId = Store.getActiveProjectId();
   let linkError = null;
-  if (projectId && user?.role === 'admin' && !Store.isProjectUnavailable()) {
+  if (linkProject) {
     try {
       await ProjectService.linkSource(projectId, conn.id);
       await ProjectService.grantSource(projectId, conn.id, user.id);

@@ -40,10 +40,10 @@ async function connect(req, res) {
   if (!tables.length) throw new ValidationError('No visible tables. Grant the reader access to a table and retry.');
   const saved = await admin.change(req.user, 'setup-source', project, candidate.type, async client => {
     const current = await progress(req.user.id, client);
-    if (current.connection_id) {
+    if (current.connection_id && (current.project_id ?? null) === projectId) {
       const { rows } = await client.query('SELECT * FROM connections WHERE id=$1 FOR SHARE', [current.connection_id]);
       const existing = rows[0];
-      const same = existing && (current.project_id ?? null) === projectId
+      const same = existing
         && ['name','type','host','port','database_name','username','ssl_enabled']
         .every(key => (existing[key] ?? null) === (key === 'name' ? project :
           key === 'ssl_enabled' ? !!candidate.ssl_enabled : (candidate[key] ?? null)))

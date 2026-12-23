@@ -777,6 +777,11 @@ function _openSaveModelModal() {
 
 // ── Public ────────────────────────────────────────────────────────────────────
 
+function _navigateToEditor() {
+  const projectId = Store.getActiveProjectId();
+  Router.navigate('editor', { query: projectId ? { project: projectId } : {} });
+}
+
 export const EditorFeature = {
   getSql() { return _editor ? _editor.state.doc.toString().trim() : ''; },
 
@@ -807,10 +812,11 @@ export const EditorFeature = {
       try {
         const q = await QueryService.get(id);
         if (request !== _editorOpenRequest) return;
-        Router.navigate('editor');
+        _navigateToEditor();
         // Wait for the next paint — CodeMirror requires its container to be
         // visible and laid out before accepting dispatch calls.
-        requestAnimationFrame(() => {
+        requestAnimationFrame(async () => {
+          await _editorEntryPromise;
           if (request !== _editorOpenRequest) return;
           activeQuery?.abort();
           _clearQueryParameters();
@@ -828,7 +834,7 @@ export const EditorFeature = {
 
     Events.on('query:open-sql', ({ sql, connectionId, run = false }) => {
       const request = _beginEditorOpen();
-      Router.navigate('editor');
+      _navigateToEditor();
       requestAnimationFrame(async () => {
         await _editorEntryPromise;
         if (request !== _editorOpenRequest) return;
@@ -848,7 +854,7 @@ export const EditorFeature = {
       try {
         const model = await ModelService.get(id);
         if (request !== _editorOpenRequest) return;
-        Router.navigate('editor');
+        _navigateToEditor();
         requestAnimationFrame(async () => {
           await _editorEntryPromise;
           if (request !== _editorOpenRequest) return;
@@ -873,7 +879,7 @@ export const EditorFeature = {
       const request = _beginEditorOpen();
       const context = { connection, table };
       _tableContext = context;
-      Router.navigate('editor');
+      _navigateToEditor();
       await _loadConnectionsIntoSelect();
       if (request !== _editorOpenRequest) return;
 
