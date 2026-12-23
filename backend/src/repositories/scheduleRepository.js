@@ -46,14 +46,14 @@ async function findAllActive() {
  */
 // Compare the exact input set in the same statement as live delivery grants.
 // Use the connection row version so changing a source invalidates an in-flight report.
-const deliveryInput = 'jsonb_build_array(w.id, w.revision_id, w.title, c.id, c.xmin::text)';
+const deliveryInput = 'jsonb_build_array(w.id, w.revision_id, w.title, w.chart_type, w.chart_config, w.position, c.id, c.xmin::text)';
 
 async function findWidgetsForDashboard(dashboardId) {
   const { rows } = await db.query(
     `SELECT w.*, q.sql_text, q.name AS query_name, c.*, w.id AS widget_id, ${deliveryInput} AS delivery_input
      FROM widgets w
-     JOIN query_revisions q ON q.id = w.revision_id
-     JOIN connections c ON c.id = q.connection_id
+     LEFT JOIN query_revisions q ON q.id = w.revision_id
+     LEFT JOIN connections c ON c.id = q.connection_id
      WHERE w.dashboard_id = $1 ORDER BY w.id`,
     [dashboardId]
   );
@@ -104,8 +104,8 @@ async function canDeliver(schedule, widgets, { allowPaused = false } = {}) {
        AND s.recipients=$3 AND s.cron_expression=$4 AND s.name=$5 AND s.created_by=$6
        AND ($7::jsonb IS NULL OR $7::jsonb = (
          SELECT COALESCE(jsonb_agg(${deliveryInput} ORDER BY w.id), '[]'::jsonb)
-         FROM widgets w JOIN query_revisions q ON q.id=w.revision_id
-         JOIN connections c ON c.id=q.connection_id
+         FROM widgets w LEFT JOIN query_revisions q ON q.id=w.revision_id
+         LEFT JOIN connections c ON c.id=q.connection_id
          WHERE w.dashboard_id=s.dashboard_id
        ))`,
     [schedule.id, schedule.dashboard_id, schedule.recipients, schedule.cron_expression, schedule.name, schedule.created_by, inputs, allowPaused]);

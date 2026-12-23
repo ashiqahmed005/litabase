@@ -114,8 +114,17 @@ const modelCreate = Joi.object({
 const modelUpdate = Joi.object(modelFields).min(1);
 
 // ── Dashboards & widgets ──────────────────────────────────────────────────────
-const CHART_TYPES = ['table', 'bar', 'line', 'pie', 'scatter'];
+const CHART_TYPES = ['table', 'bar', 'line', 'pie', 'scatter', 'metric', 'text'];
 const WIDGET_SIZES = ['sm', 'md', 'lg'];
+const widgetTitle = Joi.string().trim().allow('', null).max(120);
+const textCardConfig = Joi.object({
+  content: Joi.string().trim().min(1).max(10_000).required(),
+}).unknown(true);
+const metricCardConfig = Joi.object({
+  y_column: Joi.string().trim().min(1).max(200).required(),
+  unit: Joi.string().trim().allow('').max(16),
+  number_format: Joi.string().valid('number', 'compact'),
+}).unknown(true);
 
 const dashboardCreate = Joi.object({
   name: name.required(),
@@ -134,19 +143,46 @@ const widgetPosition = Joi.object({
 }).unknown(true).allow(null);
 
 const widgetAdd = Joi.object({
-  query_id: uuid.required(),
-  title: Joi.string().trim().allow('').max(120),
+  query_id: Joi.when('chart_type', {
+    is: 'text',
+    then: Joi.forbidden(),
+    otherwise: uuid.required(),
+  }),
+  title: widgetTitle,
   chart_type: Joi.string().valid(...CHART_TYPES),
-  chart_config: Joi.object().unknown(true).allow(null),
+  chart_config: Joi.when('chart_type', {
+    switch: [
+      { is: 'text', then: textCardConfig.required() },
+      { is: 'metric', then: metricCardConfig.required() },
+    ],
+    otherwise: Joi.object().unknown(true).allow(null),
+  }),
   position: widgetPosition,
 });
 const widgetUpdate = Joi.object({
-  query_id: uuid,
-  title: Joi.string().trim().allow('').max(120),
+  query_id: Joi.when('chart_type', {
+    is: 'text',
+    then: Joi.forbidden(),
+    otherwise: uuid,
+  }),
+  title: widgetTitle,
   chart_type: Joi.string().valid(...CHART_TYPES),
-  chart_config: Joi.object().unknown(true).allow(null),
+  chart_config: Joi.when('chart_type', {
+    switch: [
+      { is: 'text', then: textCardConfig },
+      { is: 'metric', then: metricCardConfig },
+    ],
+    otherwise: Joi.object().unknown(true).allow(null),
+  }),
   position: widgetPosition,
 }).min(1);
+const widgetReorder = Joi.object({
+  widgets: Joi.array().items(Joi.object({
+    id: uuid.required(),
+    position: Joi.object({ order: Joi.number().integer().min(0).required() })
+      .unknown(true).required(),
+  })).min(1).unique('id').required(),
+});
 
 // ── Schedules ─────────────────────────────────────────────────────────────────
 const scheduleFields = {
@@ -191,6 +227,6 @@ module.exports = {
   connectionCreate, connectionUpdate,
   queryCreate, queryUpdate, queryRun, queryRunSaved, dashboardFilter, dashboardFilters,
   modelCreate, modelUpdate,
-  dashboardCreate, dashboardUpdate, widgetAdd, widgetUpdate,
+  dashboardCreate, dashboardUpdate, widgetAdd, widgetUpdate, widgetReorder,
   scheduleCreate, scheduleUpdate, alertCreate, alertUpdate,
 };

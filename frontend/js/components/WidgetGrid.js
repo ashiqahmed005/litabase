@@ -51,11 +51,18 @@ export class WidgetGrid extends Component {
 
   // Override update to destroy charts + sortable before swapping DOM.
   update() {
+    const activeHandle = document.activeElement?.closest?.('.widget-resize-handle');
+    const focusWidgetId = activeHandle?.closest('.widget-card')?.dataset.widgetId || null;
     this._destroyCharts();
     this._sortable?.destroy();
     this._sortable = null;
     super.update();
     this._postRender();
+    if (focusWidgetId) {
+      const card = [...this._root.querySelectorAll('.widget-card')]
+        .find(el => el.dataset.widgetId === focusWidgetId);
+      card?.querySelector('.widget-resize-handle')?.focus({ preventScroll: true });
+    }
   }
 
   onDestroy() {
@@ -66,8 +73,10 @@ export class WidgetGrid extends Component {
     document.removeEventListener('keydown', this._onDocKey);
   }
 
-  _menuEl(w, size) {
+  _menuEl(w, size, index, total) {
+    const isText = w.chart_type === 'text';
     if (this.props.readOnly) {
+      if (isText || !this.props.onRefresh) return null;
       return h('button', { type: 'button', class: 'btn btn-sm', onClick: () => this.props.onRefresh(w.id) }, 'Refresh');
     }
     const sizeSelect = h('select', {
@@ -103,9 +112,15 @@ export class WidgetGrid extends Component {
       }, '⋯'),
       h('div', { class: 'widget-menu-pop', role: 'menu' },
         h('div', { class: 'widget-menu-size' }, h('span', {}, 'Size'), sizeSelect),
-        this.props.onRefresh ? item('Refresh', () => this.props.onRefresh(w.id)) : null,
-        this.props.onReview ? item('Revisions', () => this.props.onReview(w)) : null,
-        this.props.onEdit    ? item('Edit',    () => this.props.onEdit(w))       : null,
+        !isText && this.props.onRefresh ? item('Refresh', () => this.props.onRefresh(w.id)) : null,
+        !isText && this.props.onReview ? item('Revisions', () => this.props.onReview(w)) : null,
+        this.props.onEdit ? item('Edit', () => this.props.onEdit(w)) : null,
+        this.props.onReorder && index > 0
+          ? item('Move earlier', () => this.props.onReorder(w.id, index - 1))
+          : null,
+        this.props.onReorder && index < total - 1
+          ? item('Move later', () => this.props.onReorder(w.id, index + 1))
+          : null,
         item('Remove', () => this.props.onDelete(w.id), 'widget-menu-item--danger'),
       ),
     );
@@ -113,8 +128,9 @@ export class WidgetGrid extends Component {
   }
 
   _resizeHandleEl(w, card) {
-    const size = _normalizeSize(w.layout?.size || w.size);
-    const startCols = w.layout?.cols || SIZE_TO_COLS[size];
+    const layout = w.layout || w.position || {};
+    const size = _normalizeSize(layout.size || w.size);
+    const startCols = layout.cols || SIZE_TO_COLS[size];
     const grid = () => card.parentElement;
     const trackWidth = () => {
       const g = grid();
@@ -126,8 +142,23 @@ export class WidgetGrid extends Component {
 
     return h('div', {
       class: 'widget-resize-handle',
-      role: 'separator',
-      'aria-label': 'Resize widget',
+      role: 'button',
+      tabindex: '0',
+      'aria-label': 'Resize widget. Use arrow keys to change width and height.',
+      onKeyDown: (e) => {
+        const currentCols = layout.cols || startCols;
+        const currentH = Number(layout.h) || contentEl()?.offsetHeight || 280;
+        let cols = currentCols;
+        let hPx = currentH;
+        if (e.key === 'ArrowLeft') cols = _clamp(currentCols - 1, MIN_COLS, MAX_COLS);
+        else if (e.key === 'ArrowRight') cols = _clamp(currentCols + 1, MIN_COLS, MAX_COLS);
+        else if (e.key === 'ArrowUp') hPx = _clamp(Math.round(currentH) + 20, MIN_H, MAX_H);
+        else if (e.key === 'ArrowDown') hPx = _clamp(Math.round(currentH) - 20, MIN_H, MAX_H);
+        else return;
+        e.preventDefault();
+        e.stopPropagation();
+        this.props.onResize?.(w.id, { cols, h: hPx });
+      },
       onPointerDown: (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -135,7 +166,7 @@ export class WidgetGrid extends Component {
         const startY = e.clientY;
         const baseW = trackWidth();
         const startContentH = contentEl()?.offsetHeight || 280;
-        const currentCols = w.layout?.cols || startCols;
+        const currentCols = layout.cols || startCols;
         const onMove = (ev) => {
           const cols = _clamp(Math.round(currentCols + (ev.clientX - startX) / baseW), MIN_COLS, MAX_COLS);
           const hPx = _clamp(Math.round(startContentH + (ev.clientY - startY)), MIN_H, MAX_H);
@@ -177,18 +208,22 @@ export class WidgetGrid extends Component {
       return grid;
     }
 
-    widgets.forEach(w => {
-      const size = _normalizeSize(w.layout?.size || w.size);
+    widgets.forEach((w, index) => {
+      const layout = w.layout || w.position || {};
+      const size = _normalizeSize(layout.size || w.size);
+      const cardType = w.chart_type || 'table';
+      const fallbackTitle = cardType === 'text' ? 'Note' : (cardType === 'metric' ? 'KPI' : 'Widget');
+      const title = w.title || w.query_name || fallbackTitle;
 
       const card = h('div', {
-        class: 'widget-card',
+        class: `widget-card widget-card--${cardType}`,
         'data-widget-id': w.id,
         'data-size': size,
+        'data-card-type': cardType,
       },
         h('div', { class: 'widget-card-header' },
-          h('div', { class: 'widget-title-text', title: w.title || w.query_name || 'Widget' },
-            w.title || w.query_name || 'Widget'),
-          this._menuEl(w, size),
+          h('div', { class: 'widget-title-text', title }, title),
+          this._menuEl(w, size, index, widgets.length),
         ),
         h('div', { class: 'widget-body' },
           h('div', { class: 'widget-content widget-loading', id: `widget-content-${w.id}` }, 'Loading…'),
@@ -202,7 +237,7 @@ export class WidgetGrid extends Component {
       // Column span: explicit user resize wins, then size mapping. Skipped in
       // density mode where the grid lays every card into uniform columns.
       if (!density) {
-        const cols = _clamp(w.layout?.cols || SIZE_TO_COLS[size], MIN_COLS, MAX_COLS);
+        const cols = _clamp(layout.cols || SIZE_TO_COLS[size], MIN_COLS, MAX_COLS);
         card.style.gridColumn = `span ${cols}`;
         if (!this.props.readOnly) card.appendChild(this._resizeHandleEl(w, card));
       }

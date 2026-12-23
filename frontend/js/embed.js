@@ -1,5 +1,6 @@
 import { Charts } from './charts/charts.js';
 import { h } from './core/dom.js';
+import { renderMetricCard, renderTextCard } from './core/cardDisplay.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const CHART_TYPES = new Set(['bar', 'line', 'pie', 'scatter']);
@@ -20,7 +21,16 @@ async function request(path, token, fetchImpl) {
 function renderWidget(widget, result, root) {
   const content = h('div', { class: 'embed-widget-content' });
   const type = widget.chart_type;
-  if (!CHART_TYPES.has(type)) {
+  if (type === 'text') {
+    content.className = 'embed-widget-content widget-text-wrap';
+    renderTextCard(content, widget.chart_config || {});
+    root.replaceChildren(content);
+    return;
+  }
+  if (type === 'metric') {
+    content.className = 'embed-widget-content widget-metric-wrap';
+    renderMetricCard(content, widget, result);
+  } else if (!CHART_TYPES.has(type)) {
     content.className = 'embed-widget-content widget-table-wrap';
     Charts.renderTable(content, result.columns, result.rows);
   } else {
@@ -37,7 +47,7 @@ function renderWidget(widget, result, root) {
       });
     content.replaceChildren(canvas);
   }
-  if (result.truncated) content.append(h('p', { class: 'embed-widget-note', role: 'status' },
+  if (result.truncated && type !== 'metric') content.append(h('p', { class: 'embed-widget-note', role: 'status' },
     'The source limited this result; only the returned rows are shown.'));
   root.replaceChildren(content);
 }
@@ -50,6 +60,10 @@ async function loadWidgets(widgets, resourcePath, token, root, fetchImpl) {
       const widget = widgets[index];
       const card = root.children[index];
       const content = card.querySelector('.embed-widget-content');
+      if (widget.chart_type === 'text') {
+        renderWidget(widget, null, content);
+        continue;
+      }
       try {
         const result = await request(`${resourcePath}/widgets/${widget.id}/run`, token, fetchImpl);
         renderWidget(widget, result, content);
@@ -87,10 +101,12 @@ export async function startEmbeddedDashboard({
     const header = h('header', { class: 'embed-header' },
       h('h1', {}, dashboard.name || 'Dashboard'),
       dashboard.description ? h('p', { class: 'embed-description' }, dashboard.description) : null);
-    const grid = h('div', { class: 'embed-grid' }, widgets.map(widget =>
-      h('section', { class: 'embed-widget', 'aria-labelledby': `embed-widget-title-${widget.id}` },
-        h('h2', { id: `embed-widget-title-${widget.id}` }, widget.title || 'Widget'),
-        h('div', { class: 'embed-widget-content', role: 'status' }, 'Loading results…'))));
+    const grid = h('div', { class: 'embed-grid' }, widgets.map(widget => {
+      const fallback = widget.chart_type === 'text' ? 'Note' : (widget.chart_type === 'metric' ? 'KPI' : 'Widget');
+      return h('section', { class: 'embed-widget', 'aria-labelledby': `embed-widget-title-${widget.id}` },
+        h('h2', { id: `embed-widget-title-${widget.id}` }, widget.title || fallback),
+        h('div', { class: 'embed-widget-content', role: 'status' }, 'Loading results…'));
+    }));
     root.setAttribute('aria-busy', 'false');
     root.replaceChildren(header, widgets.length ? grid
       : h('p', { class: 'embed-status' }, 'This dashboard has no published widgets.'));
