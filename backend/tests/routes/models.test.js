@@ -55,7 +55,9 @@ it('requires a current source grant to create a data model', async () => {
 
 it('lists and reads models only through current connection grants', async () => {
   await request(app).get('/api/models').set('Authorization', 'Bearer ' + token).expect(200);
-  expect(models.findAll).toHaveBeenCalledWith(expect.objectContaining({ id: editorId }));
+  expect(models.findAll).toHaveBeenCalledWith(
+    expect.objectContaining({ id: editorId }), { projectId: undefined, legacy: false }
+  );
 
   db.query.mockResolvedValueOnce({ rows: [{ '?column?': 1 }] });
   await request(app).get('/api/models/' + modelId).set('Authorization', 'Bearer ' + token).expect(200);
@@ -64,6 +66,30 @@ it('lists and reads models only through current connection grants', async () => 
   db.query.mockResolvedValueOnce({ rows: [] });
   await request(app).get('/api/models/' + modelId).set('Authorization', 'Bearer ' + token).expect(403);
   expect(models.findById).toHaveBeenCalledTimes(1);
+});
+
+it('filters model lists by explicit project or legacy scope', async () => {
+  const projectId = '123e4567-e89b-42d3-a456-426614174001';
+  await request(app).get('/api/models?project_id=' + projectId.toUpperCase())
+    .set('Authorization', 'Bearer ' + token).expect(200);
+  expect(models.findAll).toHaveBeenLastCalledWith(
+    expect.objectContaining({ id: editorId }), { projectId, legacy: false }
+  );
+
+  await request(app).get('/api/models?scope=legacy')
+    .set('Authorization', 'Bearer ' + token).expect(200);
+  expect(models.findAll).toHaveBeenLastCalledWith(
+    expect.objectContaining({ id: editorId }), { projectId: undefined, legacy: true }
+  );
+
+  const calls = models.findAll.mock.calls.length;
+  await request(app).get('/api/models?scope=other')
+    .set('Authorization', 'Bearer ' + token).expect(400);
+  await request(app).get('/api/models?project_id=not-a-uuid')
+    .set('Authorization', 'Bearer ' + token).expect(400);
+  await request(app).get('/api/models?scope=legacy&project_id=' + projectId)
+    .set('Authorization', 'Bearer ' + token).expect(400);
+  expect(models.findAll).toHaveBeenCalledTimes(calls);
 });
 
 it('only lets an owner or granted administrator update or delete a model', async () => {

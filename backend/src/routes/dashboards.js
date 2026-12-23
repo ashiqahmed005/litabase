@@ -1,7 +1,7 @@
 const router = require('express').Router();
 const { authenticate, requireRole } = require('../middleware/auth');
 const asyncHandler = require('../middleware/asyncHandler');
-const { validate, validateId } = require('../middleware/validate');
+const { validate, validateId, validateListScope } = require('../middleware/validate');
 const schemas      = require('../validation/schemas');
 const ctrl         = require('../controllers/dashboardController');
 const embedGrants  = require('../controllers/embedGrantController');
@@ -13,7 +13,7 @@ router.param('widgetId', validateId);
 router.param('grantId', validateId);
 router.use(authenticate);
 
-router.get('/',                          asyncHandler(ctrl.list));
+router.get('/',                          validateListScope, asyncHandler(ctrl.list));
 router.get('/:id',                       asyncHandler(ctrl.findOne));
 router.post('/',                         requireRole('admin', 'editor'), validate(schemas.dashboardCreate), asyncHandler(ctrl.create));
 router.put('/:id',                       requireRole('admin', 'editor'), dashboardOwner, validate(schemas.dashboardUpdate), asyncHandler(ctrl.update));

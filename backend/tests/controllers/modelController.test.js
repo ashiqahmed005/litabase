@@ -27,8 +27,17 @@ beforeEach(() => {
 it('lists models scoped by the current user', async () => {
   const response = res();
   await controller.list({ user }, response);
-  expect(modelRepo.findAll).toHaveBeenCalledWith(user);
+  expect(modelRepo.findAll).toHaveBeenCalledWith(user, { projectId: undefined, legacy: false });
   expect(response.json).toHaveBeenCalledWith([model]);
+});
+
+it('passes project or legacy list filters through to the repository', async () => {
+  const projectId = '123e4567-e89b-42d3-a456-426614174001';
+  const response = res();
+  await controller.list({ user, query: { project_id: projectId } }, response);
+  expect(modelRepo.findAll).toHaveBeenLastCalledWith(user, { projectId, legacy: false });
+  await controller.list({ user, query: { scope: 'legacy' } }, response);
+  expect(modelRepo.findAll).toHaveBeenLastCalledWith(user, { projectId: undefined, legacy: true });
 });
 
 it('returns a model by id and reports a missing one', async () => {

@@ -31,7 +31,8 @@ function validateWidgetDefinition(widget) {
 }
 
 async function list(req, res) {
-  res.json(await dashRepo.findAll(req.user));
+  const { project_id: projectId, scope } = req.query || {};
+  res.json(await dashRepo.findAll(req.user, { projectId, legacy: scope === 'legacy' }));
 }
 
 async function findOne(req, res) {

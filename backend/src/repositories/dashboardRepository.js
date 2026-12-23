@@ -78,16 +78,30 @@ function scope(user, param) {
   return null;
 }
 
-async function findAll(user) {
+async function findAll(user, { projectId, legacy } = {}) {
+  const params = [];
+  const conditions = [];
   const scoped = user?.id ? scope(user, '$1') : null;
-  const access = user?.id ? scoped : 'd.project_id IS NULL';
+  if (scoped) {
+    params.push(user.id);
+    conditions.push(`(${scoped})`);
+  } else if (!user?.id) {
+    conditions.push('d.project_id IS NULL');
+  }
+  if (projectId) {
+    params.push(projectId);
+    conditions.push(`d.project_id = $${params.length}`);
+  } else if (legacy) {
+    conditions.push('d.project_id IS NULL');
+  }
+  const where = conditions.length ? 'WHERE ' + conditions.join(' AND ') : '';
   const { rows } = await db.query(
     `SELECT d.*, u.name AS created_by_name,
        (SELECT COUNT(*) FROM widgets w WHERE w.dashboard_id = d.id) AS widget_count
      FROM dashboards d
      LEFT JOIN users u ON u.id = d.created_by
-     ${access ? 'WHERE ' + access : ''}
-     ORDER BY d.updated_at DESC`, scoped ? [user.id] : []
+     ${where}
+     ORDER BY d.updated_at DESC`, params
   );
   return rows;
 }

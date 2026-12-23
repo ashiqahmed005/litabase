@@ -20,6 +20,7 @@ import { resultCapNotice } from '../core/resultDisplay.js';
 import { sqlLiteral } from '../core/sqlLiteral.js';
 import { ConnectionService } from '../services/connection.service.js';
 import { ConnectionsFeature } from './connections.js';
+import { Store } from '../core/store.js';
 import { h } from '../core/dom.js';
 
 let _editor     = null;
@@ -28,6 +29,8 @@ let _tableContext = null;
 let _connectionTypes = new Map();
 let _editorEntryPromise = Promise.resolve();
 const _columnCache = new Map();
+const _editorStates = new Map();
+let _scopeKey = null;
 const _visibilityEpochs = new Map();
 let _visibilityEpoch = 0;
 let _suggestionRequest = 0;
@@ -35,6 +38,7 @@ const _sqlLanguage = new Compartment();
 let _schemaRequest = 0;
 let _schemaAbortController = null;
 let _schemaPending = null;
+let _scopeEpoch = 0;
 
 const SQL_DIALECTS = {
   postgres: PostgreSQL,
@@ -44,9 +48,13 @@ const SQL_DIALECTS = {
 };
 
 async function _loadConnectionsIntoSelect() {
+  const epoch = _scopeEpoch;
+  const scopeId = Store.getActiveProjectId();
   const connections = await ConnectionsFeature.loadIntoSelect();
-  _connectionTypes = new Map((connections || []).map(connection => [String(connection.id), connection.type]));
-  return connections;
+  if (epoch !== _scopeEpoch || scopeId !== Store.getActiveProjectId()) return [];
+  const list = connections || [];
+  _connectionTypes = new Map(list.map(connection => [String(connection.id), connection.type]));
+  return list;
 }
 
 function _queryParameters() {
@@ -462,33 +470,44 @@ async function _renderTableSuggestions() {
 
 // ── Private ───────────────────────────────────────────────────────────────────
 
+function _scopeKeyFor(projectId = Store.getActiveProjectId()) {
+  return projectId ? `project:${projectId}` : 'legacy';
+}
+
+function _createEditorState() {
+  return EditorState.create({
+    doc: '',
+    extensions: [
+      lineNumbers(),
+      highlightActiveLine(),
+      history(),
+      bracketMatching(),
+      indentOnInput(),
+      autocompletion(),
+      EditorView.lineWrapping,
+      _sqlLanguage.of(sql()),
+      oneDark,
+      placeholder('-- Write SQL here\n-- Ctrl+Enter / Cmd+Enter to run'),
+      keymap.of([
+        ...defaultKeymap,
+        ...historyKeymap,
+        indentWithTab,
+        { key: 'Ctrl-Enter', run: () => { _run(); return true; } },
+        { key: 'Mod-Enter',  run: () => { _run(); return true; } },
+      ]),
+    ],
+  });
+}
+
 function _initEditor() {
   if (_editor) return; // persists across navigations — only create once
 
+  _scopeKey ||= _scopeKeyFor();
+  const state = _editorStates.get(_scopeKey) || _createEditorState();
+  _editorStates.set(_scopeKey, state);
   _editor = new EditorView({
     parent: document.getElementById('sql-editor'),
-    state: EditorState.create({
-      doc: '',
-      extensions: [
-        lineNumbers(),
-        highlightActiveLine(),
-        history(),
-        bracketMatching(),
-        indentOnInput(),
-        autocompletion(),
-        EditorView.lineWrapping,
-        _sqlLanguage.of(sql()),
-        oneDark,
-        placeholder('-- Write SQL here\n-- Ctrl+Enter / Cmd+Enter to run'),
-        keymap.of([
-          ...defaultKeymap,
-          ...historyKeymap,
-          indentWithTab,
-          { key: 'Ctrl-Enter', run: () => { _run(); return true; } },
-          { key: 'Mod-Enter',  run: () => { _run(); return true; } },
-        ]),
-      ],
-    }),
+    state,
   });
 }
 
@@ -631,6 +650,65 @@ function _clearResults() {
   if (execTime) execTime.textContent = '';
 }
 
+function _resetProjectContext(change = {}) {
+  const previousKey = Object.hasOwn(change, 'previousProjectId')
+    ? _scopeKeyFor(change.previousProjectId)
+    : (_scopeKey || _scopeKeyFor(change.projectId ?? Store.getActiveProjectId()));
+  const nextKey = _scopeKeyFor(
+    Object.hasOwn(change, 'projectId') ? change.projectId : Store.getActiveProjectId()
+  );
+  if (_editor) {
+    _editorStates.set(previousKey, _editor.state);
+    if (previousKey !== nextKey) {
+      const nextState = _editorStates.get(nextKey) || _createEditorState();
+      _editor.setState(nextState);
+    }
+  }
+  _scopeKey = nextKey;
+  _scopeEpoch++;
+  _beginEditorOpen();
+  activeQuery = null;
+  _schemaRequest++;
+  _schemaAbortController?.abort();
+  _schemaAbortController = null;
+  _schemaPending = null;
+  _historyRequest++;
+  _suggestionRequest++;
+  _visibilityEpoch++;
+  _visibilityEpochs.clear();
+  _connectionTypes = new Map();
+  _columnCache.clear();
+  _tableContext = null;
+
+  const btn = document.getElementById('run-query-btn');
+  if (btn) {
+    btn.textContent = 'Run Query';
+    btn.disabled = false;
+  }
+  const select = document.getElementById('connection-select');
+  if (select) {
+    select.replaceChildren();
+    const option = document.createElement('option');
+    option.value = '';
+    option.textContent = 'Select a source';
+    select.appendChild(option);
+  }
+  _clearQueryParameters();
+  _clearResults();
+  document.getElementById('chart-x-col')?.replaceChildren();
+  document.getElementById('chart-y-col')?.replaceChildren();
+  _setAutocompleteStatus('');
+  _renderTableSuggestions();
+
+  const historyPanel = document.getElementById('query-history-panel');
+  historyPanel?.classList.add('hidden');
+  const historyToggle = document.getElementById('query-history-toggle');
+  historyToggle?.setAttribute('aria-expanded', 'false');
+  const historyStatus = document.getElementById('query-history-status');
+  if (historyStatus) historyStatus.textContent = '';
+  document.getElementById('query-history-list')?.replaceChildren();
+}
+
 function _displayResults(result) {
   const chartType = document.getElementById('chart-type-select').value;
   document.getElementById('results-section').classList.remove('hidden');
@@ -726,6 +804,11 @@ function _openSaveModelModal() {
 
 // ── Public ────────────────────────────────────────────────────────────────────
 
+function _navigateToEditor() {
+  const projectId = Store.getActiveProjectId();
+  Router.navigate('editor', { query: projectId ? { project: projectId } : {} });
+}
+
 export const EditorFeature = {
   getSql() { return _editor ? _editor.state.doc.toString().trim() : ''; },
 
@@ -756,10 +839,11 @@ export const EditorFeature = {
       try {
         const q = await QueryService.get(id);
         if (request !== _editorOpenRequest) return;
-        Router.navigate('editor');
+        _navigateToEditor();
         // Wait for the next paint — CodeMirror requires its container to be
         // visible and laid out before accepting dispatch calls.
-        requestAnimationFrame(() => {
+        requestAnimationFrame(async () => {
+          await _editorEntryPromise;
           if (request !== _editorOpenRequest) return;
           activeQuery?.abort();
           _clearQueryParameters();
@@ -777,7 +861,7 @@ export const EditorFeature = {
 
     Events.on('query:open-sql', ({ sql, connectionId, run = false }) => {
       const request = _beginEditorOpen();
-      Router.navigate('editor');
+      _navigateToEditor();
       requestAnimationFrame(async () => {
         await _editorEntryPromise;
         if (request !== _editorOpenRequest) return;
@@ -797,7 +881,7 @@ export const EditorFeature = {
       try {
         const model = await ModelService.get(id);
         if (request !== _editorOpenRequest) return;
-        Router.navigate('editor');
+        _navigateToEditor();
         requestAnimationFrame(async () => {
           await _editorEntryPromise;
           if (request !== _editorOpenRequest) return;
@@ -822,7 +906,7 @@ export const EditorFeature = {
       const request = _beginEditorOpen();
       const context = { connection, table };
       _tableContext = context;
-      Router.navigate('editor');
+      _navigateToEditor();
       await _loadConnectionsIntoSelect();
       if (request !== _editorOpenRequest) return;
 
@@ -880,15 +964,20 @@ export const EditorFeature = {
 
     // Refresh connection select when a connection is added or removed.
     Events.on('connection:saved', async () => {
+      const epoch = _scopeEpoch;
       _clearColumnCache();
       await _loadConnectionsIntoSelect();
+      if (epoch !== _scopeEpoch) return;
       _refreshAutocompleteSchema(document.getElementById('connection-select').value);
     });
     Events.on('connection:deleted', async () => {
+      const epoch = _scopeEpoch;
       _clearColumnCache();
       await _loadConnectionsIntoSelect();
+      if (epoch !== _scopeEpoch) return;
       _refreshAutocompleteSchema(document.getElementById('connection-select').value);
     });
+    Events.on('project:changed', _resetProjectContext);
 
     document.getElementById('run-query-btn').addEventListener('click', () => {
       if (activeQuery) activeQuery.abort();

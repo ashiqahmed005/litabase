@@ -22,6 +22,17 @@ function _applySearch(term = document.getElementById('models-search').value.trim
   items$.set(term && _fuse ? _fuse.search(term).map(result => result.item) : _allModels);
 }
 
+function _resetScope() {
+  _listRequest++;
+  _allModels = [];
+  _fuse = null;
+  _hasLoadedModels = false;
+  loadError$.set(null);
+  const input = document.getElementById('models-search');
+  if (input) input.value = '';
+  items$.set(null);
+}
+
 async function _loadPage() {
   const request = ++_listRequest;
   loadError$.set(null);
@@ -29,9 +40,9 @@ async function _loadPage() {
   try {
     const models = await ModelService.list();
     if (request !== _listRequest) return;
-    _allModels = models;
+    _allModels = Array.isArray(models) ? models : [];
     _hasLoadedModels = true;
-    _fuse = new Fuse(models, {
+    _fuse = new Fuse(_allModels, {
       keys: ['name', 'description', 'connection_name'],
       threshold: 0.35,
     });
@@ -86,5 +97,6 @@ export const ModelsFeature = {
     }, 200));
 
     Events.on('model:saved', _loadPage);
+    Events.on('project:changed', _resetScope);
   },
 };

@@ -4,6 +4,7 @@
 export const Modal = {
   open(title, contentEl) {
     const dialog = document.getElementById('modal');
+    if (dialog.open) dialog.close();
     document.getElementById('modal-title').textContent = title;
     const body = document.getElementById('modal-body');
     body.innerHTML = '';

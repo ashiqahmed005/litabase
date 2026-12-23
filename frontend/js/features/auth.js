@@ -4,6 +4,7 @@ import { Store } from '../core/store.js';
 import { Router } from '../core/router.js';
 import { Events } from '../framework/events.js';
 import { AuthService } from '../services/auth.service.js';
+import { ProjectFeature } from './project.js';
 
 export const AuthFeature = {
 
@@ -13,8 +14,8 @@ export const AuthFeature = {
     Http.setToken(token);
     try {
       Store.setUser(await AuthService.me());
-      AuthFeature._showApp();
-    } catch(e) {
+      await AuthFeature._showApp();
+    } catch {
       localStorage.removeItem('litabase_token');
       AuthFeature._showAuthScreen();
     }
@@ -28,7 +29,7 @@ export const AuthFeature = {
     Events.emit('auth:logout');
   },
 
-  _showApp() {
+  async _showApp() {
     document.getElementById('auth-screen').classList.add('hidden');
     document.getElementById('app').classList.remove('hidden');
     // Respect whatever page the URL hash points to (e.g. user refreshed on /connections).
@@ -39,12 +40,17 @@ export const AuthFeature = {
         || (role !== 'admin' && page === 'admin');
       item.classList.toggle('hidden', hidden);
     });
-    document.getElementById('new-dashboard-btn').classList.toggle('hidden', role === 'viewer');
     document.getElementById('add-widget-btn').classList.toggle('hidden', role === 'viewer');
     document.getElementById('delete-dashboard-btn').classList.toggle('hidden', role === 'viewer');
     document.getElementById('new-connection-btn').classList.toggle('hidden', role !== 'admin');
-    if (role === 'viewer') history.replaceState(null, '', location.pathname);
-    Router.start('dashboards');
+    await ProjectFeature.initialize();
+    const restored = location.hash ? null : ProjectFeature.restoreActiveProject();
+    if (restored) {
+      Router.navigate('dashboards', { replace: true, query: { project: restored } });
+    } else {
+      Router.start('dashboards');
+    }
+    ProjectFeature.syncDashboardButton();
     Events.emit('auth:login', Store.getUser());
   },
 
@@ -83,7 +89,7 @@ export const AuthFeature = {
         localStorage.setItem('litabase_token', res.token);
         Http.setToken(res.token);
         Store.setUser(res.user);
-        AuthFeature._showApp();
+        await AuthFeature._showApp();
       } catch(err) {
         document.getElementById('login-error').textContent = err.message;
       }
@@ -101,7 +107,7 @@ export const AuthFeature = {
         localStorage.setItem('litabase_token', res.token);
         Http.setToken(res.token);
         Store.setUser(res.user);
-        AuthFeature._showApp();
+        await AuthFeature._showApp();
       } catch(err) {
         document.getElementById('register-error').textContent = err.message;
       }

@@ -137,3 +137,153 @@ it('makes no setup writes if the connection grant is revoked during verification
   expect(runner.runQuery).toHaveBeenCalledTimes(1);
   expect(db.query.mock.calls.some(([statement]) => /^\s*(INSERT|UPDATE)/.test(statement))).toBe(false);
 });
+
+it('lets only an existing project own a new setup source', async () => {
+  const projectId = '123e4567-e89b-42d3-a456-426614174001';
+  db.query.mockResolvedValueOnce(result());
+  await expect(setup.connect({ user, body: { ...body, project_id: projectId } }, res))
+    .rejects.toThrow('Project not found');
+  expect(runner.listTables).not.toHaveBeenCalled();
+  expect(admin.change).not.toHaveBeenCalled();
+});
+
+it('links a project source with explicit access and no legacy connection grant', async () => {
+  const projectId = '123e4567-e89b-42d3-a456-426614174001';
+  const saved = { ...step, project_id: projectId };
+  db.query
+    .mockResolvedValueOnce(result({ id: projectId }))
+    .mockResolvedValueOnce(result())
+    .mockResolvedValueOnce(result({}))
+    .mockResolvedValueOnce(result({ id: 'c' }))
+    .mockResolvedValueOnce(result())
+    .mockResolvedValueOnce(result())
+    .mockResolvedValueOnce(result())
+    .mockResolvedValueOnce(result(saved));
+
+  await setup.connect({ user, body: { ...body, project_id: projectId } }, res);
+
+  expect(res.json).toHaveBeenCalledWith(saved);
+  const statements = db.query.mock.calls.map(([sql]) => sql);
+  expect(statements.some(sql => sql.includes('INSERT INTO project_sources'))).toBe(true);
+  expect(statements.some(sql => sql.includes('INSERT INTO project_source_grants'))).toBe(true);
+  expect(statements.some(sql => sql.includes('INSERT INTO connection_grants'))).toBe(false);
+  expect(statements.some(sql => sql.includes('project_id'))).toBe(true);
+});
+
+it('starts a separate source setup for a second project instead of conflicting with the first', async () => {
+  const projectId = '123e4567-e89b-42d3-a456-426614174002';
+  const saved = { ...step, project: 'Second', project_id: projectId, connection_id: 'c2' };
+  db.query
+    .mockResolvedValueOnce(result({ id: projectId }))
+    .mockResolvedValueOnce(result())
+    .mockResolvedValueOnce(result({}))
+    .mockResolvedValueOnce(result({ id: 'c2' }))
+    .mockResolvedValueOnce(result())
+    .mockResolvedValueOnce(result())
+    .mockResolvedValueOnce(result())
+    .mockResolvedValueOnce(result(saved));
+
+  await setup.connect({ user, body: { ...body, project: 'Second', project_id: projectId } }, res);
+
+  expect(res.json).toHaveBeenCalledWith(saved);
+  const statements = db.query.mock.calls.map(([sql]) => sql);
+  expect(statements.some(sql => sql.includes('SELECT * FROM connections'))).toBe(false);
+  expect(db.query.mock.calls.find(([sql]) => sql.includes('INSERT INTO project_sources'))[1])
+    .toEqual([projectId, 'c2', 'owner']);
+  expect(db.query.mock.calls.find(([sql]) => sql.includes('INSERT INTO project_source_grants'))[1])
+    .toEqual([projectId, 'c2', 'owner', 'owner']);
+  expect(db.query.mock.calls.find(([sql]) => sql.includes('INSERT INTO setup_progress'))[1])
+    .toEqual(['owner', 'Second', 'c2', projectId]);
+  expect(db.query.mock.calls.find(([sql]) => sql.includes('FROM setup_progress'))[0])
+    .toContain('project_id=$2');
+});
+
+it('reads setup progress independently for the requested project', async () => {
+  const projectId = '123e4567-e89b-42d3-a456-426614174002';
+  const saved = { ...step, project: 'Second', project_id: projectId, connection_id: 'c2' };
+  db.query.mockResolvedValueOnce(result(saved));
+
+  await setup.status({ user, query: { project_id: projectId } }, res);
+
+  expect(db.query).toHaveBeenCalledWith(
+    expect.stringContaining('WHERE user_id=$1 AND project_id=$2'),
+    ['owner', projectId]
+  );
+  expect(res.json).toHaveBeenCalledWith(saved);
+});
+
+it('finishes the matching project setup without changing another project progress row', async () => {
+  const projectId = '123e4567-e89b-42d3-a456-426614174002';
+  const saved = { ...step, project_id: projectId, dashboard_id: 'd' };
+  db.query
+    .mockResolvedValueOnce(result({ ...source, verified_version: 'v1' }))
+    .mockResolvedValueOnce(result({ ...step, project_id: projectId }))
+    .mockResolvedValueOnce(result({ version: 'v1' }))
+    .mockResolvedValueOnce(result({ project_name: 'Shop' }))
+    .mockResolvedValueOnce(result({ id: 'q' }))
+    .mockResolvedValueOnce(result({ id: 'd' }))
+    .mockResolvedValueOnce(result())
+    .mockResolvedValueOnce(result())
+    .mockResolvedValueOnce(result(saved));
+
+  await setup.finish({ user, body: finish }, res);
+
+  const progressLookup = db.query.mock.calls.find(([sql]) => sql.includes('WHERE user_id=$1 AND connection_id=$2'));
+  expect(progressLookup[1]).toEqual(['owner', 'c']);
+  const progressUpdate = db.query.mock.calls.find(([sql]) => sql.includes('UPDATE setup_progress'));
+  expect(progressUpdate[0]).toContain('WHERE user_id=$1 AND project_id=$3');
+  expect(progressUpdate[1]).toEqual(['owner', 'd', projectId]);
+});
+
+it('creates a project-owned starter query and dashboard after rechecking project source access', async () => {
+  const projectId = '123e4567-e89b-42d3-a456-426614174001';
+  const saved = { ...step, project_id: projectId, dashboard_id: 'd' };
+  db.query
+    .mockResolvedValueOnce(result({ ...source, verified_version: 'v1' }))
+    .mockResolvedValueOnce(result({ ...step, project_id: projectId }))
+    .mockResolvedValueOnce(result({ version: 'v1' }))
+    .mockResolvedValueOnce(result({ project_name: 'Shop' }))
+    .mockResolvedValueOnce(result({ id: 'q' }))
+    .mockResolvedValueOnce(result({ id: 'd' }))
+    .mockResolvedValueOnce(result())
+    .mockResolvedValueOnce(result())
+    .mockResolvedValueOnce(result(saved));
+
+  await setup.finish({ user, body: finish }, res);
+
+  expect(res.json).toHaveBeenCalledWith(saved);
+  const queryInsert = db.query.mock.calls.find(([sql]) => sql.includes('INSERT INTO queries'));
+  expect(queryInsert[0]).toContain('project_id');
+  expect(queryInsert[1]).toEqual(['Rows in orders', 'SELECT COUNT(*) AS row_count FROM "public"."orders"', 'c', 'owner', projectId]);
+  const dashInsert = db.query.mock.calls.find(([sql]) => sql.includes('INSERT INTO dashboards'));
+  expect(dashInsert[0]).toContain('project_id');
+  expect(dashInsert[1]).toEqual(['Starter dashboard', 'Starter dashboard · UTC', 'owner', projectId]);
+});
+
+it('labels project sample data distinctly and refuses a revoked project source grant', async () => {
+  const projectId = '123e4567-e89b-42d3-a456-426614174001';
+  const sampleSource = { type: 'sqlite', database_name: ':litabase-sample:', verified_version: 'v1' };
+  const saved = { ...step, project_id: projectId, dashboard_id: 'd' };
+  db.query
+    .mockResolvedValueOnce(result(sampleSource))
+    .mockResolvedValueOnce(result({ ...step, project_id: projectId }))
+    .mockResolvedValueOnce(result({ version: 'v1' }))
+    .mockResolvedValueOnce(result({ project_name: 'Shop' }))
+    .mockResolvedValueOnce(result({ id: 'q' }))
+    .mockResolvedValueOnce(result({ id: 'd' }))
+    .mockResolvedValueOnce(result())
+    .mockResolvedValueOnce(result())
+    .mockResolvedValueOnce(result(saved));
+  await setup.finish({ user, body: finish }, res);
+  const dashInsert = db.query.mock.calls.find(([sql]) => sql.includes('INSERT INTO dashboards'));
+  expect(dashInsert[1]).toEqual(['Sample dashboard', 'Sample data · UTC', 'owner', projectId]);
+
+  db.query.mockReset();
+  db.query
+    .mockResolvedValueOnce(result({ ...source, verified_version: 'v1' }))
+    .mockResolvedValueOnce(result({ ...step, project_id: projectId }))
+    .mockResolvedValueOnce(result({ version: 'v1' }))
+    .mockResolvedValueOnce(result());
+  await expect(setup.finish({ user, body: finish }, res)).rejects.toMatchObject({ statusCode: 403 });
+  expect(db.query.mock.calls.some(([sql]) => /^\s*INSERT/m.test(sql))).toBe(false);
+});

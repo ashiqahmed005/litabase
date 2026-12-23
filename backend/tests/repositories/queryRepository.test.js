@@ -15,6 +15,26 @@ describe('findAll()', () => {
   });
 });
 
+describe('findAll() scope filters', () => {
+  it('applies project and legacy filters to the authorized query list', async () => {
+    db.query.mockResolvedValue({ rows: [q] });
+    const user = { id: 'editor-1', role: 'editor' };
+
+    await repo.findAll(user, { projectId: 'p1' });
+    let [sql, params] = db.query.mock.calls[0];
+    expect(sql).toContain('q.project_id = $2');
+    expect(params).toEqual(['editor-1', 'p1']);
+
+    await repo.findAll(user, { legacy: true });
+    [sql, params] = db.query.mock.calls[1];
+    expect(sql).toContain('q.project_id IS NULL');
+    expect(params).toEqual(['editor-1']);
+
+    expect(await repo.findAll(undefined, { projectId: 'p1' })).toEqual([]);
+    expect(db.query).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('findById()', () => {
   it('returns the query for a known id', async () => {
     db.query.mockResolvedValue({ rows: [q] });

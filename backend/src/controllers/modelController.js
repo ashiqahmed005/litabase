@@ -2,7 +2,8 @@ const modelRepo = require('../repositories/modelRepository');
 const { ForbiddenError, NotFoundError } = require('../errors/AppError');
 
 async function list(req, res) {
-  res.json(await modelRepo.findAll(req.user));
+  const { project_id: projectId, scope } = req.query || {};
+  res.json(await modelRepo.findAll(req.user, { projectId, legacy: scope === 'legacy' }));
 }
 
 async function findOne(req, res) {

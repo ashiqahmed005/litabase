@@ -53,7 +53,8 @@ async function runSavedCached(req, row, conn, sql, values) {
 }
 
 async function list(req, res) {
-  res.json(await queryRepo.findAll(req.user));
+  const { project_id: projectId, scope } = req.query || {};
+  res.json(await queryRepo.findAll(req.user, { projectId, legacy: scope === 'legacy' }));
 }
 
 async function history(req, res) {

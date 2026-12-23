@@ -16,6 +16,29 @@ describe('findAll()', () => {
   });
 });
 
+describe('findAll() scope filters', () => {
+  it('passes an explicit project filter for an administrator', async () => {
+    db.query.mockResolvedValue({ rows: [dash] });
+    await repo.findAll({ id: 'admin-1', role: 'admin' }, { projectId: 'p1' });
+    const [sql, params] = db.query.mock.calls[0];
+    expect(sql).toContain('d.project_id = $1');
+    expect(params).toEqual(['p1']);
+  });
+
+  it('combines project or legacy filters with editor access', async () => {
+    db.query.mockResolvedValue({ rows: [dash] });
+    await repo.findAll({ id: 'editor-1', role: 'editor' }, { projectId: 'p1' });
+    let [sql, params] = db.query.mock.calls[0];
+    expect(sql).toContain('d.project_id = $2');
+    expect(params).toEqual(['editor-1', 'p1']);
+
+    await repo.findAll({ id: 'editor-1', role: 'editor' }, { legacy: true });
+    [sql, params] = db.query.mock.calls[1];
+    expect(sql).toContain('d.project_id IS NULL');
+    expect(params).toEqual(['editor-1']);
+  });
+});
+
 describe('findById()', () => {
   it('returns the dashboard for a known id', async () => {
     db.query.mockResolvedValue({ rows: [dash] });

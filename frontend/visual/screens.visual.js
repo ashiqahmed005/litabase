@@ -5,6 +5,7 @@ const connectionId = '123e4567-e89b-42d3-a456-426614174000';
 const responses = {
   'POST /api/auth/login': { token: 'visual-test', user },
   'GET /api/setup': { fresh: false },
+  'GET /api/projects': [],
   'GET /api/connections': [
     { id: connectionId, name: 'Warehouse', type: 'postgres', host: 'db.example.test' },
   ],
@@ -61,6 +62,10 @@ const responses = {
       cron_expression: '0 * * * *', is_active: true, last_evaluated_at: null,
     },
   ],
+  [`POST /api/connections/${connectionId}/preview`]: {
+    schema: 'sales', table: 'orders', columns: ['order_id', 'amount'], rows: [[1, 1250]],
+    rowCount: 1, rowLimit: 100, truncated: false,
+  },
   'POST /api/queries/run': { columns: ['one'], rows: [[1]], rowCount: 1 },
   'POST /api/queries/query-1/run': {
     columns: ['region', 'revenue'], rows: [['North', 1250], ['South', 980]], rowCount: 2,
@@ -300,7 +305,9 @@ test('dashboard list after login', async ({ page }) => {
   await expect(page.getByText('Returning customers')).toBeVisible();
   await capture(page, 'dashboards');
   await page.getByRole('button', { name: 'Project setup' }).click();
-  await expect(page.getByText(/Explore six sample orders/)).toBeVisible();
+  const dialog = page.getByRole('dialog', { name: 'New project' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByLabel('Start with')).toHaveValue('sample');
   await capture(page, 'project-setup');
 });
 
@@ -328,9 +335,11 @@ test('authorized schema browser shows table columns', async ({ page }) => {
   await expect(page.getByText('Warehouse')).toBeVisible();
   await page.getByRole('button', { name: 'Tables', exact: true }).click();
   await expect(page.getByText('sales.orders')).toBeVisible();
-  await page.getByRole('button', { name: 'Show columns' }).first().click();
-  await expect(page.getByText('order_id')).toBeVisible();
-  await expect(page.getByText('Primary key')).toBeVisible();
+  await page.getByRole('button', { name: 'Preview sales.orders' }).click();
+  await page.getByRole('tab', { name: 'Columns' }).click();
+  const columnsPanel = page.getByRole('tabpanel', { name: 'Columns' });
+  await expect(columnsPanel.getByText('order_id')).toBeVisible();
+  await expect(columnsPanel.getByText('Primary key')).toBeVisible();
   await capture(page, 'schema-browser');
 });
 

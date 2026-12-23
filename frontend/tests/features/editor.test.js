@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Events } from '../../js/framework/events.js';
+import { Store } from '../../js/core/store.js';
 import { EditorFeature } from '../../js/features/editor.js';
 import { Modal } from '../../js/ui/modal.js';
 import { Toast } from '../../js/ui/toast.js';
@@ -9,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   keyBindings: [],
   reconfigured: [],
+  setStates: [],
   run: vi.fn(),
   renderTable: vi.fn(),
   renderChart: vi.fn(),
@@ -33,6 +35,11 @@ vi.mock('@codemirror/view', () => ({
     constructor({ parent, state }) {
       this.state = { doc: { length: state.doc.length, toString: () => state.doc } };
       this.parent = parent;
+    }
+    setState(state) {
+      const current = state.doc.toString();
+      mocks.setStates.push(state);
+      this.state = { doc: { length: current.length, toString: () => current } };
     }
     dispatch({ changes, effects }) {
       if (effects) {
@@ -131,7 +138,10 @@ describe('EditorFeature SQL editing and execution', () => {
       schema: 'public', name: 'orders', type: 'table', columns: [{ name: 'id' }, { name: 'total' }],
     }] });
     mocks.columns.mockReset().mockResolvedValue({ columns: [{ name: 'id' }, { name: 'total' }] });
+    mocks.navigate.mockReset();
+    Store.clearProjectScope();
     mocks.reconfigured.length = 0;
+    mocks.setStates.length = 0;
     mocks.sql.mockClear();
     mocks.renderTable.mockReset();
     mocks.renderChart.mockReset();
@@ -649,6 +659,51 @@ describe('EditorFeature SQL editing and execution', () => {
     expect(EditorFeature.getSql()).toBe('SELECT 2;');
   });
 
+  it('waits for the editor to initialize before applying an opened query', async () => {
+    let resolveConnections;
+    mocks.loadConnections.mockReturnValue(new Promise(resolve => { resolveConnections = resolve; }));
+    mocks.queryGet.mockResolvedValue({ sql_text: 'SELECT 7;', connection_id: 'connection-1' });
+    EditorFeature.setSql('');
+
+    const entry = mocks.enter();
+    Events.emit('query:open', { id: 'query-1' });
+    await vi.waitFor(() => expect(mocks.queryGet).toHaveBeenCalled());
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    expect(EditorFeature.getSql()).toBe('');
+
+    resolveConnections();
+    await entry;
+    await vi.waitFor(() => expect(EditorFeature.getSql()).toBe('SELECT 7;'));
+  });
+
+  it('keeps the active project when opening saved SQL, models and table previews in the editor', async () => {
+    Store.setUser({ id: 'editor-1', role: 'editor' });
+    Store.setProjects([{ id: 'project-1', name: 'Alpha', member_role: 'author' }]);
+    Store.setActiveProjectId('project-1');
+    mocks.queryGet.mockResolvedValue({ sql_text: 'SELECT 1;', connection_id: 'connection-1' });
+    mocks.modelGet.mockResolvedValue({ sql_text: 'SELECT 2;', connection_id: 'connection-1' });
+    await mocks.enter();
+
+    Events.emit('query:open', { id: 'query-1' });
+    await vi.waitFor(() => expect(EditorFeature.getSql()).toBe('SELECT 1;'));
+    expect(mocks.navigate).toHaveBeenLastCalledWith('editor', { query: { project: 'project-1' } });
+
+    Events.emit('model:open', { id: 'model-1' });
+    await vi.waitFor(() => expect(EditorFeature.getSql()).toBe('SELECT 2;'));
+    expect(mocks.navigate).toHaveBeenLastCalledWith('editor', { query: { project: 'project-1' } });
+
+    Events.emit('query:open-sql', { sql: 'SELECT 3;', connectionId: 'connection-1' });
+    await vi.waitFor(() => expect(EditorFeature.getSql()).toBe('SELECT 3;'));
+    expect(mocks.navigate).toHaveBeenLastCalledWith('editor', { query: { project: 'project-1' } });
+
+    Events.emit('connection:table-open', {
+      connection: { id: 'connection-1', type: 'postgres' },
+      table: { schema: 'public', name: 'orders' },
+    });
+    await vi.waitFor(() => expect(EditorFeature.getSql()).toContain('FROM "public"."orders"'));
+    expect(mocks.navigate).toHaveBeenLastCalledWith('editor', { query: { project: 'project-1' } });
+  });
+
   it('does not let a pending model replace a subsequently opened saved query', async () => {
     let resolveModel;
     mocks.modelGet.mockImplementation(() => new Promise(resolve => { resolveModel = resolve; }));
@@ -808,4 +863,69 @@ describe('EditorFeature SQL editing and execution', () => {
     confirm.click();
     await vi.waitFor(() => expect(mocks.modelCreate).toHaveBeenCalledTimes(2));
   });
+  it('aborts an in-flight run and clears project-scoped source state when the project changes', async () => {
+    let resolveQuery;
+    let querySignal;
+    mocks.run.mockImplementation((_connection, _sql, signal) => {
+      querySignal = signal;
+      return new Promise(resolve => { resolveQuery = resolve; });
+    });
+    await mocks.enter();
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    const select = document.getElementById('connection-select');
+    select.value = 'connection-1';
+    select.dispatchEvent(new Event('change'));
+    await vi.waitFor(() => expect(mocks.schema).toHaveBeenCalled());
+
+    EditorFeature.setSql('SELECT 1;');
+    document.getElementById('run-query-btn').click();
+    await vi.waitFor(() => expect(resolveQuery).toBeTypeOf('function'));
+
+    Store.setActiveProjectId('project-2');
+    Events.emit('project:changed', {
+      projectId: 'project-2', previousProjectId: 'project-1', source: 'picker',
+    });
+
+    expect(querySignal.aborted).toBe(true);
+    expect(select.options).toHaveLength(1);
+    expect(select.value).toBe('');
+    expect(document.getElementById('results-section').classList.contains('hidden')).toBe(true);
+    resolveQuery({ columns: ['stale'], rows: [['stale']], rowCount: 1 });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(mocks.renderTable).not.toHaveBeenCalled();
+  });
+
+  it('keeps SQL buffers and undo state scoped per project', async () => {
+    await mocks.enter();
+    Store.setActiveProjectId('project-a');
+    Events.emit('project:changed', {
+      projectId: 'project-a', previousProjectId: 'project-2', source: 'picker',
+    });
+    EditorFeature.setSql("SELECT 'alpha';");
+    const initialStates = mocks.setStates.length;
+
+    Store.setActiveProjectId('project-b');
+    Events.emit('project:changed', {
+      projectId: 'project-b', previousProjectId: 'project-a', source: 'picker',
+    });
+    expect(EditorFeature.getSql()).toBe('');
+    EditorFeature.setSql("SELECT 'beta';");
+    expect(mocks.setStates).toHaveLength(initialStates + 1);
+    const projectBState = mocks.setStates.at(-1);
+
+    Store.setActiveProjectId('project-a');
+    Events.emit('project:changed', {
+      projectId: 'project-a', previousProjectId: 'project-b', source: 'picker',
+    });
+    expect(EditorFeature.getSql()).toBe("SELECT 'alpha';");
+    expect(mocks.setStates).toHaveLength(initialStates + 2);
+    expect(mocks.setStates.at(-1)).not.toBe(projectBState);
+
+    Store.setActiveProjectId('project-b');
+    Events.emit('project:changed', {
+      projectId: 'project-b', previousProjectId: 'project-a', source: 'picker',
+    });
+    expect(EditorFeature.getSql()).toBe("SELECT 'beta';");
+  });
+
 });

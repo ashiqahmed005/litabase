@@ -15,6 +15,7 @@ const items$    = signal(null);
 let _allQueries = [];
 let _fuse       = null;
 let _list       = null;
+let _listRequest = 0;
 
 // ── Private ───────────────────────────────────────────────────────────────────
 
@@ -22,17 +23,35 @@ function _applySearch(term = document.getElementById('queries-search').value.tri
   items$.set(term && _fuse ? _fuse.search(term).map(r => r.item) : _allQueries);
 }
 
+function _resetScope() {
+  _listRequest++;
+  _allQueries = [];
+  _fuse = null;
+  const input = document.getElementById('queries-search');
+  if (input) input.value = '';
+  items$.set(null);
+}
+
 async function _loadPage() {
+  const request = ++_listRequest;
   document.getElementById('queries-search').value = '';
   items$.set(null);
   try {
-    _allQueries = await QueryService.list();
+    const queries = await QueryService.list();
+    if (request !== _listRequest) return;
+    _allQueries = Array.isArray(queries) ? queries : [];
     _fuse = new Fuse(_allQueries, {
       keys: ['name', 'description', 'connection_name'],
       threshold: 0.35,
     });
-    items$.set(_allQueries);
-  } catch(err) { Toast.error(err.message); }
+    _applySearch('');
+  } catch(err) {
+    if (request !== _listRequest) return;
+    _allQueries = [];
+    _fuse = null;
+    items$.set([]);
+    Toast.error(err.message);
+  }
 }
 
 function _openInEditor(id) {
@@ -78,5 +97,6 @@ export const QueriesFeature = {
 
     // Refresh when a query is saved from the editor.
     Events.on('query:saved', _loadPage);
+    Events.on('project:changed', _resetScope);
   },
 };

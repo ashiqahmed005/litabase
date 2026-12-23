@@ -6,6 +6,7 @@ import { Modal } from './ui/modal.js';
 import { Router } from './core/router.js';
 import { AdminFeature } from './features/admin.js';
 import { AuthFeature } from './features/auth.js';
+import { ProjectFeature } from './features/project.js';
 import { EditorFeature } from './features/editor.js';
 import { BuilderFeature } from './features/builder.js';
 import { ConnectionsFeature } from './features/connections.js';
@@ -23,6 +24,7 @@ document.addEventListener('DOMContentLoaded', () => {
   Router.init(); // wire browser back/forward buttons
 
   // Each feature registers its own DOM events and Router.onEnter hooks.
+  ProjectFeature.init();
   initSetup();
   AuthFeature.init();
   AdminFeature.init();
@@ -38,10 +40,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Shared navigation — nav links and back buttons are not owned by any single feature.
   document.querySelectorAll('.nav-item[data-page]').forEach(item => {
-    item.addEventListener('click', (e) => { e.preventDefault(); Router.navigate(item.dataset.page); });
+    item.addEventListener('click', (e) => { e.preventDefault(); ProjectFeature.navigateTo(item.dataset.page); });
   });
   document.querySelectorAll('.back-btn[data-page]').forEach(btn => {
-    btn.addEventListener('click', (e) => { e.preventDefault(); Router.navigate(btn.dataset.page); });
+    btn.addEventListener('click', (e) => { e.preventDefault(); ProjectFeature.navigateTo(btn.dataset.page); });
   });
 
   // Sidebar toggle — desktop collapses; mobile opens as overlay.
