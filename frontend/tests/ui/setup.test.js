@@ -18,27 +18,25 @@ beforeEach(() => {
 
 afterEach(() => vi.restoreAllMocks());
 
-it('shows admin setup only and resumes the saved source without creating it again', async () => {
+it('shows admin setup only and resumes the saved source in the table browser without creating it again', async () => {
   document.body.innerHTML = '<button id="setup-btn"></button><div id="body"></div>';
   const content = document.getElementById('body');
   vi.spyOn(Modal,'open').mockImplementation((title,form)=>content.replaceChildren(form));
   vi.spyOn(Modal,'close').mockImplementation(()=>{});
+  const navigate = vi.spyOn(Router,'navigate').mockImplementation(()=>{});
   const open = vi.spyOn(DashboardFeature,'open').mockResolvedValue();
-  const get = vi.spyOn(Http,'get').mockImplementation(async path => {
-    if (path === '/setup') return {connection_id:'sample'};
-    if (path.endsWith('tables')) return {tables:[{schema:'main',name:'orders'}]};
-    return {columns:[{name:'region',data_type:'TEXT'}]};
-  });
-  const post = vi.spyOn(Http,'post').mockResolvedValue({dashboard_id:'dashboard'});
+  const get = vi.spyOn(Http,'get').mockResolvedValue({connection_id:'sample'});
+  const post = vi.spyOn(Http,'post').mockResolvedValue({});
   initSetup();
   Events.emit('auth:login',{role:'viewer'});
   expect(get).not.toHaveBeenCalled();
   Events.emit('auth:login',{role:'admin'});
+  await vi.waitFor(()=>expect(get).toHaveBeenCalledWith('/setup'));
+  expect(navigate).not.toHaveBeenCalled();
   document.getElementById('setup-btn').click();
-  await vi.waitFor(()=>expect(content.textContent).toContain('region (TEXT)'));
-  content.querySelector('[type=submit]').click();
-  await vi.waitFor(()=>expect(open).toHaveBeenCalledWith('dashboard'));
-  expect(post).toHaveBeenCalledExactlyOnceWith('/setup/finish',{connection:'sample',schema:'main',table:'orders'});
+  await vi.waitFor(()=>expect(navigate).toHaveBeenCalledWith('tables',{query:{connection:'sample'}}));
+  expect(post).not.toHaveBeenCalled();
+  expect(open).not.toHaveBeenCalled();
 });
 
 it('offers ClickHouse with the correct HTTP TLS port defaults', async () => {
@@ -107,21 +105,17 @@ it('creates a project from first use and opens an empty dashboard in that scope'
   expect(close).toHaveBeenCalled();
 });
 
-it('sets up sample data inside a new project and opens its dashboard with project scope', async () => {
+it('sets up sample data inside a new project and opens its table browser with project scope', async () => {
   document.body.innerHTML = '<button id="setup-btn"></button><div id="body"></div>';
   const content = document.getElementById('body');
   Store.setUser({ id: 'admin-1', role: 'admin' });
   vi.spyOn(Modal,'open').mockImplementation((title,form)=>content.replaceChildren(form));
-  vi.spyOn(Modal,'close').mockImplementation(()=>{});
-  const get = vi.spyOn(Http,'get').mockImplementation(async path => {
-    if (path === '/setup') return { fresh: true };
-    if (path.includes('/tables')) return { tables: [{ schema: 'public', name: 'orders' }] };
-    return { columns: [{ name: 'id', data_type: 'BIGINT' }] };
-  });
+  const close = vi.spyOn(Modal,'close').mockImplementation(()=>{});
+  const get = vi.spyOn(Http,'get').mockResolvedValue({ fresh: true });
+  const navigate = vi.spyOn(Router,'navigate').mockImplementation(()=>{});
   const post = vi.spyOn(Http,'post').mockImplementation(async (path, body) => {
     if (path === '/projects') return { id: 'p1', name: body.name };
     if (path === '/setup/source') return { connection_id: 'sample-1' };
-    if (path === '/setup/finish') return { dashboard_id: 'd1' };
     throw new Error(`unexpected ${path}`);
   });
   vi.spyOn(ProjectFeature,'registerProject').mockImplementation(project => project);
@@ -141,19 +135,18 @@ it('sets up sample data inside a new project and opens its dashboard with projec
   authorize.checked = true;
   content.querySelector('[type=submit]').click();
 
-  await vi.waitFor(()=>expect(content.textContent).toContain('id (BIGINT)'));
+  await vi.waitFor(()=>expect(navigate).toHaveBeenCalledWith('tables', {
+    query: { project: 'p1', connection: 'sample-1' },
+  }));
   expect(post).toHaveBeenCalledWith('/setup/source', expect.objectContaining({
     project: 'Acme', project_id: 'p1', authorize: true, sample: true,
   }));
-  expect(get).toHaveBeenCalledWith('/connections/sample-1/tables?project_id=p1');
-  expect(get).toHaveBeenCalledWith('/connections/sample-1/columns?schema=public&table=orders&project_id=p1');
-
-  content.querySelector('[type=submit]').click();
-  await vi.waitFor(()=>expect(open).toHaveBeenCalledWith('d1', { query: { project: 'p1' } }));
-  expect(post).toHaveBeenCalledWith('/setup/finish', {
-    connection: 'sample-1', schema: 'public', table: 'orders',
-  });
+  expect(post.mock.calls.some(([path]) => path === '/setup/finish')).toBe(false);
+  expect(get).toHaveBeenCalledWith('/setup');
+  expect(get.mock.calls.some(([path]) => path.includes('/connections/'))).toBe(false);
   expect(activate).toHaveBeenCalledWith('p1', { navigate: false });
+  expect(close).toHaveBeenCalled();
+  expect(open).not.toHaveBeenCalled();
 });
 
 it('opens the completed project setup dashboard from Existing dashboards', async () => {
@@ -173,28 +166,26 @@ it('opens the completed project setup dashboard from Existing dashboards', async
   expect(get).toHaveBeenCalledWith('/setup');
 });
 
-it('resumes an unfinished project source by continuing at the project table picker', async () => {
+it('resumes an unfinished project source by opening its table browser', async () => {
   document.body.innerHTML = '<button id="setup-btn"></button><div id="body"></div>';
-  const content = document.getElementById('body');
   Store.setUser({ id: 'admin-1', role: 'admin' });
-  vi.spyOn(Modal,'open').mockImplementation((title,form)=>content.replaceChildren(form));
   vi.spyOn(Modal,'close').mockImplementation(()=>{});
-  vi.spyOn(Http,'get').mockImplementation(async path => {
-    if (path === '/setup') {
-      return { project: 'Acme', project_id: 'p1', connection_id: 'c1', dashboard_id: null };
-    }
-    if (path.includes('/tables')) return { tables: [{ schema: 'public', name: 'orders' }] };
-    return { columns: [{ name: 'id', data_type: 'INT' }] };
+  const navigate = vi.spyOn(Router,'navigate').mockImplementation(()=>{});
+  const get = vi.spyOn(Http,'get').mockResolvedValue({
+    project: 'Acme', project_id: 'p1', connection_id: 'c1', dashboard_id: null,
   });
-  vi.spyOn(ProjectFeature,'ensureProject').mockResolvedValue({ id: 'p1', name: 'Acme' });
-  vi.spyOn(ProjectFeature,'activateProject').mockResolvedValue({ id: 'p1', name: 'Acme' });
-  const open = vi.spyOn(DashboardFeature,'open').mockResolvedValue();
+  const ensure = vi.spyOn(ProjectFeature,'ensureProject').mockResolvedValue({ id: 'p1', name: 'Acme' });
+  const activate = vi.spyOn(ProjectFeature,'activateProject').mockResolvedValue({ id: 'p1', name: 'Acme' });
 
   initSetup();
   document.getElementById('setup-btn').click();
-  await vi.waitFor(()=>expect(content.textContent).toContain('id (INT)'));
-  expect(content.textContent).toContain('Project: Acme');
-  expect(content.querySelector('[aria-label="Table"]')).not.toBeNull();
+  await vi.waitFor(()=>expect(navigate).toHaveBeenCalledWith('tables', {
+    query: { project: 'p1', connection: 'c1' },
+  }));
+  expect(get).toHaveBeenCalledWith('/setup');
+  expect(get.mock.calls.some(([path]) => path.includes('/connections/'))).toBe(false);
+  expect(ensure).toHaveBeenCalledWith('p1');
+  expect(activate).toHaveBeenCalledWith('p1', { navigate: false });
 });
 
 it('resumes setup for the active project independently', async () => {

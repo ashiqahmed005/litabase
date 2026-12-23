@@ -64,6 +64,8 @@ it('links a saved connection to the project that was active when the save starte
   vi.spyOn(Modal, 'open').mockImplementation((_title, form) => modalContent.replaceChildren(form));
   vi.spyOn(Modal, 'close').mockImplementation(() => modalContent.replaceChildren());
   vi.spyOn(Router, 'onEnter').mockImplementation(() => {});
+  vi.spyOn(Router, 'current').mockReturnValue({ page: 'connections', id: null, query: {} });
+  const navigate = vi.spyOn(Router, 'navigate').mockImplementation(() => {});
 
   ConnectionsFeature.init();
   document.getElementById('new-connection-btn').click();
@@ -79,4 +81,72 @@ it('links a saved connection to the project that was active when the save starte
   expect(linkSource).toHaveBeenCalledTimes(1);
   expect(grantSource).toHaveBeenCalledTimes(1);
   expect(invalidate).toHaveBeenCalled();
+  expect(navigate).not.toHaveBeenCalled();
+});
+
+it('opens a saved project connection in its table browser', async () => {
+  document.body.innerHTML = `
+    <input id="connections-search">
+    <button id="new-connection-btn"></button>
+    <div id="connections-list"></div>
+    <div id="modal-content"></div>`;
+  const modalContent = document.getElementById('modal-content');
+  Store.setUser({ id: 'admin-1', role: 'admin' });
+  Store.setProjects([{ id: 'p1', name: 'Alpha' }]);
+  Store.setActiveProjectId('p1');
+  Store.setProjectUnavailable(false);
+
+  vi.spyOn(ConnectionService, 'create').mockResolvedValue({ id: 'connection-9', name: 'Warehouse' });
+  vi.spyOn(ConnectionService, 'list').mockResolvedValue([]);
+  vi.spyOn(ProjectService, 'linkSource').mockResolvedValue();
+  vi.spyOn(ProjectService, 'grantSource').mockResolvedValue();
+  vi.spyOn(Toast, 'success').mockImplementation(() => {});
+  vi.spyOn(Toast, 'error').mockImplementation(() => {});
+  vi.spyOn(Modal, 'open').mockImplementation((_title, form) => modalContent.replaceChildren(form));
+  const close = vi.spyOn(Modal, 'close').mockImplementation(() => modalContent.replaceChildren());
+  vi.spyOn(Router, 'onEnter').mockImplementation(() => {});
+  vi.spyOn(Router, 'current').mockReturnValue({ page: 'connections', id: null, query: { project: 'p1' } });
+  const navigate = vi.spyOn(Router, 'navigate').mockImplementation(() => {});
+
+  ConnectionsFeature.init();
+  document.getElementById('new-connection-btn').click();
+  modalContent.querySelector('#conn-name').value = 'Warehouse';
+  modalContent.querySelector('#save-conn-btn').click();
+
+  await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith('tables', {
+    query: { project: 'p1', connection: 'connection-9' },
+  }));
+  expect(close).toHaveBeenCalled();
+});
+
+it('reopens a saved source in the same project-scoped table browser view', async () => {
+  document.body.innerHTML = `
+    <input id="connections-search">
+    <button id="new-connection-btn"></button>
+    <div id="connections-list"></div>`;
+  Store.setUser({ id: 'admin-1', role: 'admin' });
+  Store.setProjects([{ id: 'p1', name: 'Alpha' }]);
+  Store.setActiveProjectId('p1');
+  Store.setProjectUnavailable(false);
+  vi.spyOn(ConnectionService, 'list').mockResolvedValue([
+    { id: 'c1', name: 'Warehouse', type: 'postgres', host: 'db.internal' },
+  ]);
+  vi.spyOn(Toast, 'error').mockImplementation(() => {});
+  let enter;
+  vi.spyOn(Router, 'onEnter').mockImplementation((page, fn) => {
+    if (page === 'connections') enter = fn;
+  });
+  const navigate = vi.spyOn(Router, 'navigate').mockImplementation(() => {});
+
+  ConnectionsFeature.init();
+  enter();
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Browse tables'));
+  expect(document.querySelector('[id^="conn-tables-"]')).toBeNull();
+  const browse = [...document.querySelectorAll('button')]
+    .find(button => button.textContent === 'Browse tables');
+  browse.click();
+
+  expect(navigate).toHaveBeenCalledWith('tables', {
+    query: { project: 'p1', connection: 'c1' },
+  });
 });

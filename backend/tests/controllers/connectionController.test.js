@@ -6,7 +6,7 @@ jest.mock('../../src/services/queryRunner');
 const connRepo     = require('../../src/repositories/connectionRepository');
 const adminRepo    = require('../../src/repositories/adminRepository');
 const { encrypt }  = require('../../src/services/crypto');
-const { runQuery, listTables, listColumns, listSchema, quoteIdentifier } = require('../../src/services/queryRunner');
+const { runQuery, listTables, listTablesPage, listColumns, listSchema, quoteIdentifier } = require('../../src/services/queryRunner');
 const ctrl         = require('../../src/controllers/connectionController');
 const { ValidationError, NotFoundError } = require('../../src/errors/AppError');
 
@@ -127,6 +127,146 @@ describe('tables()', () => {
     expect(listTables).toHaveBeenCalledWith(conn);
     expect(res.json).toHaveBeenCalledWith({
       tables: [{ schema: 'public', name: 'orders', type: 'table' }],
+    });
+  });
+
+  it('pages through the catalog and applies hidden tables before deciding the next offset', async () => {
+    const restricted = {
+      ...conn,
+      hidden_tables: [{ schema: 'public', table: 'secret' }],
+    };
+    const rows = [
+      { schema: 'public', name: 'secret', type: 'table' },
+      { schema: 'sales', name: 'orders', type: 'table' },
+      { schema: 'public', name: 'orders', type: 'table' },
+      { schema: 'public', name: 'users', type: 'table' },
+    ];
+    connRepo.findById.mockResolvedValue(restricted);
+    listTablesPage.mockImplementation((_connection, { offset, limit }) =>
+      Promise.resolve(rows.slice(offset, offset + limit)));
+
+    const first = makeRes();
+    await ctrl.tables({ params: { id: 'c1' }, query: { limit: '1' } }, first);
+    expect(listTablesPage).toHaveBeenCalledWith(restricted, {
+      search: '', offset: 0, limit: 500,
+    });
+    expect(first.json).toHaveBeenCalledWith({
+      tables: [{ schema: 'sales', name: 'orders', type: 'table' }],
+      search: '', limit: 1, offset: 0, nextOffset: 2, hasMore: true,
+    });
+
+    const second = makeRes();
+    await ctrl.tables({ params: { id: 'c1' }, query: { limit: '1', offset: '2' } }, second);
+    expect(second.json).toHaveBeenCalledWith({
+      tables: [{ schema: 'public', name: 'orders', type: 'table' }],
+      search: '', limit: 1, offset: 2, nextOffset: 3, hasMore: true,
+    });
+  });
+
+  it('does not mark a complete page as having more when only hidden tables follow', async () => {
+    connRepo.findById.mockResolvedValue({
+      ...conn,
+      hidden_tables: [{ schema: 'public', table: 'secret' }],
+    });
+    listTablesPage.mockResolvedValue([
+      { schema: 'public', name: 'orders', type: 'table' },
+      { schema: 'public', name: 'secret', type: 'table' },
+    ]);
+
+    const res = makeRes();
+    await ctrl.tables({ params: { id: 'c1' }, query: { limit: '1', search: '  order  ' } }, res);
+
+    expect(listTablesPage).toHaveBeenCalledWith(expect.any(Object), {
+      search: 'order', offset: 0, limit: 500,
+    });
+    expect(res.json).toHaveBeenCalledWith({
+      tables: [{ schema: 'public', name: 'orders', type: 'table' }],
+      search: 'order', limit: 1, offset: 0, nextOffset: null, hasMore: false,
+    });
+    expect(listTables).not.toHaveBeenCalled();
+  });
+
+  it('scans past a full hidden batch before returning a page', async () => {
+    const hiddenRows = Array.from({ length: 500 }, (_, index) => ({
+      schema: 'public', name: `secret_${index}`, type: 'table',
+    }));
+    connRepo.findById.mockResolvedValue({
+      ...conn,
+      hidden_tables: hiddenRows.map(row => ({ schema: row.schema, table: row.name })),
+    });
+    listTablesPage
+      .mockResolvedValueOnce(hiddenRows)
+      .mockResolvedValueOnce([
+        { schema: 'analytics', name: 'orders', type: 'table' },
+        { schema: 'public', name: 'orders', type: 'table' },
+      ]);
+
+    const res = makeRes();
+    await ctrl.tables({ params: { id: 'c1' }, query: { limit: '1' } }, res);
+
+    expect(listTablesPage).toHaveBeenNthCalledWith(1, expect.any(Object), {
+      search: '', offset: 0, limit: 500,
+    });
+    expect(listTablesPage).toHaveBeenNthCalledWith(2, expect.any(Object), {
+      search: '', offset: 500, limit: 500,
+    });
+    expect(res.json).toHaveBeenCalledWith({
+      tables: [{ schema: 'analytics', name: 'orders', type: 'table' }],
+      search: '', limit: 1, offset: 0, nextOffset: 501, hasMore: true,
+    });
+  });
+
+  it('serves pages beyond the legacy 5000-row metadata cap', async () => {
+    connRepo.findById.mockResolvedValue(conn);
+    listTablesPage.mockResolvedValue([
+      { schema: 'analytics', name: 'table_5000', type: 'table' },
+      { schema: 'analytics', name: 'table_5001', type: 'table' },
+      { schema: 'analytics', name: 'table_5002', type: 'table' },
+    ]);
+
+    const res = makeRes();
+    await ctrl.tables({ params: { id: 'c1' }, query: { offset: '5000', limit: '2' } }, res);
+
+    expect(listTablesPage).toHaveBeenCalledWith(conn, {
+      search: '', offset: 5000, limit: 500,
+    });
+    expect(res.json).toHaveBeenCalledWith({
+      tables: [
+        { schema: 'analytics', name: 'table_5000', type: 'table' },
+        { schema: 'analytics', name: 'table_5001', type: 'table' },
+      ],
+      search: '', limit: 2, offset: 5000, nextOffset: 5002, hasMore: true,
+    });
+    expect(listTables).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ search: 'x'.repeat(201) }, 'search must be 200 characters or fewer'],
+    [{ search: 'bad\0term' }, 'search contains invalid characters'],
+    [{ search: ['a', 'b'] }, 'search must be a string'],
+    [{ limit: '0' }, 'limit must be between 1 and 100'],
+    [{ limit: '101' }, 'limit must be between 1 and 100'],
+    [{ limit: 'abc' }, 'limit must be a positive integer'],
+    [{ offset: '-1' }, 'offset must be a non-negative integer'],
+    [{ offset: '1.5' }, 'offset must be a non-negative integer'],
+  ])('rejects invalid table page query %p', async (query, message) => {
+    connRepo.findById.mockResolvedValue(conn);
+    await expect(ctrl.tables({ params: { id: 'c1' }, query }, makeRes()))
+      .rejects.toMatchObject({ statusCode: 400, message });
+    expect(listTables).not.toHaveBeenCalled();
+    expect(listTablesPage).not.toHaveBeenCalled();
+  });
+
+  it('returns an empty final page when the requested offset is past the catalog', async () => {
+    connRepo.findById.mockResolvedValue(conn);
+    listTablesPage.mockResolvedValue([]);
+
+    const res = makeRes();
+    await ctrl.tables({ params: { id: 'c1' }, query: { offset: '9000', limit: '25' } }, res);
+
+    expect(res.json).toHaveBeenCalledWith({
+      tables: [],
+      search: '', limit: 25, offset: 9000, nextOffset: null, hasMore: false,
     });
   });
 });

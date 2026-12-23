@@ -77,10 +77,14 @@ describe('project-scoped frontend services', () => {
     expect(http.get).toHaveBeenCalledWith('/connections?project_id=project-2');
 
     ConnectionService.tables('conn-1');
+    ConnectionService.tables('conn-1', { search: 'orders "EU"', limit: 25, offset: 50 });
     ConnectionService.columns('conn-1', { schema: 'public', table: 'orders' });
     ConnectionService.preview('conn-1', { schema: 'public', table: 'orders' });
 
     expect(http.get).toHaveBeenCalledWith('/connections/conn-1/tables?project_id=project-2');
+    expect(http.get).toHaveBeenCalledWith(
+      '/connections/conn-1/tables?project_id=project-2&search=orders+%22EU%22&limit=25&offset=50'
+    );
     expect(http.get).toHaveBeenCalledWith('/connections/conn-1/columns?table=orders&schema=public&project_id=project-2');
     expect(http.post).toHaveBeenCalledWith('/connections/conn-1/preview', {
       schema: 'public', table: 'orders', project_id: 'project-2',

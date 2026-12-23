@@ -110,7 +110,7 @@ Without either parameter the list keeps the existing unfiltered behavior.
 | GET | `/api/connections` | Admin/Editor | List connections available to the user; `?project_id=` lists explicit project sources |
 | POST | `/api/connections` | Admin | Create a connection |
 | POST | `/api/connections/:id/test` | Admin/Editor | Test an authorized connection (optional `?project_id=` context) |
-| GET | `/api/connections/:id/tables` | Admin/Editor | List source tables (optional `?project_id=` context) |
+| GET | `/api/connections/:id/tables` | Admin/Editor | List source tables, or a bounded searchable page (`search`, `limit`, `offset`; optional `?project_id=` context) |
 | GET | `/api/connections/:id/columns?table=...&schema=...` | Admin/Editor | List columns for a table (optional `project_id` query parameter) |
 | GET | `/api/connections/:id/schema` | Admin/Editor | Read source schema metadata (respects the connection hide-list; optional `?project_id=` context) |
 | POST | `/api/connections/:id/preview` | Admin/Editor | Preview at most 100 rows of a visible table; audited as `table.preview` (optional `project_id` body field) |
@@ -131,6 +131,15 @@ Without either parameter the list keeps the existing unfiltered behavior.
 and `version`. Send that `version` with the replacement lists to
 `PUT /api/connections/:id/visibility`. A stale version returns `409` without
 changing the persisted list; reload and retry.
+
+`GET /api/connections/:id/tables` without `search`, `limit`, or `offset`
+returns the existing `{ tables }` payload. Supplying any of those query
+parameters returns a paged catalog response:
+`{ tables, search, limit, offset, nextOffset, hasMore }`. `search` matches the
+schema-qualified table name case-insensitively (up to 200 characters), `limit`
+is 1–100 (default 25), and `offset` is a non-negative catalog cursor. Hidden
+tables are excluded before pages are filled; `nextOffset` points to the next
+visible row and is `null` when the listing is complete.
 
 Connection discovery, testing, metadata, preview, and ad-hoc SQL accept an
 optional project context: `project_id` as a query parameter for `GET
