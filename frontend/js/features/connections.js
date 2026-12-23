@@ -210,7 +210,7 @@ function _manageHidden(id) {
     (current.hidden_tables || []).forEach((item, index) => {
       const label = item.schema ? `${item.schema}.${item.table}` : item.table;
       items.push(h('li', { class: 'hidden-data-item' },
-        h('code', null, label),
+        h('code', {}, label),
         h('button', {
           type: 'button',
           class: 'btn btn-sm btn-secondary',
@@ -225,7 +225,7 @@ function _manageHidden(id) {
     (current.hidden_columns || []).forEach((item, index) => {
       const label = [item.schema, item.table, item.column].filter(Boolean).join('.');
       items.push(h('li', { class: 'hidden-data-item' },
-        h('code', null, label),
+        h('code', {}, label),
         h('button', {
           type: 'button',
           class: 'btn btn-sm btn-secondary',

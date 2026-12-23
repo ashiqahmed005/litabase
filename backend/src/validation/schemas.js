@@ -55,12 +55,12 @@ const connectionPreview = Joi.object({
 const hiddenTable = Joi.object({
   schema: identifier,
   table: identifier.required(),
-}).required();
+});
 const hiddenColumn = Joi.object({
   schema: identifier,
   table: identifier.required(),
   column: identifier.required(),
-}).required();
+});
 const tableVisibility = Joi.object({
   hidden_tables: Joi.array().items(hiddenTable).max(1000).required(),
   hidden_columns: Joi.array().items(hiddenColumn).max(5000).required(),

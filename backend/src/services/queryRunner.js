@@ -89,13 +89,12 @@ const SCHEMA_SQL = {
       ON t.table_schema = c.table_schema
      AND t.table_name = c.table_name
     LEFT JOIN (
-      SELECT kcu.table_schema, kcu.table_name, kcu.column_name
-      FROM information_schema.table_constraints tc
-      JOIN information_schema.key_column_usage kcu
-        ON tc.constraint_name = kcu.constraint_name
-       AND tc.table_schema = kcu.table_schema
-       AND tc.table_name = kcu.table_name
-      WHERE tc.constraint_type = 'PRIMARY KEY'
+      SELECT n.nspname AS table_schema, cl.relname AS table_name, a.attname AS column_name
+      FROM pg_index i
+      JOIN pg_class cl ON cl.oid = i.indrelid
+      JOIN pg_namespace n ON n.oid = cl.relnamespace
+      JOIN pg_attribute a ON a.attrelid = cl.oid AND a.attnum = ANY(i.indkey)
+      WHERE i.indisprimary
     ) pk
       ON pk.table_schema = c.table_schema
      AND pk.table_name = c.table_name
@@ -202,14 +201,14 @@ async function listPostgresColumns(connection, { schema, table }) {
         COALESCE(pk.is_primary_key, false) AS is_primary_key
       FROM information_schema.columns c
       LEFT JOIN (
-        SELECT kcu.column_name, true AS is_primary_key
-        FROM information_schema.table_constraints tc
-        JOIN information_schema.key_column_usage kcu
-          ON tc.constraint_name = kcu.constraint_name
-         AND tc.table_schema = kcu.table_schema
-        WHERE tc.constraint_type = 'PRIMARY KEY'
-          AND tc.table_schema = $1
-          AND tc.table_name = $2
+        SELECT a.attname AS column_name, true AS is_primary_key
+        FROM pg_index i
+        JOIN pg_class cl ON cl.oid = i.indrelid
+        JOIN pg_namespace n ON n.oid = cl.relnamespace
+        JOIN pg_attribute a ON a.attrelid = cl.oid AND a.attnum = ANY(i.indkey)
+        WHERE i.indisprimary
+          AND n.nspname = $1
+          AND cl.relname = $2
       ) pk ON pk.column_name = c.column_name
       WHERE c.table_schema = $1
         AND c.table_name = $2

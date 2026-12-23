@@ -80,3 +80,30 @@ it('rejects malformed preview input and keeps the hide-list admin-only', async (
     .set('Authorization', 'Bearer ' + tokenFor(editorId))
     .expect(403);
 });
+
+it('accepts visibility updates where either hidden list is empty', async () => {
+  adminRepo.change.mockImplementation((_actor, _action, _target, _detail, operation) => operation('client'));
+  connRepo.updateVisibility.mockResolvedValue({
+    id: connectionId,
+    hidden_tables: [],
+    hidden_columns: [{ schema: 'public', table: 'orders', column: 'status' }],
+  });
+
+  const columnOnly = await request(app).put(`/api/connections/${connectionId}/visibility`)
+    .set('Authorization', 'Bearer ' + tokenFor(adminId))
+    .send({ hidden_tables: [], hidden_columns: [{ schema: 'public', table: 'orders', column: 'status' }] })
+    .expect(200);
+  expect(columnOnly.body).toEqual({
+    hidden_tables: [],
+    hidden_columns: [{ schema: 'public', table: 'orders', column: 'status' }],
+  });
+
+  connRepo.updateVisibility.mockResolvedValue({
+    id: connectionId, hidden_tables: [], hidden_columns: [],
+  });
+  const cleared = await request(app).put(`/api/connections/${connectionId}/visibility`)
+    .set('Authorization', 'Bearer ' + tokenFor(adminId))
+    .send({ hidden_tables: [], hidden_columns: [] })
+    .expect(200);
+  expect(cleared.body).toEqual({ hidden_tables: [], hidden_columns: [] });
+});
