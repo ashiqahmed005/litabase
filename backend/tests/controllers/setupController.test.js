@@ -171,13 +171,11 @@ it('links a project source with explicit access and no legacy connection grant',
 });
 
 it('starts a separate source setup for a second project instead of conflicting with the first', async () => {
-  const firstProjectId = '123e4567-e89b-42d3-a456-426614174001';
   const projectId = '123e4567-e89b-42d3-a456-426614174002';
-  const previous = { ...step, project_id: firstProjectId, dashboard_id: 'first-dashboard' };
   const saved = { ...step, project: 'Second', project_id: projectId, connection_id: 'c2' };
   db.query
     .mockResolvedValueOnce(result({ id: projectId }))
-    .mockResolvedValueOnce(result(previous))
+    .mockResolvedValueOnce(result())
     .mockResolvedValueOnce(result({}))
     .mockResolvedValueOnce(result({ id: 'c2' }))
     .mockResolvedValueOnce(result())
@@ -196,6 +194,45 @@ it('starts a separate source setup for a second project instead of conflicting w
     .toEqual([projectId, 'c2', 'owner', 'owner']);
   expect(db.query.mock.calls.find(([sql]) => sql.includes('INSERT INTO setup_progress'))[1])
     .toEqual(['owner', 'Second', 'c2', projectId]);
+  expect(db.query.mock.calls.find(([sql]) => sql.includes('FROM setup_progress'))[0])
+    .toContain('project_id=$2');
+});
+
+it('reads setup progress independently for the requested project', async () => {
+  const projectId = '123e4567-e89b-42d3-a456-426614174002';
+  const saved = { ...step, project: 'Second', project_id: projectId, connection_id: 'c2' };
+  db.query.mockResolvedValueOnce(result(saved));
+
+  await setup.status({ user, query: { project_id: projectId } }, res);
+
+  expect(db.query).toHaveBeenCalledWith(
+    expect.stringContaining('WHERE user_id=$1 AND project_id=$2'),
+    ['owner', projectId]
+  );
+  expect(res.json).toHaveBeenCalledWith(saved);
+});
+
+it('finishes the matching project setup without changing another project progress row', async () => {
+  const projectId = '123e4567-e89b-42d3-a456-426614174002';
+  const saved = { ...step, project_id: projectId, dashboard_id: 'd' };
+  db.query
+    .mockResolvedValueOnce(result({ ...source, verified_version: 'v1' }))
+    .mockResolvedValueOnce(result({ ...step, project_id: projectId }))
+    .mockResolvedValueOnce(result({ version: 'v1' }))
+    .mockResolvedValueOnce(result({ project_name: 'Shop' }))
+    .mockResolvedValueOnce(result({ id: 'q' }))
+    .mockResolvedValueOnce(result({ id: 'd' }))
+    .mockResolvedValueOnce(result())
+    .mockResolvedValueOnce(result())
+    .mockResolvedValueOnce(result(saved));
+
+  await setup.finish({ user, body: finish }, res);
+
+  const progressLookup = db.query.mock.calls.find(([sql]) => sql.includes('WHERE user_id=$1 AND connection_id=$2'));
+  expect(progressLookup[1]).toEqual(['owner', 'c']);
+  const progressUpdate = db.query.mock.calls.find(([sql]) => sql.includes('UPDATE setup_progress'));
+  expect(progressUpdate[0]).toContain('WHERE user_id=$1 AND project_id=$3');
+  expect(progressUpdate[1]).toEqual(['owner', 'd', projectId]);
 });
 
 it('creates a project-owned starter query and dashboard after rechecking project source access', async () => {

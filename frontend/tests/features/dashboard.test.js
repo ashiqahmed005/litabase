@@ -209,7 +209,7 @@ describe('DashboardFeature direct dashboard view', () => {
       widgets: [{ id: 'w1' }],
     });
     await vi.waitFor(() => expect(document.getElementById('dashboard-title').textContent).toBe('Sales'));
-    expect(mocks.syncFromDashboard).toHaveBeenCalledWith('p1');
+    expect(mocks.syncFromDashboard).toHaveBeenCalledWith('p1', { isCurrent: expect.any(Function) });
     expect(mocks.widgetRender).toHaveBeenCalledWith([{ id: 'w1' }]);
     const crumb = document.getElementById('dashboard-project-crumb');
     expect(crumb.textContent).toBe('Alpha');

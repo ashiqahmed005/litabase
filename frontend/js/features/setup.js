@@ -230,7 +230,10 @@ export function initSetup() {
 
   async function resume(auto) {
     try {
-      const current = await Http.get('/setup');
+      const projectId = Store.getActiveProjectId();
+      const current = await Http.get(
+        projectId ? '/setup?project_id=' + encodeURIComponent(projectId) : '/setup'
+      );
       if (auto && !current.fresh) return;
       if (current.project_id) return await openProjectDashboard(current);
       if (current.dashboard_id && current.connection_id) return DashboardFeature.open(current.dashboard_id);

@@ -207,9 +207,13 @@ async function _enterDashboard(route) {
     if (request !== _openRequest) return;
     let accessible = true;
     if (dash.project_id) {
-      accessible = await ProjectFeature.syncFromDashboard(dash.project_id);
+      accessible = await ProjectFeature.syncFromDashboard(dash.project_id, {
+        isCurrent: () => request === _openRequest,
+      });
     } else {
-      await ProjectFeature.syncFromDashboard(null);
+      await ProjectFeature.syncFromDashboard(null, {
+        isCurrent: () => request === _openRequest,
+      });
     }
     if (request !== _openRequest) return;
     if (!accessible) {

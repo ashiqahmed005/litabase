@@ -48,7 +48,7 @@ the relevant resource grant where applicable.
 
 | Method | Path | Access | Purpose |
 |---|---|---|---|
-| GET | `/api/setup` | Admin | Read setup status |
+| GET | `/api/setup` | Admin | Read setup status; optional `project_id` selects that project's independent setup progress |
 | POST | `/api/setup/source` | Admin | Connect the sample or an authorized source during setup; optional `project_id` links the source and grants the admin access in that project |
 | POST | `/api/setup/finish` | Admin | Save the starter dashboard selection in the scope stored by setup |
 | POST | `/api/auth/register` | Public | Register the first admin or consume an invitation |

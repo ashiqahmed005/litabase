@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   keyBindings: [],
   reconfigured: [],
+  setStates: [],
   run: vi.fn(),
   renderTable: vi.fn(),
   renderChart: vi.fn(),
@@ -34,6 +35,11 @@ vi.mock('@codemirror/view', () => ({
     constructor({ parent, state }) {
       this.state = { doc: { length: state.doc.length, toString: () => state.doc } };
       this.parent = parent;
+    }
+    setState(state) {
+      const current = state.doc.toString();
+      mocks.setStates.push(state);
+      this.state = { doc: { length: current.length, toString: () => current } };
     }
     dispatch({ changes, effects }) {
       if (effects) {
@@ -135,6 +141,7 @@ describe('EditorFeature SQL editing and execution', () => {
     mocks.navigate.mockReset();
     Store.clearProjectScope();
     mocks.reconfigured.length = 0;
+    mocks.setStates.length = 0;
     mocks.sql.mockClear();
     mocks.renderTable.mockReset();
     mocks.renderChart.mockReset();
@@ -886,6 +893,39 @@ describe('EditorFeature SQL editing and execution', () => {
     resolveQuery({ columns: ['stale'], rows: [['stale']], rowCount: 1 });
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(mocks.renderTable).not.toHaveBeenCalled();
+  });
+
+  it('keeps SQL buffers and undo state scoped per project', async () => {
+    await mocks.enter();
+    Store.setActiveProjectId('project-a');
+    Events.emit('project:changed', {
+      projectId: 'project-a', previousProjectId: 'project-2', source: 'picker',
+    });
+    EditorFeature.setSql("SELECT 'alpha';");
+    const initialStates = mocks.setStates.length;
+
+    Store.setActiveProjectId('project-b');
+    Events.emit('project:changed', {
+      projectId: 'project-b', previousProjectId: 'project-a', source: 'picker',
+    });
+    expect(EditorFeature.getSql()).toBe('');
+    EditorFeature.setSql("SELECT 'beta';");
+    expect(mocks.setStates).toHaveLength(initialStates + 1);
+    const projectBState = mocks.setStates.at(-1);
+
+    Store.setActiveProjectId('project-a');
+    Events.emit('project:changed', {
+      projectId: 'project-a', previousProjectId: 'project-b', source: 'picker',
+    });
+    expect(EditorFeature.getSql()).toBe("SELECT 'alpha';");
+    expect(mocks.setStates).toHaveLength(initialStates + 2);
+    expect(mocks.setStates.at(-1)).not.toBe(projectBState);
+
+    Store.setActiveProjectId('project-b');
+    Events.emit('project:changed', {
+      projectId: 'project-b', previousProjectId: 'project-a', source: 'picker',
+    });
+    expect(EditorFeature.getSql()).toBe("SELECT 'beta';");
   });
 
 });

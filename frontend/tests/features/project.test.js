@@ -180,6 +180,25 @@ describe('ProjectFeature navigation and scope', () => {
     expect(localStorage.getItem('litabase_active_project:editor-1')).toBeNull();
   });
 
+  it('ignores a late dashboard project lookup after the active navigation changed', async () => {
+    Store.setUser({ id: 'editor-1', role: 'editor' });
+    Store.setProjects([{ id: 'p2', name: 'Beta', member_role: 'author' }]);
+    let resolveLookup;
+    service.get.mockImplementation(() => new Promise(resolve => { resolveLookup = resolve; }));
+    Store.setActiveProjectId(null);
+    Router.navigate('dashboard-view', { id: 'd1', query: {} });
+
+    const lookup = ProjectFeature.syncFromDashboard('p1');
+    await vi.waitFor(() => expect(resolveLookup).toBeTypeOf('function'));
+    Store.setActiveProjectId('p2');
+    Router.navigate('dashboards', { query: { project: 'p2' } });
+    resolveLookup({ id: 'p1', name: 'Alpha', member_role: 'author' });
+
+    await expect(lookup).resolves.toBe(false);
+    expect(Store.getActiveProjectId()).toBe('p2');
+    expect(document.getElementById('project-switcher').value).toBe('p2');
+  });
+
   it('refreshes projects after access is removed and marks the active scope unavailable', async () => {
     Store.setUser({ id: 'editor-1', role: 'editor' });
     Store.setProjects([{ id: 'p1', name: 'Alpha', member_role: 'author' }]);

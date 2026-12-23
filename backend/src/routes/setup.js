@@ -2,13 +2,13 @@ const router = require('express').Router();
 const Joi = require('joi');
 const { authenticate, requireRole } = require('../middleware/auth');
 const handle = require('../middleware/asyncHandler');
-const { validate } = require('../middleware/validate');
+const { validate, validateProjectContext } = require('../middleware/validate');
 const { connectionCreate } = require('../validation/schemas');
 const { bindRequest } = require('../services/execution');
 const setup = require('../controllers/setupController');
 
 router.use(authenticate, requireRole('admin'), bindRequest);
-router.get('/', handle(setup.status));
+router.get('/', validateProjectContext, handle(setup.status));
 router.post('/source', validate(Joi.object({
   project: Joi.string().trim().min(1).max(100).required(),
   project_id: Joi.string().uuid({version:['uuidv4']}),

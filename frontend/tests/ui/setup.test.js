@@ -196,3 +196,24 @@ it('resumes an unfinished project source by continuing at the project table pick
   expect(content.textContent).toContain('Project: Acme');
   expect(content.querySelector('[aria-label="Table"]')).not.toBeNull();
 });
+
+it('resumes setup for the active project independently', async () => {
+  document.body.innerHTML = '<button id="setup-btn"></button><div id="body"></div><div id="toast-container"></div>';
+  Store.setUser({ id: 'admin-1', role: 'admin' });
+  Store.setActiveProjectId('p2');
+  const get = vi.spyOn(Http,'get').mockImplementation(async path => {
+    if (path === '/setup?project_id=p2') {
+      return { project: 'Beta', project_id: 'p2', connection_id: 'c2', dashboard_id: 'd2' };
+    }
+    return {};
+  });
+  vi.spyOn(ProjectFeature,'ensureProject').mockResolvedValue({ id: 'p2', name: 'Beta' });
+  const activate = vi.spyOn(ProjectFeature,'activateProject').mockResolvedValue({ id: 'p2', name: 'Beta' });
+  const open = vi.spyOn(DashboardFeature,'open').mockResolvedValue();
+
+  initSetup();
+  document.getElementById('setup-btn').click();
+  await vi.waitFor(() => expect(open).toHaveBeenCalledWith('d2', { query: { project: 'p2' } }));
+  expect(get).toHaveBeenCalledWith('/setup?project_id=p2');
+  expect(activate).toHaveBeenCalledWith('p2', { navigate: false });
+});

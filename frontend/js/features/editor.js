@@ -29,6 +29,8 @@ let _tableContext = null;
 let _connectionTypes = new Map();
 let _editorEntryPromise = Promise.resolve();
 const _columnCache = new Map();
+const _editorStates = new Map();
+let _scopeKey = null;
 const _visibilityEpochs = new Map();
 let _visibilityEpoch = 0;
 let _suggestionRequest = 0;
@@ -468,33 +470,44 @@ async function _renderTableSuggestions() {
 
 // ── Private ───────────────────────────────────────────────────────────────────
 
+function _scopeKeyFor(projectId = Store.getActiveProjectId()) {
+  return projectId ? `project:${projectId}` : 'legacy';
+}
+
+function _createEditorState() {
+  return EditorState.create({
+    doc: '',
+    extensions: [
+      lineNumbers(),
+      highlightActiveLine(),
+      history(),
+      bracketMatching(),
+      indentOnInput(),
+      autocompletion(),
+      EditorView.lineWrapping,
+      _sqlLanguage.of(sql()),
+      oneDark,
+      placeholder('-- Write SQL here\n-- Ctrl+Enter / Cmd+Enter to run'),
+      keymap.of([
+        ...defaultKeymap,
+        ...historyKeymap,
+        indentWithTab,
+        { key: 'Ctrl-Enter', run: () => { _run(); return true; } },
+        { key: 'Mod-Enter',  run: () => { _run(); return true; } },
+      ]),
+    ],
+  });
+}
+
 function _initEditor() {
   if (_editor) return; // persists across navigations — only create once
 
+  _scopeKey ||= _scopeKeyFor();
+  const state = _editorStates.get(_scopeKey) || _createEditorState();
+  _editorStates.set(_scopeKey, state);
   _editor = new EditorView({
     parent: document.getElementById('sql-editor'),
-    state: EditorState.create({
-      doc: '',
-      extensions: [
-        lineNumbers(),
-        highlightActiveLine(),
-        history(),
-        bracketMatching(),
-        indentOnInput(),
-        autocompletion(),
-        EditorView.lineWrapping,
-        _sqlLanguage.of(sql()),
-        oneDark,
-        placeholder('-- Write SQL here\n-- Ctrl+Enter / Cmd+Enter to run'),
-        keymap.of([
-          ...defaultKeymap,
-          ...historyKeymap,
-          indentWithTab,
-          { key: 'Ctrl-Enter', run: () => { _run(); return true; } },
-          { key: 'Mod-Enter',  run: () => { _run(); return true; } },
-        ]),
-      ],
-    }),
+    state,
   });
 }
 
@@ -637,7 +650,21 @@ function _clearResults() {
   if (execTime) execTime.textContent = '';
 }
 
-function _resetProjectContext() {
+function _resetProjectContext(change = {}) {
+  const previousKey = Object.hasOwn(change, 'previousProjectId')
+    ? _scopeKeyFor(change.previousProjectId)
+    : (_scopeKey || _scopeKeyFor(change.projectId ?? Store.getActiveProjectId()));
+  const nextKey = _scopeKeyFor(
+    Object.hasOwn(change, 'projectId') ? change.projectId : Store.getActiveProjectId()
+  );
+  if (_editor) {
+    _editorStates.set(previousKey, _editor.state);
+    if (previousKey !== nextKey) {
+      const nextState = _editorStates.get(nextKey) || _createEditorState();
+      _editor.setState(nextState);
+    }
+  }
+  _scopeKey = nextKey;
   _scopeEpoch++;
   _beginEditorOpen();
   activeQuery = null;

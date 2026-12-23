@@ -25,6 +25,13 @@ function _findProject(id) {
   return Store.getProjects().find(project => project.id === id) || null;
 }
 
+function _routeToken() {
+  const route = Router.current();
+  return route
+    ? `${route.page}:${route.id || ''}:${route.query?.project || ''}`
+    : null;
+}
+
 function _renderPicker() {
   const context = document.getElementById('project-context');
   const select = document.getElementById('project-switcher');
@@ -185,14 +192,25 @@ export const ProjectFeature = {
     _applyScope(id, Boolean(id && !known), { persist: false, source: 'dashboard-loading' });
   },
 
-  async syncFromDashboard(projectId) {
+  async syncFromDashboard(projectId, { isCurrent } = {}) {
     const id = projectId || null;
+    const navigation = {
+      route: _routeToken(),
+      projectId: Store.getActiveProjectId(),
+    };
+    const stale = () => (
+      (isCurrent && !isCurrent())
+      || _routeToken() !== navigation.route
+      || Store.getActiveProjectId() !== navigation.projectId
+    );
+    if (stale()) return false;
     if (!id) {
       _applyScope(null, false, { persist: true, source: 'dashboard' });
       return true;
     }
     let project = _findProject(id);
     if (!project) project = await ProjectFeature.ensureProject(id);
+    if (stale()) return false;
     if (!project) {
       _applyScope(id, true, { persist: false, source: 'dashboard' });
       return false;
