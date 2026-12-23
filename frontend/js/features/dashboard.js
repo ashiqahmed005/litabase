@@ -145,6 +145,7 @@ function _clearDashboardViewState() {
   _setProjectCrumb('dashboard-project-crumb', 'dashboard-project-sep', '');
   _clearFilterInputs();
   _setDashboardActionsVisible(false);
+  Events.emit('dashboard:loaded', null);
 }
 
 function _focusPendingCard() {
@@ -242,6 +243,7 @@ async function _enterDashboard(route) {
       || (user?.role === 'editor' && dash.created_by === user.id);
     _setDashboardActionsVisible(true, { canEdit });
     WidgetsFeature.render(dash.widgets || []);
+    Events.emit('dashboard:loaded', { id: dash.id, projectId: dash.project_id || null });
     _focusTitle();
   } catch (err) {
     if (request !== _openRequest) return;

@@ -1,7 +1,7 @@
 const db = require('../db');
 const { ConflictError, ForbiddenError, NotFoundError } = require('../errors/AppError');
 
-const projectColumns = 'p.id, p.name, p.created_by, p.created_at, p.updated_at';
+const projectColumns = 'p.id, p.name, p.created_by, p.created_at, p.updated_at, p.is_sample';
 
 // Explicit project-source authorization. Membership or legacy connection grants
 // never imply this access, including for administrators.
@@ -80,7 +80,7 @@ async function exists(id, client = db) {
 async function create({ id, name, createdBy }, client = db) {
   const { rows } = await client.query(
     `INSERT INTO projects(id, name, created_by) VALUES ($1, $2, $3)
-     RETURNING id, name, created_by, created_at, updated_at`,
+     RETURNING id, name, created_by, created_at, updated_at, is_sample`,
     [id, name, createdBy]
   );
   return rows[0];
@@ -90,7 +90,7 @@ async function update(id, { name }, client = db) {
   const { rows } = await client.query(
     `UPDATE projects SET name = $1, updated_at = NOW()
      WHERE id = $2
-     RETURNING id, name, created_by, created_at, updated_at`,
+     RETURNING id, name, created_by, created_at, updated_at, is_sample`,
     [name, id]
   );
   return rows[0] ?? null;

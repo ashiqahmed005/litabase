@@ -146,6 +146,17 @@ Open `http://localhost:5173` and enter the token in **Invitation or administrato
 
 ---
 
+## Try the sample project
+
+After registering or signing in as an administrator, choose **Try sample data**
+during setup or **Open sample project** from the dashboards toolbar. Litabase
+opens an isolated project backed by 18 synthetic Q1 2026 sales orders in
+memory, with a curated dashboard containing metrics, line/bar/pie charts, a
+status table, a detail table, explanatory notes, and working filters. No
+external database, email, AI provider, script, or additional container is
+needed. Use the sample banner to connect your own database, reset the sample,
+or remove it; reset and removal never touch user projects or connections.
+
 ## Try the example database
 
 For a demo volume created before the read-only login was added, apply `example-db/reader.sql` once as the demo database owner.

@@ -16,6 +16,7 @@ import { ModelsFeature } from './features/models.js';
 import { SchedulesFeature } from './features/schedules.js';
 import { AlertsFeature } from './features/alerts.js';
 import { DashboardFeature } from './features/dashboard.js';
+import { SampleFeature } from './features/sample.js';
 import { WidgetsFeature } from './features/widgets.js';
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -38,6 +39,7 @@ document.addEventListener('DOMContentLoaded', () => {
   SchedulesFeature.init();
   AlertsFeature.init();
   DashboardFeature.init();
+  SampleFeature.init();
   WidgetsFeature.init();
 
   // Shared navigation — nav links and back buttons are not owned by any single feature.

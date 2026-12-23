@@ -9,6 +9,7 @@ import { DashboardService } from '../services/dashboard.service.js';
 import { ProjectService } from '../services/project.service.js';
 import { DashboardFeature } from './dashboard.js';
 import { ProjectFeature } from './project.js';
+import { SampleFeature } from './sample.js';
 
 const later = () => h('button', { type:'button', class:'btn btn-secondary', 'data-dismiss':'modal' }, 'Finish later');
 const cancel = () => h('button', { type:'button', class:'btn btn-secondary', 'data-dismiss':'modal' }, 'Cancel');
@@ -27,46 +28,47 @@ function step(title, fields, action, submit, cancelButton = later) {
     finally { button.disabled = false; }
   } }, fields, error, h('div', {class:'modal-footer'}, cancelButton(), button));
   Modal.open(title, form);
+  return form;
 }
 
-function chooseProject({ firstUse = false } = {}) {
+function chooseProject({ firstUse = false, startMode = null } = {}) {
   if (!ProjectFeature.canCreateProject()) return;
   const name = input('Project name');
   name.value = firstUse ? 'My first project' : '';
   name.required = true;
   name.maxLength = 120;
+  const nameField = field('Project name', name);
   const start = h('select', { class:'select', id:'new-project-start', 'aria-label':'Start with' },
     h('option', { value:'sample' }, 'Try sample data'),
     h('option', { value:'connect' }, 'Connect database'),
     h('option', { value:'empty' }, 'Empty dashboard'),
   );
-  const hint = h('p', { class:'form-hint' });
-  function refresh() {
-    hint.textContent = start.value === 'sample'
-      ? 'Use six synthetic orders and a starter dashboard to explore Litabase.'
-      : start.value === 'connect'
-        ? 'Connect a read-only source, browse its tables, and start a dashboard from the data.'
-        : 'Create the project and open a blank dashboard.';
+  if (startMode && [...start.options].some(option => option.value === startMode)) {
+    start.value = startMode;
   }
-  start.addEventListener('change', refresh);
-  refresh();
+  const hint = h('p', { class:'form-hint' });
 
   let createdProject = null;
-  step('New project', [
-    field('Project name', name),
+  const form = step('New project', [
+    nameField,
     field('Start with', start),
     hint,
   ], 'Create project', async current => {
+    const selected = start.value;
+    if (selected === 'sample') {
+      await SampleFeature.openSample({ isCurrent: current });
+      if (current()) Modal.close();
+      return;
+    }
     const projectName = name.value.trim();
     if (!projectName) throw new Error('Enter a project name');
-    const startMode = start.value;
     if (!createdProject) {
       createdProject = await ProjectService.create(projectName);
       ProjectFeature.registerProject(createdProject);
       name.disabled = true;
       start.disabled = true;
     }
-    if (startMode === 'empty') {
+    if (selected === 'empty') {
       const dashboard = await DashboardService.create({
         name: 'Untitled dashboard',
         description: 'Empty dashboard · UTC',
@@ -79,8 +81,22 @@ function chooseProject({ firstUse = false } = {}) {
       DashboardFeature.open(dashboard.id, { query: { project: createdProject.id } });
       return;
     }
-    chooseSource({ project: createdProject, mode: startMode });
+    chooseSource({ project: createdProject, mode: selected });
   }, cancel);
+  const submitButton = form.querySelector('[type="submit"]');
+  function refresh() {
+    const sample = start.value === 'sample';
+    nameField.classList.toggle('hidden', sample);
+    name.required = !sample;
+    submitButton.textContent = sample ? 'Open sample project' : 'Create project';
+    hint.textContent = sample
+      ? 'Open the isolated sample project: a synthetic Q1 2026 sales dashboard with KPIs, charts, a detail table and filters. No database or external service needed.'
+      : start.value === 'connect'
+        ? 'Connect a read-only source, browse its tables, and start a dashboard from the data.'
+        : 'Create the project and open a blank dashboard.';
+  }
+  start.addEventListener('change', refresh);
+  refresh();
 }
 
 function chooseSource({ project = null, mode = null } = {}) {
@@ -116,7 +132,7 @@ function chooseSource({ project = null, mode = null } = {}) {
     if (type.value === 'clickhouse' && !database.value) database.value = 'default';
     details.replaceChildren();
     if (type.value === 'sample') {
-      details.append('Explore six sample orders in an isolated database. No external connection needed.');
+      details.append('Explore 18 synthetic sample orders in an isolated database. No external connection needed.');
       return;
     }
     if (network) {
@@ -213,6 +229,11 @@ async function openProjectDashboard(current, isCurrent = () => true) {
   if (current.connection_id) return openTableBrowser(current.connection_id, isCurrent, project);
   chooseSource({ project, mode: 'connect' });
 }
+
+Events.on('setup:open-connect', () => {
+  if (!ProjectFeature.canCreateProject()) return;
+  chooseProject({ startMode: 'connect' });
+});
 
 export function initSetup() {
   const button = document.getElementById('setup-btn');

@@ -65,7 +65,29 @@ it('binds query values through the isolated SQLite reader process', async () => 
 
   const sample = { type: 'sqlite', database_name: ':litabase-sample:' };
   await expect(runQuery(sample, 'SELECT region FROM orders WHERE region = ?', { values: ['North'] })).resolves.toEqual({
-    columns: ['region'], rows: [['North'], ['North']], rowCount: 2,
+    columns: ['region'], rows: [['North'], ['North'], ['North'], ['North'], ['North']], rowCount: 5,
+  });
+});
+
+it('exposes the documented synthetic sample totals and status semantics', async () => {
+  const sample = { type: 'sqlite', database_name: ':litabase-sample:' };
+  await expect(runQuery(sample,
+    "SELECT COUNT(*) AS orders, SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed_sales, ROUND(SUM(CASE WHEN status = 'completed' THEN amount ELSE 0 END), 2) AS completed_revenue, ROUND(SUM(amount), 2) AS all_revenue FROM orders"
+  )).resolves.toEqual({
+    columns: ['orders', 'completed_sales', 'completed_revenue', 'all_revenue'],
+    rows: [[18, 13, 11000, 13300]], rowCount: 1,
+  });
+  await expect(runQuery(sample,
+    "SELECT substr(order_date, 1, 7) AS month, COUNT(*) AS sales, ROUND(SUM(amount), 2) AS revenue FROM orders WHERE status = 'completed' GROUP BY substr(order_date, 1, 7) ORDER BY month"
+  )).resolves.toEqual({
+    columns: ['month', 'sales', 'revenue'],
+    rows: [['2026-01', 4, 3300], ['2026-02', 5, 3900], ['2026-03', 4, 3800]], rowCount: 3,
+  });
+  await expect(runQuery(sample,
+    "SELECT status, COUNT(*) AS sales, ROUND(SUM(amount), 2) AS revenue FROM orders GROUP BY status ORDER BY status"
+  )).resolves.toEqual({
+    columns: ['status', 'sales', 'revenue'],
+    rows: [['completed', 13, 11000], ['pending', 3, 1400], ['refunded', 2, 900]], rowCount: 3,
   });
 });
 
