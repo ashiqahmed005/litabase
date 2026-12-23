@@ -161,6 +161,8 @@ entry available to open a fresh sample project again later.
 | GET | `/api/connections/:id/columns?table=...&schema=...` | Admin/Editor | List columns for a table (optional `project_id` query parameter) |
 | GET | `/api/connections/:id/schema` | Admin/Editor | Read source schema metadata (respects the connection hide-list; optional `?project_id=` context) |
 | POST | `/api/connections/:id/preview` | Admin/Editor | Preview at most 100 rows of a visible table; audited as `table.preview` (optional `project_id` body field) |
+| POST | `/api/connections/:id/table-draft` | Admin/Editor | Profile a bounded sample of one visible table and return deterministic editable card suggestions for a dashboard draft; audited as `table.draft.inspect` (optional `project_id` body field) |
+| POST | `/api/connections/:id/table-draft/preview` | Admin/Editor | Validate and preview one draft card with bounded rows and optional exact filtered row count; audited as `table.draft.preview` (optional `project_id` body field) |
 | GET | `/api/connections/:id/visibility` | Admin | Read the hidden table and column hide-list and its version |
 | PUT | `/api/connections/:id/visibility` | Admin | Replace the hidden table and column hide-list using its current version (stale writes return `409`) |
 | PUT | `/api/connections/:id` | Admin | Update a connection |
@@ -196,13 +198,72 @@ budget is reached, the response can contain fewer than `limit` tables, or none,
 with `hasMore: true` and `nextOffset` set to the next catalog position. A
 following request continues the scan from that cursor.
 
-Connection discovery, testing, metadata, preview, and ad-hoc SQL accept an
-optional project context: `project_id` as a query parameter for `GET
-/api/connections`, `POST /api/connections/:id/test`, and the metadata routes,
-or as a JSON body field for `POST /api/connections/:id/preview` and `POST
-/api/queries/run`. With `project_id`, the caller must hold an explicit project
-source grant for that connection and project; installation connection grants
-do not apply. Without it, the legacy connection grant is required.
+Connection discovery, testing, metadata, preview, table draft inspection, table
+draft preview, and ad-hoc SQL accept an optional project context: `project_id`
+as a query parameter for `GET /api/connections`, `POST
+/api/connections/:id/test`, and the metadata routes, or as a JSON body field
+for `POST /api/connections/:id/preview`, `POST
+/api/connections/:id/table-draft`, `POST
+/api/connections/:id/table-draft/preview`, and `POST /api/queries/run`. With
+`project_id`, the caller must hold an explicit project source grant for that
+connection and project; installation connection grants do not apply. Without
+it, the legacy connection grant is required.
+
+#### Table dashboard drafts (LITA-320)
+
+`POST /api/connections/:id/table-draft` with `{ schema?, table, project_id? }`
+profiles a bounded sample of at most 1,000 rows (reading one extra row to
+detect sampling) from only visible columns and returns the column roles,
+bounded value samples, profiled row count, `sampled` and `sample_limit`, date
+range, warnings, and deterministic card suggestions. Date columns are detected
+by source type or date-shaped values; identifiers (`id`, `*_id`, `*_key`,
+primary keys, or UUID columns) and other non-numeric columns are never summed
+or aggregated. Suggestions cover a summary/KPI card, monthly trend when a date
+column exists, a breakdown when a category column exists, and a bounded detail
+table, using row count when no safe numeric measure exists. Sparse,
+identifier-only, empty, and sampled tables return the limited suggestions they
+can support plus plain-language warnings. When a table is sampled, profiled date
+columns also read their latest full-table value with a 10-second `MAX(...)`
+timeout so `last_days` windows anchor to the newest date rather than the sample;
+if that lookup times out, the response warns and `last_days` windows are
+unavailable for those columns. This endpoint uses the query run rate limit.
+
+A draft card contains `kind` (`metric`, `trend`, `breakdown`, or `detail`),
+`title`, `chart_type`, `measure: { column, aggregation }`, optional `unit` and
+`number_format`, optional `date_column` and `date_range: { kind: "all" |
+"last_days", days }`, optional `status_column`/`status_value`, optional
+`category_column` for breakdowns, and `columns` for detail tables. Amount units
+are never inferred; the UI requires an explicit review of date, unit/currency,
+aggregation, time window, and the meaning of any status filter such as
+`completed`. Supported aggregations are `count`, `sum`, `avg`, `min`, and
+`max`; only visible numeric non-identifier columns can be aggregated.
+
+`POST /api/connections/:id/table-draft/preview` accepts the same table context
+plus `card` and optional `include_counts` (default `false`). It rechecks the
+hide-list, validates every referenced column, and returns the card SQL,
+plain-language explanation, chart config, preview rows (bounded to 300 and
+card-specific limits), `source_rows` from the bounded profile sample,
+`sampled`, and `matching_rows`. By default `matching_rows` is `null` and no
+full-table `COUNT(*)` runs; send `include_counts: true` to opt in to an exact
+filtered count for small tables. Card totals still come from the generated
+aggregate SQL over the filtered input. Filter values are safely escaped or
+rejected; NUL and backslash values are rejected so generated SQL is
+self-contained across PostgreSQL, MySQL, SQLite, and ClickHouse.
+
+`POST /api/dashboards/draft` creates the project-scoped private dashboard from
+reviewed cards in one transaction. The body requires `create_key` (UUIDv4),
+`project_id`, `connection_id`, `schema`, `table`, `name`, `reviewed: true`, and
+1–8 `cards`. Project membership/source access and the hide-list are rechecked
+inside the transaction before any insert. The save key is bound to a
+fingerprint of the resolved project, connection, schema, table, name, and card
+content. Repeating the same `(created_by, create_key)` with the same content
+returns the existing dashboard with `reused: true` and HTTP `200` without
+creating duplicate queries or widgets; a first save returns `201`. Reusing the
+same key with different content in the same project returns HTTP `409` without
+returning or overwriting the existing draft. Failures roll back the dashboard,
+queries, and widgets together. Saved queries embed escaped literals rather than
+runtime bound parameters, and sharing, publication, or scheduling remain
+separate explicit actions.
 
 Example ad-hoc PostgreSQL query with a bound parameter:
 
@@ -280,6 +341,7 @@ alongside affected cards because the card result is not narrowed by them.
 | GET | `/api/dashboards` | Any | List dashboards available to the user |
 | GET | `/api/dashboards/:id` | Any | Read an authorized dashboard and its widgets |
 | POST | `/api/dashboards` | Admin/Editor | Create a dashboard |
+| POST | `/api/dashboards/draft` | Admin/Editor | Atomically save a reviewed table dashboard draft in a project; idempotent by `create_key` and request fingerprint, rejects changed retries, and rechecks source access/hide-list in the transaction |
 | PUT | `/api/dashboards/:id` | Admin/Editor | Update a dashboard you own if it has no dashboard/delivery grants or schedules (admins can manage any) |
 | DELETE | `/api/dashboards/:id` | Admin/Editor | Delete a dashboard you own if it has no dashboard/delivery grants or schedules (admins can manage any) |
 | POST | `/api/dashboards/:id/widgets` | Admin/Editor | Add a widget to an editable dashboard (admins can manage any) |
@@ -361,8 +423,9 @@ errors return a generic `500` message; database details and credentials are
 not returned to clients.
 
 Login and registration are limited to 20 requests per 15 minutes by default;
-query runs to 60 per user per minute; connection metadata operations to 120
-per user per minute; alert mutations to 20 per user per 15 minutes. The
+query runs and table draft inspection/preview to 60 per user per minute;
+connection metadata operations to 120 per user per minute; alert mutations to
+20 per user per 15 minutes. The
 corresponding settings are `AUTH_RATE_LIMIT_MAX`, `QUERY_RATE_LIMIT_MAX`,
 `METADATA_RATE_LIMIT_MAX`, and `ALERT_MUTATION_RATE_LIMIT_MAX`. See the
 [environment variable reference](README.md#environment-variable-reference) to

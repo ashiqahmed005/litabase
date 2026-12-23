@@ -4,10 +4,12 @@ const asyncHandler = require('../middleware/asyncHandler');
 const { validate, validateId, validateListScope } = require('../middleware/validate');
 const schemas      = require('../validation/schemas');
 const ctrl         = require('../controllers/dashboardController');
+const draftCtrl    = require('../controllers/tableDraftController');
 const embedGrants  = require('../controllers/embedGrantController');
 const Joi = require('joi');
 
-const { dashboardOwner } = require('../middleware/access');
+const { dashboardOwner, connectionAccess } = require('../middleware/access');
+const draftConnectionAccess = connectionAccess(req => req.body.connection_id);
 router.param('id', validateId);
 router.param('widgetId', validateId);
 router.param('grantId', validateId);
@@ -15,6 +17,7 @@ router.use(authenticate);
 
 router.get('/',                          validateListScope, asyncHandler(ctrl.list));
 router.get('/:id',                       asyncHandler(ctrl.findOne));
+router.post('/draft',                    requireRole('admin', 'editor'), validate(schemas.dashboardDraft), draftConnectionAccess, asyncHandler(draftCtrl.createDraft));
 router.post('/',                         requireRole('admin', 'editor'), validate(schemas.dashboardCreate), asyncHandler(ctrl.create));
 router.put('/:id',                       requireRole('admin', 'editor'), dashboardOwner, validate(schemas.dashboardUpdate), asyncHandler(ctrl.update));
 router.delete('/:id',                    requireRole('admin', 'editor'), dashboardOwner, asyncHandler(ctrl.remove));

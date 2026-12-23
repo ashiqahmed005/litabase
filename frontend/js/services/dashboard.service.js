@@ -17,6 +17,7 @@ export const DashboardService = {
   list:         ()              => Http.get(`/dashboards${_scopeQuery()}`),
   get:          (id)            => Http.get(`/dashboards/${id}`),
   create:       (data)          => Http.post('/dashboards', _withProject(data)),
+  createDraft:  (data)          => Http.post('/dashboards/draft', _withProject(data)),
   update:       (id, data)      => Http.put(`/dashboards/${id}`, data),
   delete:       (id)            => Http.delete(`/dashboards/${id}`),
   addWidget:    (id, data)      => Http.post(`/dashboards/${id}/widgets`, data),
