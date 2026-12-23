@@ -49,8 +49,8 @@ the relevant resource grant where applicable.
 | Method | Path | Access | Purpose |
 |---|---|---|---|
 | GET | `/api/setup` | Admin | Read setup status |
-| POST | `/api/setup/source` | Admin | Connect the sample or an authorized source during setup |
-| POST | `/api/setup/finish` | Admin | Save the starter dashboard selection |
+| POST | `/api/setup/source` | Admin | Connect the sample or an authorized source during setup; optional `project_id` links the source and grants the admin access in that project |
+| POST | `/api/setup/finish` | Admin | Save the starter dashboard selection in the scope stored by setup |
 | POST | `/api/auth/register` | Public | Register the first admin or consume an invitation |
 | POST | `/api/auth/login` | Public | Log in and receive a JWT |
 | GET | `/api/auth/me` | Any | Read the current user |
@@ -97,6 +97,11 @@ installation connection grants never imply project access and project grants
 never create legacy connection grants. Project dashboards and saved
 definitions are not exposed through legacy shares, embed grants, schedules, or
 alerts. Project publication and delivery support is not part of this release.
+
+`GET /api/dashboards`, `GET /api/queries`, and `GET /api/models` accept
+`?project_id=<uuid>` to list one project's resources or `?scope=legacy` to
+list the legacy `project_id IS NULL` scope. Supplying both is a `400` error.
+Without either parameter the list keeps the existing unfiltered behavior.
 
 ### Connections and query execution
 

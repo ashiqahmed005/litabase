@@ -5,6 +5,7 @@
 // and the SQL stays fully visible/editable before running.
 import { Events } from '../framework/events.js';
 import { Router } from '../core/router.js';
+import { Store } from '../core/store.js';
 import { Toast } from '../ui/toast.js';
 import { ConnectionService } from '../services/connection.service.js';
 import { generateSelect, aggregateAliasList } from '../core/sqlBuilder.js';
@@ -16,6 +17,10 @@ let _tables = [];
 let _columns = [];
 let _tableContext = null; // { connection, table }
 let _nextAggregateRef = 1;
+let _entryRequest = 0;
+let _tablesRequest = 0;
+let _columnsRequest = 0;
+let _scopeEpoch = 0;
 
 const _state = {
   columns: new Set(),      // selected column names; empty = *
@@ -154,6 +159,10 @@ function _generate() {
 
 // ── Table loading ─────────────────────────────────────────────────────────────
 async function _loadTables(connectionId) {
+  const request = ++_tablesRequest;
+  const epoch = _scopeEpoch;
+  const scopeId = Store.getActiveProjectId();
+  _columnsRequest++;
   _tables = [];
   _columns = [];
   _tableContext = null;
@@ -169,16 +178,21 @@ async function _loadTables(connectionId) {
   _els.resetSortRows();
   _updatePreview();
 
+  let failed = false;
   try {
     const res = await ConnectionService.tables(connectionId);
+    if (request !== _tablesRequest || epoch !== _scopeEpoch || scopeId !== Store.getActiveProjectId()) return;
     _tables = res.tables || [];
   } catch (err) {
+    if (request !== _tablesRequest || epoch !== _scopeEpoch || scopeId !== Store.getActiveProjectId()) return;
+    failed = true;
     Toast.error(err.message);
   }
+  if (request !== _tablesRequest || epoch !== _scopeEpoch || scopeId !== Store.getActiveProjectId()) return;
 
   tableSelect.replaceChildren();
   if (!_tables.length) {
-    tableSelect.appendChild(h('option', { value: '' }, 'No tables found'));
+    tableSelect.appendChild(h('option', { value: '' }, failed ? 'Could not load tables' : 'No tables found'));
     _updatePreview();
     return;
   }
@@ -192,19 +206,25 @@ async function _loadColumns() {
   const table = _tableContext?.table;
   if (!connection || !table) return;
 
-  const cacheKey = `${connection.id}:${table.schema || ''}:${table.name}`;
+  const request = ++_columnsRequest;
+  const epoch = _scopeEpoch;
+  const scopeId = Store.getActiveProjectId();
+  const cacheKey = `${scopeId || 'legacy'}:${connection.id}:${table.schema || ''}:${table.name}`;
   _els.columnsBox.replaceChildren(h('div', { class: 'builder-hint' }, 'Loading columns…'));
   try {
     if (_columnCache.has(cacheKey)) _columns = _columnCache.get(cacheKey);
     else {
       const res = await ConnectionService.columns(connection.id, { schema: table.schema, table: table.name });
+      if (request !== _columnsRequest || epoch !== _scopeEpoch || scopeId !== Store.getActiveProjectId()) return;
       _columns = res.columns || [];
       _columnCache.set(cacheKey, _columns);
     }
   } catch (err) {
+    if (request !== _columnsRequest || epoch !== _scopeEpoch || scopeId !== Store.getActiveProjectId()) return;
     _columns = [];
     Toast.error(err.message);
   }
+  if (request !== _columnsRequest || epoch !== _scopeEpoch || scopeId !== Store.getActiveProjectId()) return;
   _renderColumnsCard();
   _renderJoinCard();
   _renderGroupCard();
@@ -233,6 +253,8 @@ function _renderJoinCard() {
   fields.hidden = true;
   let joinRequestId = 0;
   const sourceContext = _tableContext;
+  const scopeEpoch = _scopeEpoch;
+  const scopeId = Store.getActiveProjectId();
 
   const updateJoin = () => {
     if (!_state.join) return;
@@ -263,17 +285,20 @@ function _renderJoinCard() {
     if (!joinedTable) return;
     const activeSource = _tableContext;
     const { connection, table } = activeSource;
-    const cacheKey = `${connection.id}:${joinedTable.schema || ''}:${joinedTable.name}`;
+    const cacheKey = `${scopeId || 'legacy'}:${connection.id}:${joinedTable.schema || ''}:${joinedTable.name}`;
     let joinedColumns;
     try {
       joinedColumns = _columnCache.get(cacheKey);
       if (!joinedColumns) {
         const result = await ConnectionService.columns(connection.id, { schema: joinedTable.schema, table: joinedTable.name });
+        if (requestId !== joinRequestId || _tableContext !== activeSource || sourceContext !== activeSource
+          || scopeEpoch !== _scopeEpoch || scopeId !== Store.getActiveProjectId()) return;
         joinedColumns = result.columns || [];
         _columnCache.set(cacheKey, joinedColumns);
       }
     } catch (err) {
-      if (requestId !== joinRequestId || _tableContext !== activeSource || sourceContext !== activeSource) return;
+      if (requestId !== joinRequestId || _tableContext !== activeSource || sourceContext !== activeSource
+        || scopeEpoch !== _scopeEpoch || scopeId !== Store.getActiveProjectId()) return;
       Toast.error(err.message || 'Could not load joined table columns.');
       const previous = _state.join?.tableName;
       const previousIndex = candidates.findIndex(candidate => candidate.name === previous && candidate.schema === _state.join?.schema);
@@ -281,7 +306,9 @@ function _renderJoinCard() {
       else { tableSelect.value = ''; _state.join = null; fields.hidden = true; }
       return;
     }
-    if (requestId !== joinRequestId || _tableContext !== activeSource || sourceContext !== activeSource || candidates[Number(tableSelect.value)] !== joinedTable) return;
+    if (requestId !== joinRequestId || _tableContext !== activeSource || sourceContext !== activeSource
+      || scopeEpoch !== _scopeEpoch || scopeId !== Store.getActiveProjectId()
+      || candidates[Number(tableSelect.value)] !== joinedTable) return;
     const oldJoined = _state.join?.tableName;
     if (oldJoined && (oldJoined !== joinedTable.name || _state.join?.schema !== joinedTable.schema)) {
       const isOldJoined = value => _isJoinedColumn(value);
@@ -723,6 +750,19 @@ function _renderSortCard() {
   );
 }
 
+function _resetProjectContext() {
+  _scopeEpoch++;
+  _entryRequest++;
+  _tablesRequest++;
+  _columnsRequest++;
+  _connections = [];
+  _tables = [];
+  _columns = [];
+  _tableContext = null;
+  _columnCache.clear();
+  _resetTableDependentState();
+}
+
 function _resetTableDependentState() {
   _state.columns.clear();
   _state.groupBy.clear();
@@ -814,16 +854,25 @@ function _renderPage() {
 export const BuilderFeature = {
   init() {
     Router.onEnter('builder', async () => {
+      const request = ++_entryRequest;
+      const epoch = _scopeEpoch;
+      const scopeId = Store.getActiveProjectId();
+      _tablesRequest++;
+      _columnsRequest++;
       _renderPage();
       const connSelect = _els.connSelect;
       connSelect.disabled = true;
       connSelect.replaceChildren(h('option', { value: '' }, 'Loading connections…'));
       try {
-        _connections = await ConnectionService.list();
+        const connections = await ConnectionService.list();
+        if (request !== _entryRequest || epoch !== _scopeEpoch || scopeId !== Store.getActiveProjectId()) return;
+        _connections = connections || [];
       } catch (err) {
+        if (request !== _entryRequest || epoch !== _scopeEpoch || scopeId !== Store.getActiveProjectId()) return;
         Toast.error(err.message);
         _connections = [];
       }
+      if (request !== _entryRequest || epoch !== _scopeEpoch || scopeId !== Store.getActiveProjectId()) return;
       connSelect.replaceChildren();
       if (!_connections.length) {
         connSelect.appendChild(h('option', { value: '' }, 'No connections — add one first'));
@@ -854,5 +903,6 @@ export const BuilderFeature = {
       if (document.getElementById('page-builder')?.classList.contains('hidden')) return;
       _loadTables(String(id));
     });
+    Events.on('project:changed', _resetProjectContext);
   },
 };

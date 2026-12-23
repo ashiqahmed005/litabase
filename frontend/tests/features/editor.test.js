@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Events } from '../../js/framework/events.js';
+import { Store } from '../../js/core/store.js';
 import { EditorFeature } from '../../js/features/editor.js';
 import { Modal } from '../../js/ui/modal.js';
 import { Toast } from '../../js/ui/toast.js';
@@ -808,4 +809,36 @@ describe('EditorFeature SQL editing and execution', () => {
     confirm.click();
     await vi.waitFor(() => expect(mocks.modelCreate).toHaveBeenCalledTimes(2));
   });
+  it('aborts an in-flight run and clears project-scoped source state when the project changes', async () => {
+    let resolveQuery;
+    let querySignal;
+    mocks.run.mockImplementation((_connection, _sql, signal) => {
+      querySignal = signal;
+      return new Promise(resolve => { resolveQuery = resolve; });
+    });
+    await mocks.enter();
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    const select = document.getElementById('connection-select');
+    select.value = 'connection-1';
+    select.dispatchEvent(new Event('change'));
+    await vi.waitFor(() => expect(mocks.schema).toHaveBeenCalled());
+
+    EditorFeature.setSql('SELECT 1;');
+    document.getElementById('run-query-btn').click();
+    await vi.waitFor(() => expect(resolveQuery).toBeTypeOf('function'));
+
+    Store.setActiveProjectId('project-2');
+    Events.emit('project:changed', {
+      projectId: 'project-2', previousProjectId: 'project-1', source: 'picker',
+    });
+
+    expect(querySignal.aborted).toBe(true);
+    expect(select.options).toHaveLength(1);
+    expect(select.value).toBe('');
+    expect(document.getElementById('results-section').classList.contains('hidden')).toBe(true);
+    resolveQuery({ columns: ['stale'], rows: [['stale']], rowCount: 1 });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(mocks.renderTable).not.toHaveBeenCalled();
+  });
+
 });

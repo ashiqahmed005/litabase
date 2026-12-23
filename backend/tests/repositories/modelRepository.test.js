@@ -45,6 +45,23 @@ describe('findAll()', () => {
   });
 });
 
+describe('findAll() scope filters', () => {
+  it('applies project and legacy filters to the authorized model list', async () => {
+    db.query.mockResolvedValue({ rows: [model] });
+    const user = { id: 'editor-1', role: 'editor' };
+
+    await repo.findAll(user, { projectId: 'p1' });
+    let [sql, params] = db.query.mock.calls[0];
+    expect(sql).toContain('m.project_id = $2');
+    expect(params).toEqual(['editor-1', 'p1']);
+
+    await repo.findAll(user, { legacy: true });
+    [sql, params] = db.query.mock.calls[1];
+    expect(sql).toContain('m.project_id IS NULL');
+    expect(params).toEqual(['editor-1']);
+  });
+});
+
 describe('findById()', () => {
   it('returns a model only when the caller still has its connection grant', async () => {
     db.query.mockResolvedValue({ rows: [model] });

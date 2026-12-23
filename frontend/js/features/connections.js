@@ -11,6 +11,7 @@ import { Toast } from '../ui/toast.js';
 import { ConnectionList } from '../components/ConnectionList.js';
 import { SchemaBrowser } from '../components/SchemaBrowser.js';
 import { ConnectionService } from '../services/connection.service.js';
+import { ProjectService } from '../services/project.service.js';
 import { h } from '../core/dom.js';
 
 // ── Reactive state ────────────────────────────────────────────────────────────
@@ -19,6 +20,8 @@ let _allConns = [];
 let _fuse     = null;
 let _list     = null;
 const _schemaBrowsers = new Map();
+let _listRequest = 0;
+let _scopeEpoch = 0;
 
 // ── Form factory ──────────────────────────────────────────────────────────────
 function _newConnectionFormEl() {
@@ -106,13 +109,41 @@ async function _handleSave() {
     ssl_enabled: !isSqlite && document.getElementById('conn-tls').checked,
   };
   if (!data.name) return Toast.error('Enter a connection name');
+  let conn;
   try {
-    const conn = await ConnectionService.create(data);
-    Modal.close();
+    conn = await ConnectionService.create(data);
+  } catch(err) { return Toast.error(err.message); }
+  const user = Store.getUser();
+  const projectId = Store.getActiveProjectId();
+  let linkError = null;
+  if (projectId && user?.role === 'admin' && !Store.isProjectUnavailable()) {
+    try {
+      await ProjectService.linkSource(projectId, conn.id);
+      await ProjectService.grantSource(projectId, conn.id, user.id);
+      ConnectionService.invalidate();
+    } catch (err) {
+      linkError = err;
+    }
+  }
+  Modal.close();
+  if (linkError) {
+    Toast.error(`Connection saved, but it could not be added to this project: ${linkError.message}`);
+  } else {
     Toast.success('Connection saved!');
-    Events.emit('connection:saved', conn);
-    _loadPage();
-  } catch(err) { Toast.error(err.message); }
+  }
+  Events.emit('connection:saved', conn);
+  _loadPage();
+}
+
+function _resetScope() {
+  _listRequest++;
+  _scopeEpoch++;
+  _clearSchemaBrowsers();
+  _allConns = [];
+  _fuse = null;
+  const search = document.getElementById('connections-search');
+  if (search) search.value = '';
+  items$.set(null);
 }
 
 function _renderTablesPanel(container, connection, tables) {
@@ -148,9 +179,12 @@ function _clearSchemaBrowsers(connectionId = null) {
 async function _test(id) {
   const panel = document.getElementById(`conn-tables-${id}`);
   const conn = _allConns.find(c => c.id === id);
+  const epoch = _scopeEpoch;
+  const scopeId = Store.getActiveProjectId();
   Toast.info('Testing connection...');
   try {
     const res = await ConnectionService.test(id);
+    if (epoch !== _scopeEpoch || scopeId !== Store.getActiveProjectId()) return;
     if (panel && !panel.isConnected) return;
     Toast.success(res.message);
     if (Array.isArray(res.tables)) {
@@ -160,21 +194,27 @@ async function _test(id) {
         panel.dataset.loaded = 'true';
       }
     }
-  } catch(err) { Toast.error(err.message); }
+  } catch(err) {
+    if (epoch !== _scopeEpoch || scopeId !== Store.getActiveProjectId()) return;
+    Toast.error(err.message);
+  }
 }
 
 async function _reloadTables(id) {
   const panel = document.getElementById(`conn-tables-${id}`);
   const conn = _allConns.find(c => c.id === id);
   if (!panel || !conn) return;
+  const epoch = _scopeEpoch;
+  const scopeId = Store.getActiveProjectId();
   panel.classList.remove('hidden');
   panel.replaceChildren(h('div', { class: 'conn-tables-empty' }, 'Loading tables...'));
   try {
     const res = await ConnectionService.tables(id);
-    if (!panel.isConnected) return;
+    if (epoch !== _scopeEpoch || scopeId !== Store.getActiveProjectId() || !panel.isConnected) return;
     _renderTablesPanel(panel, conn, res.tables || []);
     panel.dataset.loaded = 'true';
   } catch(err) {
+    if (epoch !== _scopeEpoch || scopeId !== Store.getActiveProjectId() || !panel.isConnected) return;
     panel.replaceChildren(h('div', { class: 'conn-tables-empty conn-tables-error' }, err.message));
   }
 }
@@ -298,17 +338,27 @@ function _delete(id) {
 }
 
 async function _loadPage() {
+  const request = ++_listRequest;
+  const scopeId = Store.getActiveProjectId();
   _clearSchemaBrowsers();
   document.getElementById('connections-search').value = '';
   items$.set(null);
   try {
-    _allConns = await ConnectionService.list();
+    const connections = await ConnectionService.list();
+    if (request !== _listRequest || scopeId !== Store.getActiveProjectId()) return;
+    _allConns = Array.isArray(connections) ? connections : [];
     _fuse = new Fuse(_allConns, {
       keys: ['name', 'type', 'host', 'database_name'],
       threshold: 0.35,
     });
     items$.set(_allConns);
-  } catch(err) { Toast.error(err.message); }
+  } catch(err) {
+    if (request !== _listRequest) return;
+    _allConns = [];
+    _fuse = null;
+    items$.set([]);
+    Toast.error(err.message);
+  }
 }
 
 function _openNewModal() {
@@ -326,7 +376,9 @@ export const ConnectionsFeature = {
   // Used by editor.js on route enter — fetches fresh list into the <select>.
   async loadIntoSelect() {
     try {
+      const scopeId = Store.getActiveProjectId();
       const conns = await ConnectionService.list();
+      if (scopeId !== Store.getActiveProjectId()) return [];
       const sel   = document.getElementById('connection-select');
       if (!conns.length) {
         sel.replaceChildren(Object.assign(document.createElement('option'), {
@@ -362,5 +414,6 @@ export const ConnectionsFeature = {
     }, 200));
 
     document.getElementById('new-connection-btn').addEventListener('click', _openNewModal);
+    Events.on('project:changed', _resetScope);
   },
 };

@@ -1,34 +1,57 @@
 // ===== Connection Service =====
-// Wraps HTTP calls with a simple cache so navigating editor ↔ connections
-// page doesn't fire a redundant network request for the same list.
+// Wraps HTTP calls with a project-scoped cache so navigating editor ↔ connections
+// page doesn't fire a redundant request for the same scope.
 import { Http } from '../core/http.js';
+import { Store } from '../core/store.js';
 
-let _cache = null;
+const _cache = new Map();
 
-function _invalidate() { _cache = null; }
+function _invalidate() { _cache.clear(); }
+
+function _projectQuery() {
+  const id = Store.getActiveProjectId();
+  return id ? `?project_id=${encodeURIComponent(id)}` : '';
+}
+
+function _withProject(path) {
+  return `${path}${_projectQuery()}`;
+}
 
 export const ConnectionService = {
   async list() {
-    if (!_cache) _cache = await Http.get('/connections');
-    return _cache;
+    const key = Store.getActiveProjectId() || 'legacy';
+    if (!_cache.has(key)) {
+      const promise = Http.get(_withProject('/connections')).catch(error => {
+        _cache.delete(key);
+        throw error;
+      });
+      _cache.set(key, promise);
+    }
+    return _cache.get(key);
   },
   async create(data) {
     const result = await Http.post('/connections', data);
     _invalidate();
     return result;
   },
-  test:    (id) => Http.post(`/connections/${id}/test`),
-  tables:  (id) => Http.get(`/connections/${id}/tables`),
-  schema:  (id, signal) => Http.get(`/connections/${id}/schema`, signal),
+  test:    (id) => Http.post(_withProject(`/connections/${id}/test`)),
+  tables:  (id) => Http.get(_withProject(`/connections/${id}/tables`)),
+  schema:  (id, signal) => Http.get(_withProject(`/connections/${id}/schema`), signal),
   columns: (id, { schema, table }) => {
     const params = new URLSearchParams({ table });
     if (schema) params.set('schema', schema);
+    const projectId = Store.getActiveProjectId();
+    if (projectId) params.set('project_id', projectId);
     return Http.get(`/connections/${id}/columns?${params.toString()}`);
   },
-  preview: (id, { schema, table }) => Http.post(`/connections/${id}/preview`, {
-    ...(schema ? { schema } : {}),
-    table,
-  }),
+  preview: (id, { schema, table }) => {
+    const projectId = Store.getActiveProjectId();
+    return Http.post(`/connections/${id}/preview`, {
+      ...(schema ? { schema } : {}),
+      table,
+      ...(projectId ? { project_id: projectId } : {}),
+    });
+  },
   visibility: (id) => Http.get(`/connections/${id}/visibility`),
   updateVisibility: (id, data) => Http.put(`/connections/${id}/visibility`, data),
   async delete(id) {

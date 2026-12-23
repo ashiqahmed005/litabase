@@ -61,3 +61,17 @@ it.each([
   await post('/source').send({ project: 'Sales', ...fields }).expect(400);
   expect(setup.connect).not.toHaveBeenCalled();
 });
+
+it('accepts an optional project_id for project-owned setup and rejects malformed values', async () => {
+  const projectId = '123e4567-e89b-42d3-a456-426614174001';
+  const response = await post('/source').send({
+    project: 'Shop sample', sample: true, authorize: true, project_id: projectId,
+  }).expect(200);
+  expect(response.body.project_id).toBe(projectId);
+
+  setup.connect.mockClear();
+  await post('/source').send({
+    project: 'Shop sample', sample: true, authorize: true, project_id: 'not-a-uuid',
+  }).expect(400);
+  expect(setup.connect).not.toHaveBeenCalled();
+});

@@ -20,6 +20,7 @@ import { resultCapNotice } from '../core/resultDisplay.js';
 import { sqlLiteral } from '../core/sqlLiteral.js';
 import { ConnectionService } from '../services/connection.service.js';
 import { ConnectionsFeature } from './connections.js';
+import { Store } from '../core/store.js';
 import { h } from '../core/dom.js';
 
 let _editor     = null;
@@ -35,6 +36,7 @@ const _sqlLanguage = new Compartment();
 let _schemaRequest = 0;
 let _schemaAbortController = null;
 let _schemaPending = null;
+let _scopeEpoch = 0;
 
 const SQL_DIALECTS = {
   postgres: PostgreSQL,
@@ -44,9 +46,13 @@ const SQL_DIALECTS = {
 };
 
 async function _loadConnectionsIntoSelect() {
+  const epoch = _scopeEpoch;
+  const scopeId = Store.getActiveProjectId();
   const connections = await ConnectionsFeature.loadIntoSelect();
-  _connectionTypes = new Map((connections || []).map(connection => [String(connection.id), connection.type]));
-  return connections;
+  if (epoch !== _scopeEpoch || scopeId !== Store.getActiveProjectId()) return [];
+  const list = connections || [];
+  _connectionTypes = new Map(list.map(connection => [String(connection.id), connection.type]));
+  return list;
 }
 
 function _queryParameters() {
@@ -631,6 +637,51 @@ function _clearResults() {
   if (execTime) execTime.textContent = '';
 }
 
+function _resetProjectContext() {
+  _scopeEpoch++;
+  _beginEditorOpen();
+  activeQuery = null;
+  _schemaRequest++;
+  _schemaAbortController?.abort();
+  _schemaAbortController = null;
+  _schemaPending = null;
+  _historyRequest++;
+  _suggestionRequest++;
+  _visibilityEpoch++;
+  _visibilityEpochs.clear();
+  _connectionTypes = new Map();
+  _columnCache.clear();
+  _tableContext = null;
+
+  const btn = document.getElementById('run-query-btn');
+  if (btn) {
+    btn.textContent = 'Run Query';
+    btn.disabled = false;
+  }
+  const select = document.getElementById('connection-select');
+  if (select) {
+    select.replaceChildren();
+    const option = document.createElement('option');
+    option.value = '';
+    option.textContent = 'Select a source';
+    select.appendChild(option);
+  }
+  _clearQueryParameters();
+  _clearResults();
+  document.getElementById('chart-x-col')?.replaceChildren();
+  document.getElementById('chart-y-col')?.replaceChildren();
+  _setAutocompleteStatus('');
+  _renderTableSuggestions();
+
+  const historyPanel = document.getElementById('query-history-panel');
+  historyPanel?.classList.add('hidden');
+  const historyToggle = document.getElementById('query-history-toggle');
+  historyToggle?.setAttribute('aria-expanded', 'false');
+  const historyStatus = document.getElementById('query-history-status');
+  if (historyStatus) historyStatus.textContent = '';
+  document.getElementById('query-history-list')?.replaceChildren();
+}
+
 function _displayResults(result) {
   const chartType = document.getElementById('chart-type-select').value;
   document.getElementById('results-section').classList.remove('hidden');
@@ -880,15 +931,20 @@ export const EditorFeature = {
 
     // Refresh connection select when a connection is added or removed.
     Events.on('connection:saved', async () => {
+      const epoch = _scopeEpoch;
       _clearColumnCache();
       await _loadConnectionsIntoSelect();
+      if (epoch !== _scopeEpoch) return;
       _refreshAutocompleteSchema(document.getElementById('connection-select').value);
     });
     Events.on('connection:deleted', async () => {
+      const epoch = _scopeEpoch;
       _clearColumnCache();
       await _loadConnectionsIntoSelect();
+      if (epoch !== _scopeEpoch) return;
       _refreshAutocompleteSchema(document.getElementById('connection-select').value);
     });
+    Events.on('project:changed', _resetProjectContext);
 
     document.getElementById('run-query-btn').addEventListener('click', () => {
       if (activeQuery) activeQuery.abort();

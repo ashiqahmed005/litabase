@@ -147,3 +147,66 @@ describe('Router.init() — popstate handling', () => {
     expect(document.getElementById('page-dashboards').classList.contains('hidden')).toBe(false);
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+describe('Router project-scoped dashboard routes', () => {
+  it('adds the dashboard view page and pushes direct dashboard links with project scope', async () => {
+    const section = document.createElement('section');
+    section.id = 'page-dashboard-view';
+    section.className = 'page hidden';
+    document.body.appendChild(section);
+    const dashboardsNav = document.querySelector('.nav-item[data-page="dashboards"]');
+    if (!dashboardsNav) {
+      const nav = document.querySelector('nav');
+      const item = document.createElement('button');
+      item.className = 'nav-item';
+      item.dataset.page = 'dashboards';
+      nav.appendChild(item);
+    }
+    const spy = vi.spyOn(history, 'pushState');
+    Router.navigate('dashboard-view', { id: 'dash 1', query: { project: 'project-1' } });
+
+    expect(spy).toHaveBeenCalledWith(null, '', '#/dashboards/dash%201?project=project-1');
+    expect(Router.current()).toEqual({
+      page: 'dashboard-view',
+      id: 'dash 1',
+      query: { project: 'project-1' },
+    });
+    expect(document.getElementById('page-dashboard-view').classList.contains('hidden')).toBe(false);
+  });
+
+  it('activates direct links with project query on start and rejects unknown dashboard pages', () => {
+    const section = document.createElement('section');
+    section.id = 'page-dashboard-view';
+    section.className = 'page hidden';
+    document.body.appendChild(section);
+
+    history.replaceState(null, '', '#/dashboards/dash-1?project=p1');
+    Router.start('dashboards');
+    expect(Router.current()).toMatchObject({
+      page: 'dashboard-view', id: 'dash-1', query: { project: 'p1' },
+    });
+
+    section.remove();
+    history.replaceState(null, '', '#/dashboards/dash-1?project=p1');
+    Router.start('dashboards');
+    expect(Router.current()).toMatchObject({ page: 'dashboards', id: null, query: {} });
+  });
+
+  it('keeps legacy dashboard list links working without project scope', () => {
+    history.replaceState(null, '', '#/dashboards');
+    Router.start('connections');
+    expect(Router.current()).toMatchObject({ page: 'dashboards', id: null, query: {} });
+  });
+
+  it('notifies change listeners before page hooks and supports unsubscribe', () => {
+    const order = [];
+    const onChange = Router.onChange(route => order.push(`change:${route.page}`));
+    Router.onEnter('connections', route => order.push(`enter:${route.page}`));
+    Router.navigate('connections', { query: { project: 'p1' } });
+    expect(order).toEqual(['change:connections', 'enter:connections']);
+    onChange();
+    Router.navigate('editor');
+    expect(order).toEqual(['change:connections', 'enter:connections']);
+  });
+});

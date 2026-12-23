@@ -22,11 +22,34 @@ function validate(schema) {
 const uuid = require('joi').string().uuid({ version: ['uuidv4'] }).required();
 const optionalUuid = require('joi').string().uuid({ version: ['uuidv4'] });
 
+function setQueryProjectId(req, value) {
+  const query = { ...req.query, project_id: value.toLowerCase() };
+  Object.defineProperty(req, 'query', { value: query, writable: true, configurable: true });
+}
+
 function validateProjectContext(req, _res, next) {
   if (req.query?.project_id === undefined) return next();
   const { value, error } = optionalUuid.validate(req.query.project_id);
   if (error) return next(new ValidationError('Invalid project ID'));
-  req.query.project_id = value.toLowerCase();
+  setQueryProjectId(req, value);
+  next();
+}
+
+function validateListScope(req, _res, next) {
+  const hasProject = req.query?.project_id !== undefined;
+  const scope = req.query?.scope;
+  if (hasProject && scope !== undefined) {
+    return next(new ValidationError('Use either project_id or scope, not both'));
+  }
+  if (hasProject) {
+    const { value, error } = optionalUuid.validate(req.query.project_id);
+    if (error) return next(new ValidationError('Invalid project ID'));
+    setQueryProjectId(req, value);
+    return next();
+  }
+  if (scope !== undefined && scope !== 'legacy') {
+    return next(new ValidationError("scope must be 'legacy'"));
+  }
   next();
 }
 
@@ -38,4 +61,4 @@ function validateId(req, _res, next, value) {
   next();
 }
 
-module.exports = { validate, validateId, validateProjectContext };
+module.exports = { validate, validateId, validateProjectContext, validateListScope };

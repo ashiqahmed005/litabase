@@ -5,18 +5,26 @@ function projectSource(projectExpr, connectionExpr, userExpr) {
   return projectRepo.sourceAccessSql(projectExpr, connectionExpr, userExpr);
 }
 
-async function findAll(user) {
+async function findAll(user, { projectId, legacy } = {}) {
   if (!user?.id) return [];
+  const params = [user.id];
+  let filter = '';
+  if (projectId) {
+    params.push(projectId);
+    filter = ` AND m.project_id = $${params.length}`;
+  } else if (legacy) {
+    filter = ' AND m.project_id IS NULL';
+  }
   const { rows } = await db.query(
     `SELECT m.*, c.name AS connection_name, u.name AS created_by_name
      FROM data_models m
      LEFT JOIN connections c ON c.id = m.connection_id
      LEFT JOIN users u ON u.id = m.created_by
      LEFT JOIN connection_grants g ON g.connection_id = m.connection_id AND g.user_id = $1
-     WHERE (m.project_id IS NULL AND g.user_id IS NOT NULL)
-        OR (m.project_id IS NOT NULL AND ${projectSource('m.project_id', 'm.connection_id', '$1')})
+     WHERE ((m.project_id IS NULL AND g.user_id IS NOT NULL)
+        OR (m.project_id IS NOT NULL AND ${projectSource('m.project_id', 'm.connection_id', '$1')}))${filter}
      ORDER BY m.updated_at DESC`,
-    [user.id]
+    params
   );
   return rows;
 }

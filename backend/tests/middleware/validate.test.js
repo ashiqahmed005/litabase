@@ -1,4 +1,4 @@
-const { validate, validateProjectContext } = require('../../src/middleware/validate');
+const { validate, validateProjectContext, validateListScope } = require('../../src/middleware/validate');
 const Joi = require('joi');
 const { ValidationError } = require('../../src/errors/AppError');
 
@@ -65,6 +65,41 @@ describe('validateProjectContext() middleware', () => {
   it('returns a 400 ValidationError for an invalid project_id', () => {
     const next = jest.fn();
     validateProjectContext({ query: { project_id: 'not-a-uuid' } }, {}, next);
+    expect(next.mock.calls[0][0]).toBeInstanceOf(ValidationError);
+  });
+});
+
+describe('validateListScope() middleware', () => {
+  const projectId = '75686df8-6d3e-446d-93b0-c49f4f80dd46';
+
+  it('leaves list requests without a scope filter unchanged', () => {
+    const next = jest.fn();
+    const req = { query: {} };
+    validateListScope(req, {}, next);
+    expect(next).toHaveBeenCalledWith();
+    expect(req.query).toEqual({});
+  });
+
+  it('normalizes a valid project_id and accepts legacy scope', () => {
+    const next = jest.fn();
+    const projectReq = { query: { project_id: projectId.toUpperCase() } };
+    validateListScope(projectReq, {}, next);
+    expect(next).toHaveBeenLastCalledWith();
+    expect(projectReq.query).toEqual({ project_id: projectId });
+
+    const legacyReq = { query: { scope: 'legacy' } };
+    validateListScope(legacyReq, {}, next);
+    expect(next).toHaveBeenLastCalledWith();
+    expect(legacyReq.query).toEqual({ scope: 'legacy' });
+  });
+
+  it.each([
+    { project_id: 'not-a-uuid' },
+    { scope: 'all' },
+    { scope: 'legacy', project_id: projectId },
+  ])('rejects invalid scope filters: %j', query => {
+    const next = jest.fn();
+    validateListScope({ query }, {}, next);
     expect(next.mock.calls[0][0]).toBeInstanceOf(ValidationError);
   });
 });

@@ -11,6 +11,7 @@ router.use(authenticate, requireRole('admin'), bindRequest);
 router.get('/', handle(setup.status));
 router.post('/source', validate(Joi.object({
   project: Joi.string().trim().min(1).max(100).required(),
+  project_id: Joi.string().uuid({version:['uuidv4']}),
   authorize: Joi.boolean().valid(true).required(),
   sample: Joi.boolean().required(),
   source: Joi.when('sample', {is:false, then:connectionCreate.required(), otherwise:Joi.forbidden()}),

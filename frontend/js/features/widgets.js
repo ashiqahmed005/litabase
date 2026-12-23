@@ -371,8 +371,10 @@ function _delete(widgetId) {
 }
 
 async function _openWidgetModal(widget = null) {
+  const scopeId = Store.getActiveProjectId();
   let queries;
   try { queries = await QueryService.list(); } catch (error) { return Toast.error(error.message); }
+  if (scopeId !== Store.getActiveProjectId()) return;
 
   const dashboardId = Store.getDashboardId();
   const isEdit = Boolean(widget);
@@ -590,6 +592,25 @@ function _applyWidgetFilter() {
 }
 
 export const WidgetsFeature = {
+
+  reset() {
+    _widgetStateVersion += 1;
+    _widgetGrid?.destroy();
+    _widgetGrid = null;
+    _allWidgets = [];
+    widgets$.set([]);
+    widgetFilter$.set({ text: '' });
+    Store.setDashboardFilters([]);
+    const filterInput = document.getElementById('dashboard-widget-filter');
+    if (filterInput) filterInput.value = '';
+    const dataFilterInput = document.getElementById('dashboard-data-filter');
+    if (dataFilterInput) dataFilterInput.value = '';
+    const pill = document.getElementById('dashboard-active-filter');
+    if (pill) {
+      pill.textContent = '';
+      pill.classList.add('hidden');
+    }
+  },
 
   refresh() {
     const current = widgets$.get();

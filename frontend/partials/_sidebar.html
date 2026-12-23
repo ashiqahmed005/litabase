@@ -4,6 +4,11 @@
     <span class="sr-only">Close navigation</span>
   </button>
   <nav>
+    <div id="project-context" class="sidebar-project hidden">
+      <label for="project-switcher" class="sidebar-project-label">Project</label>
+      <select id="project-switcher" class="select select-sm sidebar-project-select" aria-label="Active project"></select>
+      <button type="button" id="new-project-btn" class="btn btn-secondary btn-sm sidebar-project-new hidden">+ New project</button>
+    </div>
     <ul class="sidebar-nav" role="list">
       <li>
         <button type="button" class="nav-item active" data-page="dashboards" aria-current="page">

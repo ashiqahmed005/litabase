@@ -5,8 +5,9 @@ function projectSource(projectExpr, connectionExpr, userExpr) {
   return projectRepo.sourceAccessSql(projectExpr, connectionExpr, userExpr);
 }
 
-async function findAll(user) {
+async function findAll(user, { projectId, legacy } = {}) {
   if (!user?.id) {
+    if (projectId) return [];
     const { rows } = await db.query(
       `SELECT q.*, c.name AS connection_name, c.type AS connection_type, u.name AS created_by_name
        FROM queries q
@@ -18,15 +19,23 @@ async function findAll(user) {
     );
     return rows;
   }
+  const params = [user.id];
+  let filter = '';
+  if (projectId) {
+    params.push(projectId);
+    filter = ` AND q.project_id = $${params.length}`;
+  } else if (legacy) {
+    filter = ' AND q.project_id IS NULL';
+  }
   const { rows } = await db.query(
     `SELECT q.*, c.name AS connection_name, c.type AS connection_type, u.name AS created_by_name
      FROM queries q
      LEFT JOIN connections c ON c.id = q.connection_id
      LEFT JOIN users u ON u.id = q.created_by
      LEFT JOIN connection_grants g ON g.connection_id = q.connection_id AND g.user_id = $1
-     WHERE (q.project_id IS NULL AND g.user_id IS NOT NULL)
-        OR (q.project_id IS NOT NULL AND ${projectSource('q.project_id', 'q.connection_id', '$1')})
-     ORDER BY q.updated_at DESC`, [user.id]
+     WHERE ((q.project_id IS NULL AND g.user_id IS NOT NULL)
+        OR (q.project_id IS NOT NULL AND ${projectSource('q.project_id', 'q.connection_id', '$1')}))${filter}
+     ORDER BY q.updated_at DESC`, params
   );
   return rows;
 }

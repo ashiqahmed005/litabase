@@ -1,47 +1,70 @@
 // ===== Router =====
 // Hash-based URL router. Each page gets a shareable URL (#/connections, etc.).
+// Direct dashboard URLs use #/dashboards/<id> and project scope uses ?project=<id>.
 // The back/forward buttons work because navigate() calls history.pushState().
-//
-// Context pages (e.g. dashboard-view) depend on in-memory state and cannot be
-// navigated to directly via URL — they are excluded from history entries and
-// redirect to their parent if accessed cold.
-//
-// API:
-//   Router.init()              — call once at app bootstrap (wires popstate)
-//   Router.start(default)      — call after login; activates page from URL or default
-//   Router.navigate(page)      — pushes a history entry and activates the page
-//   Router.navigate(page, { replace: true }) — replaces current history entry
-//   Router.onEnter(page, fn)   — register a hook called every time a page is activated
 
 const _hooks = {};
+const _changeListeners = [];
+let _current = null;
 
-// Pages that require in-memory context (e.g. a selected dashboard ID).
-// They are never written into the URL and redirect to a parent if hit cold.
-const _CONTEXT_PAGES = new Set(['dashboard-view']);
-
-// ── Internal ──────────────────────────────────────────────────────────────────
-
-function _pageFromHash() {
-  // "#/connections" → "connections"  |  "" or "#/" → null
-  return location.hash.replace(/^#\/?/, '') || null;
+function _parseHash() {
+  const raw = location.hash.replace(/^#\/?/, '');
+  if (!raw) return { page: null, id: null, query: {}, direct: false };
+  const [pathPart, queryPart = ''] = raw.split('?');
+  const segments = pathPart.split('/').filter(Boolean).map(segment => {
+    try { return decodeURIComponent(segment); } catch { return segment; }
+  });
+  const query = {};
+  new URLSearchParams(queryPart).forEach((value, key) => {
+    if (value !== '') query[key] = value;
+  });
+  if (!segments.length) return { page: null, id: null, query, direct: false };
+  if (segments[0] === 'dashboards' && segments.length > 1 && segments.length <= 2) {
+    return { page: 'dashboard-view', id: segments[1], query, direct: true };
+  }
+  return { page: segments[0], id: null, query, direct: false };
 }
 
-function _activate(page) {
+function _hashFor(page, id, query) {
+  let path;
+  if (page === 'dashboard-view') path = `dashboards/${encodeURIComponent(id)}`;
+  else path = page;
+  const params = new URLSearchParams();
+  Object.entries(query || {}).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== '') params.set(key, String(value));
+  });
+  const search = params.toString();
+  return `#/${path}${search ? `?${search}` : ''}`;
+}
+
+function _isValid(route) {
+  if (!route?.page) return false;
+  if (route.page === 'dashboard-view') {
+    return route.direct === true && Boolean(route.id) && Boolean(document.getElementById('page-dashboard-view'));
+  }
+  return route.direct !== true && Boolean(document.getElementById(`page-${route.page}`));
+}
+
+function _activate(route) {
+  const previous = _current;
+  _current = { page: route.page, id: route.id || null, query: { ...(route.query || {}) } };
   document.querySelectorAll('.page').forEach(p => p.classList.add('hidden'));
   document.querySelectorAll('.nav-item').forEach(n => {
     n.classList.remove('active');
     n.removeAttribute('aria-current');
   });
 
-  document.getElementById(`page-${page}`)?.classList.remove('hidden');
+  document.getElementById(`page-${route.page}`)?.classList.remove('hidden');
 
-  const nav = document.querySelector(`.nav-item[data-page="${page}"]`);
+  const navPage = route.page === 'dashboard-view' ? 'dashboards' : route.page;
+  const nav = document.querySelector(`.nav-item[data-page="${navPage}"]`);
   if (nav) {
     nav.classList.add('active');
     nav.setAttribute('aria-current', 'page');
   }
 
-  _hooks[page]?.();
+  _changeListeners.forEach(fn => fn(_current, previous));
+  _hooks[route.page]?.(_current, previous);
 }
 
 // ── Public ────────────────────────────────────────────────────────────────────
@@ -53,26 +76,39 @@ export const Router = {
     _hooks[page] = fn;
   },
 
+  // Register a callback that fires before page hooks when the route changes.
+  onChange(fn) {
+    _changeListeners.push(fn);
+    return () => {
+      const index = _changeListeners.indexOf(fn);
+      if (index >= 0) _changeListeners.splice(index, 1);
+    };
+  },
+
+  current() {
+    if (!_current) return null;
+    return { ..._current, query: { ..._current.query } };
+  },
+
   // Navigate to a page, updating the browser URL.
-  // Context-dependent pages (dashboard-view) never push a history entry.
-  navigate(page, { replace = false } = {}) {
-    if (!_CONTEXT_PAGES.has(page)) {
-      const method = replace ? 'replaceState' : 'pushState';
-      history[method](null, '', `#/${page}`);
+  // Context-dependent dashboard navigation without an id never writes history.
+  navigate(page, { replace = false, id = null, query = {} } = {}) {
+    const route = { page, id: id || null, query: { ...(query || {}) }, direct: page === 'dashboard-view' && Boolean(id) };
+    if (page === 'dashboard-view' && !route.id) {
+      _activate(route);
+      return;
     }
-    _activate(page);
+    const method = replace ? 'replaceState' : 'pushState';
+    history[method](null, '', _hashFor(page, route.id, route.query));
+    _activate(route);
   },
 
   // Called once after a successful login.
   // Activates the page from the current URL hash, or falls back to defaultPage.
   start(defaultPage = 'dashboards') {
-    const page = _pageFromHash();
-    const isValid = page
-      && !_CONTEXT_PAGES.has(page)
-      && document.getElementById(`page-${page}`);
-
-    if (isValid) {
-      _activate(page);
+    const route = _parseHash();
+    if (_isValid(route)) {
+      _activate(route);
     } else {
       Router.navigate(defaultPage, { replace: true });
     }
@@ -81,18 +117,12 @@ export const Router = {
   // Wire the browser back/forward buttons. Call once at bootstrap.
   init() {
     window.addEventListener('popstate', () => {
-      const page = _pageFromHash();
-      const isValid = page
-        && !_CONTEXT_PAGES.has(page)
-        && document.getElementById(`page-${page}`);
-
-      if (!isValid) {
-        // Hash points somewhere invalid (cold context page, unknown route, empty).
-        // Replace rather than push so the back button doesn't get stuck.
+      const route = _parseHash();
+      if (!_isValid(route)) {
         Router.navigate('dashboards', { replace: true });
         return;
       }
-      _activate(page);
+      _activate(route);
     });
   },
 };
