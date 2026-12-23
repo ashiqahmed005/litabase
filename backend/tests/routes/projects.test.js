@@ -151,3 +151,54 @@ it('links project sources and requires explicit, compatible source grants', asyn
   await request(app).delete('/api/projects/' + projectId + '/sources/' + connectionId)
     .set('Authorization', 'Bearer ' + adminToken).expect(204);
 });
+
+it('returns project members and sources only to people who can access the project', async () => {
+  projects.findAccessible.mockResolvedValueOnce(null);
+  await request(app).get('/api/projects/' + projectId + '/members')
+    .set('Authorization', 'Bearer ' + adminToken).expect(404);
+
+  projects.findAccessible.mockResolvedValueOnce(null);
+  await request(app).get('/api/projects/' + projectId + '/sources')
+    .set('Authorization', 'Bearer ' + adminToken).expect(404);
+
+  projects.listMembers.mockResolvedValueOnce([{ user_id: editorId, role: 'author' }]);
+  projects.listSources.mockResolvedValueOnce([{ connection_id: connectionId, grants: [] }]);
+  const members = await request(app).get('/api/projects/' + projectId + '/members')
+    .set('Authorization', 'Bearer ' + adminToken).expect(200);
+  expect(members.body).toEqual([{ user_id: editorId, role: 'author' }]);
+  const sources = await request(app).get('/api/projects/' + projectId + '/sources')
+    .set('Authorization', 'Bearer ' + adminToken).expect(200);
+  expect(sources.body).toEqual([{ connection_id: connectionId, grants: [] }]);
+});
+
+it('returns 404 for missing projects and users during administrative mutations', async () => {
+  projects.update.mockResolvedValueOnce(null);
+  await request(app).put('/api/projects/' + projectId)
+    .set('Authorization', 'Bearer ' + adminToken)
+    .send({ name: 'Renamed' }).expect(404);
+
+  projects.exists.mockResolvedValueOnce(false);
+  await request(app).put('/api/projects/' + projectId + '/members/' + editorId)
+    .set('Authorization', 'Bearer ' + adminToken).send({ role: 'author' }).expect(404);
+
+  projects.findUserForGrant.mockResolvedValueOnce(null);
+  await request(app).put('/api/projects/' + projectId + '/members/' + editorId)
+    .set('Authorization', 'Bearer ' + adminToken).send({ role: 'author' }).expect(404);
+
+  projects.exists.mockResolvedValueOnce(false);
+  await request(app).put('/api/projects/' + projectId + '/sources/' + connectionId)
+    .set('Authorization', 'Bearer ' + adminToken).expect(404);
+
+  projects.exists.mockResolvedValueOnce(false);
+  await request(app).delete('/api/projects/' + projectId + '/sources/' + connectionId)
+    .set('Authorization', 'Bearer ' + adminToken).expect(404);
+
+  projects.exists.mockResolvedValueOnce(false);
+  await request(app).put('/api/projects/' + projectId + '/sources/' + connectionId + '/grants/' + editorId)
+    .set('Authorization', 'Bearer ' + adminToken).expect(404);
+
+  projects.exists.mockResolvedValueOnce(true);
+  projects.findUserForGrant.mockResolvedValueOnce(null);
+  await request(app).put('/api/projects/' + projectId + '/sources/' + connectionId + '/grants/' + editorId)
+    .set('Authorization', 'Bearer ' + adminToken).expect(404);
+});
