@@ -127,7 +127,10 @@ function _renderTablesPanel(container, connection, tables) {
     tables,
     isAdmin: Store.getUser()?.role === 'admin',
     onOpenTable: table => Events.emit('connection:table-open', { connection, table }),
-    onVisibilityChanged: () => _reloadTables(connection.id),
+    onVisibilityChanged: () => {
+      Events.emit('connection:visibility-changed', { id: connection.id });
+      _reloadTables(connection.id);
+    },
   }).mount(container);
   _schemaBrowsers.set(connection.id, browser);
 }
@@ -195,7 +198,8 @@ function _manageHidden(id) {
   const listHost = h('div');
   const status = h('p', { class: 'form-hint', role: 'status', 'aria-live': 'polite' });
   const content = h('div', { class: 'hidden-data-modal' },
-    h('p', { class: 'form-hint' }, 'Hidden tables and columns are excluded from metadata, previews and SQL autocomplete.'),
+    h('p', { class: 'form-hint' },
+      'Hidden tables and columns are excluded from metadata, previews and generated SQL suggestions. This hide-list does not block direct SQL access; data access remains governed by the source database permissions.'),
     status,
     listHost,
     h('div', { class: 'modal-footer' },
@@ -204,7 +208,7 @@ function _manageHidden(id) {
   );
   Modal.open(`Hidden data · ${conn.name}`, content);
 
-  let current = { hidden_tables: [], hidden_columns: [] };
+  let current = { hidden_tables: [], hidden_columns: [], version: 0 };
   const render = () => {
     const items = [];
     (current.hidden_tables || []).forEach((item, index) => {
@@ -245,12 +249,25 @@ function _manageHidden(id) {
   const update = async next => {
     status.textContent = 'Saving…';
     try {
-      current = await ConnectionService.updateVisibility(id, next);
+      current = await ConnectionService.updateVisibility(id, {
+        hidden_tables: next.hidden_tables,
+        hidden_columns: next.hidden_columns,
+        version: current.version ?? 0,
+      });
       render();
       status.textContent = '';
+      Events.emit('connection:visibility-changed', { id });
       const panel = document.getElementById(`conn-tables-${id}`);
       if (panel?.dataset.loaded === 'true') await _reloadTables(id);
-    } catch(err) { status.textContent = err.message; }
+    } catch(err) {
+      status.textContent = err.message;
+      if (err.status === 409) {
+        try {
+          current = await ConnectionService.visibility(id);
+          render();
+        } catch { /* keep the conflict visible for retry */ }
+      }
+    }
   };
 
   const load = async () => {

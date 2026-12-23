@@ -1,0 +1,1 @@
+ALTER TABLE connections ADD COLUMN IF NOT EXISTS visibility_version INTEGER NOT NULL DEFAULT 0;

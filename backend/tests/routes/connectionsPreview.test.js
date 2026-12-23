@@ -24,6 +24,7 @@ const tokenFor = id => jwt.sign({ id }, process.env.JWT_SECRET);
 const connection = {
   id: connectionId, name: 'Shop', type: 'postgres', host: 'db.internal',
   database_name: 'shop', username: 'reader', hidden_tables: [], hidden_columns: [],
+  visibility_version: 0,
 };
 
 beforeEach(() => {
@@ -81,29 +82,61 @@ it('rejects malformed preview input and keeps the hide-list admin-only', async (
     .expect(403);
 });
 
+it('returns the hide-list version to administrators', async () => {
+  connRepo.findById.mockResolvedValue({ ...connection, visibility_version: 3 });
+  const response = await request(app).get(`/api/connections/${connectionId}/visibility`)
+    .set('Authorization', 'Bearer ' + tokenFor(adminId))
+    .expect(200);
+  expect(response.body).toEqual({ hidden_tables: [], hidden_columns: [], version: 3 });
+});
+
 it('accepts visibility updates where either hidden list is empty', async () => {
   adminRepo.change.mockImplementation((_actor, _action, _target, _detail, operation) => operation('client'));
   connRepo.updateVisibility.mockResolvedValue({
     id: connectionId,
     hidden_tables: [],
     hidden_columns: [{ schema: 'public', table: 'orders', column: 'status' }],
+    visibility_version: 1,
   });
 
   const columnOnly = await request(app).put(`/api/connections/${connectionId}/visibility`)
     .set('Authorization', 'Bearer ' + tokenFor(adminId))
-    .send({ hidden_tables: [], hidden_columns: [{ schema: 'public', table: 'orders', column: 'status' }] })
+    .send({
+      hidden_tables: [],
+      hidden_columns: [{ schema: 'public', table: 'orders', column: 'status' }],
+      version: 0,
+    })
     .expect(200);
   expect(columnOnly.body).toEqual({
     hidden_tables: [],
     hidden_columns: [{ schema: 'public', table: 'orders', column: 'status' }],
+    version: 1,
   });
 
   connRepo.updateVisibility.mockResolvedValue({
-    id: connectionId, hidden_tables: [], hidden_columns: [],
+    id: connectionId, hidden_tables: [], hidden_columns: [], visibility_version: 2,
   });
   const cleared = await request(app).put(`/api/connections/${connectionId}/visibility`)
     .set('Authorization', 'Bearer ' + tokenFor(adminId))
-    .send({ hidden_tables: [], hidden_columns: [] })
+    .send({ hidden_tables: [], hidden_columns: [], version: 1 })
     .expect(200);
-  expect(cleared.body).toEqual({ hidden_tables: [], hidden_columns: [] });
+  expect(cleared.body).toEqual({ hidden_tables: [], hidden_columns: [], version: 2 });
+  expect(connRepo.updateVisibility).toHaveBeenLastCalledWith(
+    connectionId, [], [], 1, 'client');
+});
+
+it('rejects a visibility update with a stale version', async () => {
+  adminRepo.change.mockImplementation((_actor, _action, _target, _detail, operation) => operation('client'));
+  connRepo.updateVisibility.mockResolvedValue(null);
+
+  const response = await request(app).put(`/api/connections/${connectionId}/visibility`)
+    .set('Authorization', 'Bearer ' + tokenFor(adminId))
+    .send({ hidden_tables: [], hidden_columns: [], version: 0 })
+    .expect(409);
+  expect(response.body.error).toContain('Refresh and retry');
+
+  await request(app).put(`/api/connections/${connectionId}/visibility`)
+    .set('Authorization', 'Bearer ' + tokenFor(adminId))
+    .send({ hidden_tables: [], hidden_columns: [] })
+    .expect(400);
 });

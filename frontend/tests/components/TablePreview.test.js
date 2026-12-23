@@ -49,8 +49,8 @@ describe('TablePreview', () => {
       { name: 'order_id', data_type: 'integer', normalized_type: 'number', nullable: false, is_primary_key: true },
       { name: 'note', data_type: 'text', normalized_type: 'string', nullable: true, is_primary_key: false },
     ] });
-    visibility.mockReset().mockResolvedValue({ hidden_tables: [], hidden_columns: [] });
-    updateVisibility.mockReset().mockResolvedValue({ hidden_tables: [], hidden_columns: [] });
+    visibility.mockReset().mockResolvedValue({ hidden_tables: [], hidden_columns: [], version: 0 });
+    updateVisibility.mockReset().mockResolvedValue({ hidden_tables: [], hidden_columns: [], version: 1 });
     toastError.mockReset();
   });
 
@@ -129,12 +129,14 @@ describe('TablePreview', () => {
     expect(updateVisibility).toHaveBeenCalledWith('connection-1', {
       hidden_tables: [{ schema: 'sales', table: 'orders' }],
       hidden_columns: [],
+      version: 0,
     });
     expect(onHidden).toHaveBeenCalledTimes(1);
 
     visibility.mockResolvedValueOnce({
       hidden_tables: [{ schema: 'sales', table: 'orders' }],
       hidden_columns: [],
+      version: 1,
     });
     document.querySelectorAll('[role="tab"]')[1].click();
     await vi.waitFor(() => expect(document.body.textContent).toContain('note'));
@@ -143,6 +145,7 @@ describe('TablePreview', () => {
     expect(updateVisibility).toHaveBeenLastCalledWith('connection-1', {
       hidden_tables: [{ schema: 'sales', table: 'orders' }],
       hidden_columns: [{ schema: 'sales', table: 'orders', column: 'note' }],
+      version: 1,
     });
     expect(onHidden).toHaveBeenCalledTimes(2);
   });

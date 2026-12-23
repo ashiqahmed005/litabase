@@ -76,8 +76,8 @@ the relevant resource grant where applicable.
 | GET | `/api/connections/:id/columns?table=...&schema=...` | Admin/Editor | List columns for a table |
 | GET | `/api/connections/:id/schema` | Admin/Editor | Read source schema metadata (respects the connection hide-list) |
 | POST | `/api/connections/:id/preview` | Admin/Editor | Preview at most 100 rows of a visible table; audited as `table.preview` |
-| GET | `/api/connections/:id/visibility` | Admin | Read the hidden table and column hide-list |
-| PUT | `/api/connections/:id/visibility` | Admin | Replace the hidden table and column hide-list |
+| GET | `/api/connections/:id/visibility` | Admin | Read the hidden table and column hide-list and its version |
+| PUT | `/api/connections/:id/visibility` | Admin | Replace the hidden table and column hide-list using its current version (stale writes return `409`) |
 | PUT | `/api/connections/:id` | Admin | Update a connection |
 | DELETE | `/api/connections/:id` | Admin | Delete a connection with no dependent saved queries or models |
 | POST | `/api/queries/run` | Admin/Editor | Run ad-hoc SQL on an authorized connection |
@@ -88,6 +88,11 @@ the relevant resource grant where applicable.
 | PUT | `/api/queries/:id` | Admin/Editor | Update a query you own (admins can manage queries on granted connections) |
 | DELETE | `/api/queries/:id` | Admin/Editor | Delete an owned query (admins can manage queries on granted connections) |
 | POST | `/api/queries/:id/run` | Any | Run an authorized saved query; viewers need a published dashboard widget |
+
+`GET /api/connections/:id/visibility` returns `hidden_tables`, `hidden_columns`,
+and `version`. Send that `version` with the replacement lists to
+`PUT /api/connections/:id/visibility`. A stale version returns `409` without
+changing the persisted list; reload and retry.
 
 Example ad-hoc PostgreSQL query with a bound parameter:
 

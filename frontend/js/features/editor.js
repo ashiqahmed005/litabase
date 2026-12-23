@@ -136,6 +136,25 @@ function _columnRef(connection, colName) {
   return _quoteIdentifier(colName, connection.type);
 }
 
+function _previewSql(connection, table, columns = []) {
+  if (!columns.length) return null;
+  const selectList = columns.map(column => _columnRef(connection, column.name)).join(', ');
+  const orderBy = columns.filter(column => column.is_primary_key)
+    .map(column => _columnRef(connection, column.name));
+  return `SELECT ${selectList}\nFROM ${_tableRef(connection, table)}${orderBy.length ? `\nORDER BY ${orderBy.join(', ')}` : ''}\nLIMIT 100;`;
+}
+
+function _clearColumnCache(connectionId = null) {
+  if (connectionId == null) {
+    _columnCache.clear();
+    return;
+  }
+  const prefix = `${connectionId}:`;
+  for (const key of _columnCache.keys()) {
+    if (key.startsWith(prefix)) _columnCache.delete(key);
+  }
+}
+
 async function _loadColumns(connection, table) {
   const key = `${connection.id}:${table.schema || ''}:${table.name}`;
   let pending = _columnCache.get(key);
@@ -260,10 +279,10 @@ function _pickColumn(columns, types, fallback = null) {
 
 function _tableSuggestions(connection, table, columns = []) {
   const ref = _tableRef(connection, table);
-  const suggestions = [
-    { label: 'Preview rows', sql: `SELECT *\nFROM ${ref}\nLIMIT 100;` },
-    { label: 'Count rows', sql: `SELECT COUNT(*) AS row_count\nFROM ${ref};` },
-  ];
+  const previewSql = _previewSql(connection, table, columns);
+  const suggestions = [];
+  if (previewSql) suggestions.push({ label: 'Preview rows', sql: previewSql });
+  suggestions.push({ label: 'Count rows', sql: `SELECT COUNT(*) AS row_count\nFROM ${ref};` });
 
   if (connection.type === 'postgres') {
     suggestions.push({
@@ -287,11 +306,12 @@ function _tableSuggestions(connection, table, columns = []) {
   const catCol = _pickColumn(columns, ['string', 'boolean']);
   const firstCol = columns[0]?.name;
 
-  if (dateCol) {
+  if (dateCol && columns.length) {
     const c = _columnRef(connection, dateCol);
+    const selectList = columns.map(column => _columnRef(connection, column.name)).join(', ');
     suggestions.push({
       label: 'Recent rows',
-      sql: `SELECT *\nFROM ${ref}\nORDER BY ${c} DESC\nLIMIT 100;`,
+      sql: `SELECT ${selectList}\nFROM ${ref}\nORDER BY ${c} DESC\nLIMIT 100;`,
     });
   }
 
@@ -332,7 +352,8 @@ async function _renderTableSuggestions() {
     return;
   }
 
-  const { connection, table } = _tableContext;
+  const context = _tableContext;
+  const { connection, table } = context;
   wrap.classList.remove('hidden');
   wrap.appendChild(
     h('div', { class: 'table-suggestions-header' },
@@ -355,9 +376,16 @@ async function _renderTableSuggestions() {
   let columns = [];
   try {
     columns = await _loadColumns(connection, table);
-  } catch {
+  } catch (error) {
+    if (_tableContext !== context || !wrap.isConnected) return;
+    if (error?.status === 404) {
+      _tableContext = null;
+      _renderTableSuggestions();
+      return;
+    }
     // Fall back to static suggestions.
   }
+  if (_tableContext !== context || !wrap.isConnected) return;
 
   actions.replaceChildren();
   _tableSuggestions(connection, table, columns).forEach(suggestion => {
@@ -734,7 +762,8 @@ export const EditorFeature = {
 
     Events.on('connection:table-open', async ({ connection, table }) => {
       const request = _beginEditorOpen();
-      _tableContext = { connection, table };
+      const context = { connection, table };
+      _tableContext = context;
       Router.navigate('editor');
       await _loadConnectionsIntoSelect();
       if (request !== _editorOpenRequest) return;
@@ -752,20 +781,52 @@ export const EditorFeature = {
         // values from the previous query must not leak into it (SQLite would
         // reject the extra bound values).
         _clearQueryParameters();
-        const previewSql = `SELECT *\nFROM ${_tableRef(connection, table)}\nLIMIT 100;`;
+        _clearResults();
+        let columns;
+        try {
+          columns = await _loadColumns(connection, table);
+        } catch (error) {
+          if (request !== _editorOpenRequest) return;
+          if (_tableContext === context) {
+            _tableContext = null;
+            _renderTableSuggestions();
+          }
+          Toast.error(error.message || 'Unable to load table columns');
+          return;
+        }
+        if (request !== _editorOpenRequest) return;
+        const previewSql = _previewSql(connection, table, columns);
+        if (!previewSql) {
+          Toast.error('No visible columns to preview');
+          return;
+        }
         EditorFeature.setSql(previewSql);
         await _run();
       });
     });
 
+    Events.on('connection:visibility-changed', ({ id } = {}) => {
+      _clearColumnCache(id);
+      if (id == null) return;
+      const selectedId = document.getElementById('connection-select')?.value;
+      if (String(selectedId || '') === String(id)) {
+        activeQuery?.abort();
+        _clearResults();
+        _refreshAutocompleteSchema(String(id));
+      }
+      if (_tableContext?.connection?.id && String(_tableContext.connection.id) === String(id)) {
+        _renderTableSuggestions();
+      }
+    });
+
     // Refresh connection select when a connection is added or removed.
     Events.on('connection:saved', async () => {
-      _columnCache.clear();
+      _clearColumnCache();
       await _loadConnectionsIntoSelect();
       _refreshAutocompleteSchema(document.getElementById('connection-select').value);
     });
     Events.on('connection:deleted', async () => {
-      _columnCache.clear();
+      _clearColumnCache();
       await _loadConnectionsIntoSelect();
       _refreshAutocompleteSchema(document.getElementById('connection-select').value);
     });

@@ -322,9 +322,13 @@ describe('listColumns', () => {
 
     const result = await listColumns(pgConn, { schema: 'public', table: 'users' });
 
-    expect(mockPgClient.execute.mock.calls[0][0]).toContain('table_schema = $1');
+    const sql = mockPgClient.execute.mock.calls[0][0];
+    expect(sql).toContain('table_schema = $1');
+    expect(sql).toContain('unnest(i.indkey::smallint[]) WITH ORDINALITY');
+    expect(sql).toContain('k.ord <= i.indnkeyatts');
+    expect(sql).not.toContain('ANY(i.indkey)');
     expect(mockPgClient.query.mock.calls.some(([arg]) => arg?.values?.[0] === 'public' && arg?.values?.[1] === 'users')).toBe(true);
-    expect(mockPgClient.execute.mock.calls[0][0]).toContain('table_name = $2');
+    expect(sql).toContain('table_name = $2');
     expect(result).toEqual([
       {
         name: 'id',
@@ -357,6 +361,19 @@ describe('listColumns', () => {
     await expect(listColumns(pgConn, { schema: 'public', table: 'users\0evil' }))
       .rejects.toThrow('Invalid table name');
   });
+
+  it('rejects MySQL column metadata for a schema other than the connection database', async () => {
+    mockMysqlConn.execute.mockClear();
+    await expect(listColumns(mysqlConn, { schema: 'other', table: 'orders' })).resolves.toBeNull();
+    expect(mockMysqlConn.execute).not.toHaveBeenCalled();
+  });
+
+  it('rejects SQLite column metadata outside the main schema', async () => {
+    await expect(listColumns(
+      { type: 'sqlite', database_name: ':memory:' },
+      { schema: 'temp', table: 'orders' }
+    )).resolves.toBeNull();
+  });
 });
 
 describe('listSchema', () => {
@@ -382,6 +399,8 @@ describe('listSchema', () => {
       ] },
     ], incomplete: false });
     expect(mockPgClient.execute.mock.calls[0][0]).toContain('information_schema.columns');
+    expect(mockPgCursor.text).toContain('k.ord <= i.indnkeyatts');
+    expect(mockPgCursor.text).not.toContain('ANY(i.indkey)');
     expect(mockPgCursor.read.mock.calls[0][0]).toBe(64);
   });
 

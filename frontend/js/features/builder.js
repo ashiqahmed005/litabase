@@ -840,5 +840,19 @@ export const BuilderFeature = {
 
     document.getElementById('builder-run-btn').addEventListener('click', _runInEditor);
     document.getElementById('builder-copy-btn').addEventListener('click', _copySql);
+
+    Events.on('connection:visibility-changed', ({ id } = {}) => {
+      if (id == null) {
+        _columnCache.clear();
+      } else {
+        const prefix = `${id}:`;
+        for (const key of _columnCache.keys()) {
+          if (key.startsWith(prefix)) _columnCache.delete(key);
+        }
+      }
+      if (id == null || String(_tableContext?.connection?.id) !== String(id)) return;
+      if (document.getElementById('page-builder')?.classList.contains('hidden')) return;
+      _loadTables(String(id));
+    });
   },
 };

@@ -148,6 +148,7 @@ async function visibility(req, res) {
   res.json({
     hidden_tables: normalizeHiddenTables(conn),
     hidden_columns: normalizeHiddenColumns(conn),
+    version: conn.visibility_version ?? 0,
   });
 }
 
@@ -159,13 +160,16 @@ async function setVisibility(req, res) {
   const hiddenColumns = normalizeHiddenColumns(conn, req.body.hidden_columns);
   const detail = JSON.stringify({ hidden_tables: hiddenTables.length, hidden_columns: hiddenColumns.length });
   const saved = await adminRepo.change(req.user, 'connection.visibility', req.params.id, detail, async client => {
-    const row = await connRepo.updateVisibility(req.params.id, hiddenTables, hiddenColumns, client);
-    if (!row) throw new NotFoundError('Connection not found');
+    const row = await connRepo.updateVisibility(
+      req.params.id, hiddenTables, hiddenColumns, req.body.version, client
+    );
+    if (!row) throw new ConflictError('Connection visibility changed. Refresh and retry.');
     return row;
   });
   res.json({
     hidden_tables: normalizeHiddenTables(conn, saved.hidden_tables ?? hiddenTables),
     hidden_columns: normalizeHiddenColumns(conn, saved.hidden_columns ?? hiddenColumns),
+    version: saved.visibility_version ?? req.body.version,
   });
 }
 

@@ -81,18 +81,27 @@ describe('update()', () => {
 });
 
 describe('updateVisibility()', () => {
-  it('replaces the hidden table and column lists', async () => {
-    const updated = { id: 'c1', hidden_tables: [{ schema: 'public', table: 'secrets' }], hidden_columns: [] };
+  it('replaces the hidden table and column lists when the version matches', async () => {
+    const updated = {
+      id: 'c1', hidden_tables: [{ schema: 'public', table: 'secrets' }],
+      hidden_columns: [], visibility_version: 1,
+    };
     db.query.mockResolvedValue({ rows: [updated] });
 
     const result = await repo.updateVisibility('c1',
-      [{ schema: 'public', table: 'secrets' }], []);
+      [{ schema: 'public', table: 'secrets' }], [], 0);
 
-    expect(db.query).toHaveBeenCalledWith(
-      expect.stringContaining('hidden_tables=$2::jsonb'),
-      ['c1', JSON.stringify([{ schema: 'public', table: 'secrets' }]), '[]']
-    );
+    const [sql, params] = db.query.mock.calls[0];
+    expect(sql).toContain('hidden_tables=$2::jsonb');
+    expect(sql).toContain('visibility_version=visibility_version+1');
+    expect(sql).toContain('visibility_version=$4');
+    expect(params).toEqual(['c1', JSON.stringify([{ schema: 'public', table: 'secrets' }]), '[]', 0]);
     expect(result).toEqual(updated);
+  });
+
+  it('returns null without writing when the version is stale', async () => {
+    db.query.mockResolvedValue({ rows: [] });
+    await expect(repo.updateVisibility('c1', [], [], 3)).resolves.toBeNull();
   });
 });
 

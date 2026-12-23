@@ -64,6 +64,7 @@ const hiddenColumn = Joi.object({
 const tableVisibility = Joi.object({
   hidden_tables: Joi.array().items(hiddenTable).max(1000).required(),
   hidden_columns: Joi.array().items(hiddenColumn).max(5000).required(),
+  version: Joi.number().integer().min(0).required(),
 }).required();
 
 // ── Queries ───────────────────────────────────────────────────────────────────

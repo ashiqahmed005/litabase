@@ -40,13 +40,14 @@ async function update(id, { name, type, host, port, database_name, username, pas
   return rows[0] ?? null;
 }
 
-async function updateVisibility(id, hiddenTables, hiddenColumns, client = db) {
+async function updateVisibility(id, hiddenTables, hiddenColumns, expectedVersion, client = db) {
   const { rows } = await client.query(
     `UPDATE connections
-     SET hidden_tables=$2::jsonb, hidden_columns=$3::jsonb, updated_at=NOW()
-     WHERE id=$1
-     RETURNING id, hidden_tables, hidden_columns`,
-    [id, JSON.stringify(hiddenTables), JSON.stringify(hiddenColumns)]
+     SET hidden_tables=$2::jsonb, hidden_columns=$3::jsonb,
+         visibility_version=visibility_version+1, updated_at=NOW()
+     WHERE id=$1 AND visibility_version=$4
+     RETURNING id, hidden_tables, hidden_columns, visibility_version`,
+    [id, JSON.stringify(hiddenTables), JSON.stringify(hiddenColumns), expectedVersion]
   );
   return rows[0] ?? null;
 }

@@ -29,8 +29,8 @@ describe('SchemaBrowser', () => {
     columns.mockReset().mockResolvedValue({ columns: [
       { name: 'order_id', data_type: 'integer', normalized_type: 'number', nullable: false, is_primary_key: true },
     ] });
-    visibility.mockReset().mockResolvedValue({ hidden_tables: [], hidden_columns: [] });
-    updateVisibility.mockReset().mockResolvedValue({ hidden_tables: [], hidden_columns: [] });
+    visibility.mockReset().mockResolvedValue({ hidden_tables: [], hidden_columns: [], version: 0 });
+    updateVisibility.mockReset().mockResolvedValue({ hidden_tables: [], hidden_columns: [], version: 1 });
   });
 
   it('lists tables and opens an inline preview when a table is selected', async () => {

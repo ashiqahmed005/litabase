@@ -238,7 +238,11 @@ export class TablePreview extends Component {
         hidden_tables: current?.hidden_tables || [],
         hidden_columns: current?.hidden_columns || [],
       });
-      await ConnectionService.updateVisibility(this.props.connection.id, next);
+      await ConnectionService.updateVisibility(this.props.connection.id, {
+        hidden_tables: next.hidden_tables,
+        hidden_columns: next.hidden_columns,
+        version: current?.version ?? 0,
+      });
       if (this._destroyed) return;
       this.props.onHidden?.();
     } catch (error) {

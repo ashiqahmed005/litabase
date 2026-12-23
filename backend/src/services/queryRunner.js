@@ -93,8 +93,10 @@ const SCHEMA_SQL = {
       FROM pg_index i
       JOIN pg_class cl ON cl.oid = i.indrelid
       JOIN pg_namespace n ON n.oid = cl.relnamespace
-      JOIN pg_attribute a ON a.attrelid = cl.oid AND a.attnum = ANY(i.indkey)
+      CROSS JOIN LATERAL unnest(i.indkey::smallint[]) WITH ORDINALITY AS k(attnum, ord)
+      JOIN pg_attribute a ON a.attrelid = cl.oid AND a.attnum = k.attnum
       WHERE i.indisprimary
+        AND k.ord <= i.indnkeyatts
     ) pk
       ON pk.table_schema = c.table_schema
      AND pk.table_name = c.table_name
@@ -205,8 +207,10 @@ async function listPostgresColumns(connection, { schema, table }) {
         FROM pg_index i
         JOIN pg_class cl ON cl.oid = i.indrelid
         JOIN pg_namespace n ON n.oid = cl.relnamespace
-        JOIN pg_attribute a ON a.attrelid = cl.oid AND a.attnum = ANY(i.indkey)
+        CROSS JOIN LATERAL unnest(i.indkey::smallint[]) WITH ORDINALITY AS k(attnum, ord)
+        JOIN pg_attribute a ON a.attrelid = cl.oid AND a.attnum = k.attnum
         WHERE i.indisprimary
+          AND k.ord <= i.indnkeyatts
           AND n.nspname = $1
           AND cl.relname = $2
       ) pk ON pk.column_name = c.column_name
@@ -227,8 +231,11 @@ async function listPostgresColumns(connection, { schema, table }) {
   }));
 }
 
-async function listMysqlColumns(connection, { table }) {
+async function listMysqlColumns(connection, { schema, table }) {
   const tableName = normalizeIdentifier(table, 'table name');
+  const schemaName = schema ? normalizeIdentifier(schema, 'schema name') : undefined;
+  const databaseName = connection.database_name || null;
+  if (schemaName && schemaName !== databaseName) return null;
   const sql = `
       SELECT
         COLUMN_NAME AS name,
@@ -256,8 +263,10 @@ async function listMysqlColumns(connection, { table }) {
   }));
 }
 
-async function listSqliteColumns(connection, { table }) {
+async function listSqliteColumns(connection, { schema, table }) {
   const tableName = normalizeIdentifier(table, 'table name');
+  const schemaName = schema ? normalizeIdentifier(schema, 'schema name') : 'main';
+  if (schemaName !== 'main') return null;
   const safeName = tableName.replace(/'/g, "''");
   const exists = await runQuery(
     connection,

@@ -286,17 +286,19 @@ describe('preview()', () => {
 });
 
 describe('visibility()', () => {
-  it('reads normalized hidden tables and columns', async () => {
+  it('reads normalized hidden tables and columns with the current version', async () => {
     connRepo.findById.mockResolvedValue({
       ...conn,
       hidden_tables: [{ table: 'secrets' }],
       hidden_columns: [{ schema: 'public', table: 'orders', column: 'card_number' }],
+      visibility_version: 2,
     });
     const res = makeRes();
     await ctrl.visibility({ params: { id: 'c1' } }, res);
     expect(res.json).toHaveBeenCalledWith({
       hidden_tables: [{ schema: 'public', table: 'secrets' }],
       hidden_columns: [{ schema: 'public', table: 'orders', column: 'card_number' }],
+      version: 2,
     });
   });
 
@@ -306,6 +308,7 @@ describe('visibility()', () => {
       id: 'c1',
       hidden_tables: [{ schema: 'public', table: 'secrets' }],
       hidden_columns: [],
+      visibility_version: 4,
     });
     adminRepo.change.mockImplementation((_actor, _action, _target, _detail, operation) => operation('client'));
 
@@ -316,6 +319,7 @@ describe('visibility()', () => {
       body: {
         hidden_tables: [{ schema: 'public', table: 'secrets' }, { schema: 'public', table: 'secrets' }],
         hidden_columns: [],
+        version: 3,
       },
     }, res);
 
@@ -323,10 +327,26 @@ describe('visibility()', () => {
       adminUser, 'connection.visibility', 'c1',
       JSON.stringify({ hidden_tables: 1, hidden_columns: 0 }), expect.any(Function));
     expect(connRepo.updateVisibility).toHaveBeenCalledWith(
-      'c1', [{ schema: 'public', table: 'secrets' }], [], 'client');
+      'c1', [{ schema: 'public', table: 'secrets' }], [], 3, 'client');
     expect(res.json).toHaveBeenCalledWith({
       hidden_tables: [{ schema: 'public', table: 'secrets' }],
       hidden_columns: [],
+      version: 4,
+    });
+  });
+
+  it('returns a conflict when another administrator changed the hide-list', async () => {
+    connRepo.findById.mockResolvedValue(conn);
+    connRepo.updateVisibility.mockResolvedValue(null);
+    adminRepo.change.mockImplementation((_actor, _action, _target, _detail, operation) => operation('client'));
+
+    await expect(ctrl.setVisibility({
+      params: { id: 'c1' },
+      user: adminUser,
+      body: { hidden_tables: [], hidden_columns: [], version: 0 },
+    }, makeRes())).rejects.toMatchObject({
+      statusCode: 409,
+      message: 'Connection visibility changed. Refresh and retry.',
     });
   });
 });
