@@ -64,7 +64,7 @@ Do not share `keys.env`, rendered Compose configuration, or unredacted logs. The
 
 After registration, choose **Project setup** on Dashboards. Name the starter dashboard, confirm UTC and select **Try sample data** or a read-only database. Authorizing the source grants SQL and metadata access to your administrator account. Select a table, check its columns and save the row count. The dashboard stays private until shared. No AI or mail settings are required. **Finish later** preserves a successfully connected source on the server. Unsubmitted passwords and form entries are discarded.
 
-The sample uses six synthetic SQLite orders created in memory for each read. Remove the starter query, dashboard and connection in that order to discard the example. For a database on the host, use host.docker.internal on Docker Desktop. On Linux configure a suitable host gateway or routable database hostname. Check the hostname against the TLS certificate. The API container's localhost refers to the API itself.
+The sample uses 18 synthetic SQLite orders created in memory for each read. Remove the starter query, dashboard and connection in that order to discard the example. For a database on the host, use host.docker.internal on Docker Desktop. On Linux configure a suitable host gateway or routable database hostname. Check the hostname against the TLS certificate. The API container's localhost refers to the API itself.
 
 For SQLite, add an approved read-only bind mount to the backend service in the unpacked compose.yaml before starting. For example, set its volumes list to ["/absolute/path/report.db:/data/report.db:ro"] and enter /data/report.db in setup. Use a consistent export of the database. Back up the custom Compose configuration independently.
 

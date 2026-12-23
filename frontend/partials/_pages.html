@@ -9,6 +9,7 @@
       <span id="heading-dashboards" class="panel-bc-current" tabindex="-1">Dashboards</span>
     </div>
     <div class="panel-actions">
+      <button type="button" class="btn btn-secondary hidden" id="sample-project-btn">Open sample project</button>
       <button type="button" class="btn btn-secondary hidden" id="setup-btn">Project setup</button>
       <button type="button" class="btn btn-primary" id="new-dashboard-btn">+ New Dashboard</button>
     </div>
@@ -37,6 +38,17 @@
     </div>
   </div>
   <div class="panel-body">
+    <div id="sample-banner" class="sample-banner hidden" role="region" aria-label="Sample project">
+      <div class="sample-banner-copy">
+        <span class="sample-banner-badge">Synthetic sample</span>
+        <p>You are exploring an isolated sample project. Changes here never affect your own projects.</p>
+      </div>
+      <div class="sample-banner-actions">
+        <button type="button" class="btn btn-secondary btn-sm" id="sample-connect-btn">Connect your own database</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="sample-reset-btn">Reset sample</button>
+        <button type="button" class="btn btn-danger btn-sm" id="sample-remove-btn">Remove sample</button>
+      </div>
+    </div>
     <div class="dashboard-toolbar">
       <input type="search" id="dashboard-widget-filter" class="search-input dashboard-filter-input"
              placeholder="Filter widgets by title…" aria-label="Filter dashboard widgets" />

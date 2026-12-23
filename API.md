@@ -51,6 +51,9 @@ the relevant resource grant where applicable.
 | GET | `/api/setup` | Admin | Read setup status; optional `project_id` selects that project's independent setup progress |
 | POST | `/api/setup/source` | Admin | Connect the sample or an authorized source during setup; optional `project_id` links the source and grants the admin access in that project |
 | POST | `/api/setup/finish` | Admin | Save the starter dashboard selection in the scope stored by setup |
+| POST | `/api/sample` | Admin | Open or reopen the isolated synthetic sample project and its curated dashboard |
+| POST | `/api/sample/reset` | Admin | Reset the sample project, connection settings, and curated dashboard |
+| DELETE | `/api/sample` | Admin | Remove the sample project and its unreferenced synthetic connection |
 | POST | `/api/auth/register` | Public | Register the first admin or consume an invitation |
 | POST | `/api/auth/login` | Public | Log in and receive a JWT |
 | GET | `/api/auth/me` | Any | Read the current user |
@@ -102,6 +105,50 @@ alerts. Project publication and delivery support is not part of this release.
 `?project_id=<uuid>` to list one project's resources or `?scope=legacy` to
 list the legacy `project_id IS NULL` scope. Supplying both is a `400` error.
 Without either parameter the list keeps the existing unfiltered behavior.
+
+Every project response includes `is_sample`, which is `true` only for the
+single built-in sample project. Sample operations always select that project
+by its flag and ID, never by its name, so a user project named
+`Sample sales project` is unaffected.
+
+### Sample project
+
+`POST /api/sample` opens a populated, isolated project for an administrator
+and returns `{project, dashboard_id, connection_id}`. The project uses an
+in-memory SQLite source with a fixed synthetic fixture and requires no external
+database, AI provider, SMTP server, script, or other service. The response
+project has `is_sample: true`. Repeating the request reuses the existing
+sample project, connection, and dashboard without duplicating widgets or
+overwriting edits. If the tracked sample dashboard was deleted, the endpoint
+removes orphaned sample queries and reseeds the curated dashboard.
+
+The synthetic `orders` table contains 18 orders from January 1 through March
+31, 2026 (UTC) with `id`, `order_date`, `region`, `category`, `status`, and
+`amount`: 13 completed orders totaling $11,000, 3 pending totaling $1,400, and
+2 refunded totaling $900 (all statuses total $13,300). The curated `Sample
+sales dashboard` contains explanatory text card, Completed revenue metric,
+Completed sales count metric, Monthly completed revenue line chart, Completed
+revenue by category bar chart, Completed revenue by region pie chart, Order
+status table, and Sales detail table.
+
+Completed revenue/count and the monthly, category, and regional charts count
+only `completed` orders. Order status and Sales detail include every status.
+Dashboard filter `region=North` narrows Completed revenue by region to North
+($4,200 from 4 completed sales) and Sales detail to 5 North orders including
+one pending order; cards without a `region` result column return
+`filterStatus.status: "skipped"` so the UI can state that the filter was not
+applied. The sample banner links to the normal connection setup for the
+user's own database.
+
+`POST /api/sample/reset` resets the sample connection fields and visibility
+state, deletes the sample project's dashboards, queries, data models, and
+setup progress, and reseeds the curated dashboard. It returns `404` when no
+sample project exists. `DELETE /api/sample` removes the sample project and its
+content, then deletes its synthetic connections only when no revisions,
+queries, models, or project sources still reference them; it returns
+`{removed: true}` or `{removed: false}` when there is no sample project.
+Neither operation matches resources by name. Removing the sample leaves the
+entry available to open a fresh sample project again later.
 
 ### Connections and query execution
 

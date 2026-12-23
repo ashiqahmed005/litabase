@@ -490,6 +490,87 @@ async function verify(port, password, cert) {
     await api('delete', 'projects/' + emptyProject.id, admin).expect(200);
     await api('get', 'projects/' + emptyProject.id, admin).expect(404);
 
+    // LITA-322: an isolated, curated sample project with default fixture totals.
+    await api('post', 'sample', editor).send({}).expect(403);
+    await api('post', 'sample', viewer).send({}).expect(403);
+    const realSampleName = (await api('post', 'projects', admin)
+      .send({ name: 'Sample sales project' }).expect(201)).body;
+    assert.equal(realSampleName.is_sample, false);
+    const realSampleDash = (await api('post', 'dashboards', admin)
+      .send({ name: 'Sample sales dashboard', project_id: realSampleName.id }).expect(201)).body;
+    const opened = (await api('post', 'sample', admin).send({}).expect(200)).body;
+    assert.equal(opened.project.is_sample, true);
+    assert.equal(opened.project.name, 'Sample sales project');
+    assert.notEqual(opened.project.id, realSampleName.id);
+    const sampleDash = (await api('get', 'dashboards/' + opened.dashboard_id, admin).expect(200)).body;
+    assert.deepEqual(sampleDash.widgets.map(w => w.chart_type),
+      ['text', 'metric', 'metric', 'line', 'bar', 'pie', 'table', 'table']);
+    assert.match(sampleDash.widgets[0].chart_config.content, /Synthetic sample sales data/);
+    const sampleWidgetByTitle = title => sampleDash.widgets.find(w => w.title === title);
+    const runSample = (widget, body = {}) => api('post', 'queries/' + widget.query_id + '/run', admin)
+      .send({ widget_id: widget.id, ...body }).expect(200);
+    assert.deepEqual((await runSample(sampleWidgetByTitle('Completed revenue'))).body.rows, [[11000]]);
+    assert.deepEqual((await runSample(sampleWidgetByTitle('Completed sales count'))).body.rows, [[13]]);
+    assert.deepEqual((await runSample(sampleWidgetByTitle('Monthly completed revenue'))).body.rows,
+      [['2026-01', 4, 3300], ['2026-02', 5, 3900], ['2026-03', 4, 3800]]);
+    assert.deepEqual((await runSample(sampleWidgetByTitle('Completed revenue by category'))).body.rows,
+      [['Hardware', 5, 5300], ['Services', 4, 2900], ['Software', 4, 2800]]);
+    assert.deepEqual((await runSample(sampleWidgetByTitle('Order status'))).body.rows,
+      [['completed', 13, 11000], ['pending', 3, 1400], ['refunded', 2, 900]]);
+    const regionFilter = { column: 'region', op: 'eq', values: ['North'] };
+    const filteredRegion = await runSample(sampleWidgetByTitle('Completed revenue by region'),
+      { filters: [regionFilter] });
+    assert.equal(filteredRegion.body.filterStatus.status, 'applied');
+    assert.deepEqual(filteredRegion.body.filterStatus.applied, ['region']);
+    assert.deepEqual(filteredRegion.body.rows, [['North', 4, 4200]]);
+    const salesDetail = await runSample(sampleWidgetByTitle('Sales detail (all statuses)'),
+      { filters: [regionFilter] });
+    const detailColumns = salesDetail.body.columns;
+    assert.equal(salesDetail.body.rows.length, 5);
+    assert.equal(salesDetail.body.rows.every(row => row[detailColumns.indexOf('region')] === 'North'), true);
+    assert.equal(salesDetail.body.rows.filter(row => row[detailColumns.indexOf('status')] === 'pending').length, 1);
+    const skippedMetric = await runSample(sampleWidgetByTitle('Completed revenue'), { filters: [regionFilter] });
+    assert.equal(skippedMetric.body.filterStatus.status, 'skipped');
+    assert.deepEqual(skippedMetric.body.filterStatus.skipped.map(item => item.column), ['region']);
+    assert.deepEqual(skippedMetric.body.rows, [[11000]]);
+
+    const editedMetric = sampleWidgetByTitle('Completed revenue');
+    await api('put', 'dashboards/' + opened.dashboard_id + '/widgets/' + editedMetric.id, admin)
+      .send({ title: 'Edited sample metric' }).expect(200);
+    const reopened = (await api('post', 'sample', admin).send({}).expect(200)).body;
+    assert.equal(reopened.project.id, opened.project.id);
+    assert.equal(reopened.dashboard_id, opened.dashboard_id);
+    assert.equal(reopened.connection_id, opened.connection_id);
+    const preserved = (await api('get', 'dashboards/' + opened.dashboard_id, admin).expect(200)).body;
+    assert.equal(preserved.widgets.length, 8);
+    assert.equal(preserved.widgets.find(w => w.id === editedMetric.id).title, 'Edited sample metric');
+
+    const reset = (await api('post', 'sample/reset', admin).send({}).expect(200)).body;
+    assert.equal(reset.project.id, opened.project.id);
+    assert.equal(reset.connection_id, opened.connection_id);
+    assert.notEqual(reset.dashboard_id, opened.dashboard_id);
+    await api('get', 'dashboards/' + opened.dashboard_id, admin).expect(404);
+    const resetDash = (await api('get', 'dashboards/' + reset.dashboard_id, admin).expect(200)).body;
+    assert.equal(resetDash.widgets.length, 8);
+    assert.equal(resetDash.widgets.find(w => w.title === 'Completed revenue').title, 'Completed revenue');
+    assert.equal((await api('get', 'projects/' + realSampleName.id, admin).expect(200)).body.is_sample, false);
+    assert.equal((await api('get', 'dashboards/' + realSampleDash.id, admin).expect(200)).body.name,
+      'Sample sales dashboard');
+
+    assert.deepEqual((await api('delete', 'sample', admin).expect(200)).body, { removed: true });
+    await api('get', 'projects/' + opened.project.id, admin).expect(404);
+    await api('get', 'projects/' + realSampleName.id, admin).expect(200);
+    await api('get', 'dashboards/' + realSampleDash.id, admin).expect(200);
+    assert.equal(Number((await db.query(
+      'SELECT count(*) FROM connections WHERE id=$1', [reset.connection_id])).rows[0].count), 0);
+    assert.deepEqual((await api('delete', 'sample', admin).expect(200)).body, { removed: false });
+    const freshSample = (await api('post', 'sample', admin).send({}).expect(200)).body;
+    assert.notEqual(freshSample.project.id, opened.project.id);
+    assert.notEqual(freshSample.connection_id, reset.connection_id);
+    assert.deepEqual((await api('delete', 'sample', admin).expect(200)).body, { removed: true });
+    await api('delete', 'dashboards/' + realSampleDash.id, admin).expect(200);
+    await api('delete', 'projects/' + realSampleName.id, admin).expect(200);
+
     await api('get', 'admin', viewer).expect(403);
     await api('get', 'admin', editor).expect(403);
     const roster = (await api('get', 'admin', admin).expect(200)).body;
@@ -566,7 +647,7 @@ async function verify(port, password, cert) {
     await db.migrate();
     assert.equal((await api('get','setup',admin).expect(200)).body.connection_id,sample.connection_id);
     const sampleDashboard = (await finish(sample,'main','orders')).body;
-    await verifyDashboard(sampleDashboard,6);
+    await verifyDashboard(sampleDashboard,18);
     const setupProjectA = (await api('post', 'projects', admin).send({ name: 'Setup A' }).expect(201)).body;
     const setupProjectB = (await api('post', 'projects', admin).send({ name: 'Setup B' }).expect(201)).body;
     const projectSetup = (name, project_id) => ({ project: name, sample: true, authorize: true, project_id });
@@ -592,8 +673,8 @@ async function verify(port, password, cert) {
     assert.notEqual(projectDashboardA.dashboard_id, projectDashboardB.dashboard_id);
     assert.equal((await setupStatus(setupProjectA.id)).body.dashboard_id, projectDashboardA.dashboard_id);
     assert.equal((await setupStatus(setupProjectB.id)).body.dashboard_id, projectDashboardB.dashboard_id);
-    await verifyDashboard(projectDashboardA, 6);
-    await verifyDashboard(projectDashboardB, 6);
+    await verifyDashboard(projectDashboardA, 18);
+    await verifyDashboard(projectDashboardB, 18);
     const sampleWidget = (await api('get','dashboards/'+sampleDashboard.dashboard_id,admin).expect(200)).body.widgets[0];
     const alertRepo = require('../src/repositories/alertRepository');
     const alertOwner = (await db.query("SELECT id,email FROM users WHERE role='admin'")).rows[0];

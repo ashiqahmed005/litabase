@@ -105,7 +105,50 @@ it('creates a project from first use and opens an empty dashboard in that scope'
   expect(close).toHaveBeenCalled();
 });
 
-it('sets up sample data inside a new project and opens its table browser with project scope', async () => {
+it('opens the sample project directly without creating a project or running setup', async () => {
+  document.body.innerHTML = '<button id="setup-btn"></button><div id="body"></div><div id="toast-container"></div>';
+  const content = document.getElementById('body');
+  Store.setUser({ id: 'admin-1', role: 'admin' });
+  vi.spyOn(Modal,'open').mockImplementation((title,form)=>content.replaceChildren(form));
+  const close = vi.spyOn(Modal,'close').mockImplementation(()=>{});
+  vi.spyOn(Http,'get').mockResolvedValue({ fresh: true });
+  const post = vi.spyOn(Http,'post').mockImplementation(async path => {
+    if (path === '/sample') {
+      return {
+        project: { id: 'sample-project', name: 'Sample sales project', is_sample: true },
+        dashboard_id: 'sample-dashboard',
+        connection_id: 'sample-connection',
+      };
+    }
+    throw new Error(`unexpected ${path}`);
+  });
+  const register = vi.spyOn(ProjectFeature,'registerProject').mockImplementation(project => project);
+  const activate = vi.spyOn(ProjectFeature,'activateProject').mockResolvedValue({
+    id: 'sample-project', name: 'Sample sales project', is_sample: true,
+  });
+  const open = vi.spyOn(DashboardFeature,'open').mockResolvedValue();
+
+  initSetup();
+  document.getElementById('setup-btn').click();
+  await vi.waitFor(()=>expect(content.querySelector('#new-project-start')).not.toBeNull());
+  const name = content.querySelector('input[aria-label="Project name"]');
+  expect(name.closest('label').classList.contains('hidden')).toBe(true);
+  expect(content.querySelector('[type=submit]').textContent).toBe('Open sample project');
+  expect(content.textContent).toContain('synthetic Q1 2026 sales dashboard');
+  content.querySelector('[type=submit]').click();
+
+  await vi.waitFor(()=>expect(open).toHaveBeenCalledWith('sample-dashboard', {
+    query: { project: 'sample-project' },
+  }));
+  expect(post).toHaveBeenCalledExactlyOnceWith('/sample', {});
+  expect(register).toHaveBeenCalledWith(expect.objectContaining({
+    id: 'sample-project', name: 'Sample sales project', is_sample: true,
+  }));
+  expect(activate).toHaveBeenCalledWith('sample-project', { navigate: false });
+  expect(close).toHaveBeenCalled();
+});
+
+it('sets up a database source inside a new project and opens its table browser with project scope', async () => {
   document.body.innerHTML = '<button id="setup-btn"></button><div id="body"></div>';
   const content = document.getElementById('body');
   Store.setUser({ id: 'admin-1', role: 'admin' });
@@ -115,7 +158,7 @@ it('sets up sample data inside a new project and opens its table browser with pr
   const navigate = vi.spyOn(Router,'navigate').mockImplementation(()=>{});
   const post = vi.spyOn(Http,'post').mockImplementation(async (path, body) => {
     if (path === '/projects') return { id: 'p1', name: body.name };
-    if (path === '/setup/source') return { connection_id: 'sample-1' };
+    if (path === '/setup/source') return { connection_id: 'c1' };
     throw new Error(`unexpected ${path}`);
   });
   vi.spyOn(ProjectFeature,'registerProject').mockImplementation(project => project);
@@ -126,6 +169,9 @@ it('sets up sample data inside a new project and opens its table browser with pr
   document.getElementById('setup-btn').click();
   await vi.waitFor(()=>expect(content.querySelector('#new-project-start')).not.toBeNull());
   content.querySelector('input[aria-label="Project name"]').value = 'Acme';
+  const start = content.querySelector('#new-project-start');
+  start.value = 'connect';
+  start.dispatchEvent(new Event('change'));
   content.querySelector('[type=submit]').click();
 
   await vi.waitFor(()=>expect(content.querySelector('[aria-label="Source name"]')).not.toBeNull());
@@ -136,10 +182,10 @@ it('sets up sample data inside a new project and opens its table browser with pr
   content.querySelector('[type=submit]').click();
 
   await vi.waitFor(()=>expect(navigate).toHaveBeenCalledWith('tables', {
-    query: { project: 'p1', connection: 'sample-1' },
+    query: { project: 'p1', connection: 'c1' },
   }));
   expect(post).toHaveBeenCalledWith('/setup/source', expect.objectContaining({
-    project: 'Acme', project_id: 'p1', authorize: true, sample: true,
+    project: 'Acme', project_id: 'p1', authorize: true, sample: false,
   }));
   expect(post.mock.calls.some(([path]) => path === '/setup/finish')).toBe(false);
   expect(get).toHaveBeenCalledWith('/setup');
@@ -147,6 +193,20 @@ it('sets up sample data inside a new project and opens its table browser with pr
   expect(activate).toHaveBeenCalledWith('p1', { navigate: false });
   expect(close).toHaveBeenCalled();
   expect(open).not.toHaveBeenCalled();
+});
+
+it('preselects Connect database when requested from the sample dashboard', async () => {
+  document.body.innerHTML = '<button id="setup-btn"></button><div id="body"></div>';
+  const content = document.getElementById('body');
+  Store.setUser({ id: 'admin-1', role: 'admin' });
+  vi.spyOn(Modal,'open').mockImplementation((title,form)=>content.replaceChildren(form));
+  initSetup();
+  Events.emit('setup:open-connect');
+  await vi.waitFor(()=>expect(content.querySelector('#new-project-start')).not.toBeNull());
+  expect(content.querySelector('#new-project-start').value).toBe('connect');
+  const name = content.querySelector('input[aria-label="Project name"]');
+  expect(name.closest('label').classList.contains('hidden')).toBe(false);
+  expect(content.querySelector('[type=submit]').textContent).toBe('Create project');
 });
 
 it('opens the completed project setup dashboard from Existing dashboards', async () => {

@@ -51,7 +51,7 @@ function _renderPicker() {
   if (activeId && !activeKnown && unavailable) {
     options.push(new Option('Project unavailable', '__unavailable__'));
   }
-  projects.forEach(project => options.push(new Option(project.name, project.id)));
+  projects.forEach(project => options.push(new Option(project.is_sample ? `${project.name} (sample)` : project.name, project.id)));
   select.replaceChildren(...options);
   select.value = unavailable && !activeKnown ? '__unavailable__' : (activeId || '');
   select.disabled = !show;
