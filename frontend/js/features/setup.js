@@ -227,8 +227,6 @@ async function openProjectDashboard(current, isCurrent = () => true) {
     return;
   }
   if (current.dashboard_id && current.connection_id) {
-    await ProjectFeature.activateProject(project.id, { navigate:false });
-    if (!isCurrent()) return;
     return DashboardFeature.open(current.dashboard_id, { query: { project: project.id } });
   }
   if (current.connection_id) return chooseTable(current.connection_id, isCurrent, project);
