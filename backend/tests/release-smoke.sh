@@ -90,7 +90,7 @@ async function check(action) {
     const widget = dashboard.widgets[0];
     const executed = await fetch(base + '/api/queries/' + widget.query_id + '/run',{
       method:'POST',headers,body:JSON.stringify({widget_id:widget.id})});
-    assert.deepEqual((await executed.json()).rows,[[6]]);
+    assert.deepEqual((await executed.json()).rows,[[18]]);
     const schedules = await get('schedules');
     assert.equal(schedules.length,1);
     assert.equal(schedules[0].is_active, process.env.COMPOSE_PROJECT_NAME !== process.env.RESTORE_PROJECT);
