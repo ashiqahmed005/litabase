@@ -125,7 +125,12 @@ function _renderTablesPanel(container, connection, tables) {
   const browser = new SchemaBrowser({
     connection,
     tables,
+    isAdmin: Store.getUser()?.role === 'admin',
     onOpenTable: table => Events.emit('connection:table-open', { connection, table }),
+    onVisibilityChanged: () => {
+      Events.emit('connection:visibility-changed', { id: connection.id });
+      _reloadTables(connection.id);
+    },
   }).mount(container);
   _schemaBrowsers.set(connection.id, browser);
 }
@@ -158,16 +163,10 @@ async function _test(id) {
   } catch(err) { Toast.error(err.message); }
 }
 
-async function _showTables(id) {
+async function _reloadTables(id) {
   const panel = document.getElementById(`conn-tables-${id}`);
   const conn = _allConns.find(c => c.id === id);
   if (!panel || !conn) return;
-
-  if (!panel.classList.contains('hidden') && panel.dataset.loaded === 'true') {
-    panel.classList.add('hidden');
-    return;
-  }
-
   panel.classList.remove('hidden');
   panel.replaceChildren(h('div', { class: 'conn-tables-empty' }, 'Loading tables...'));
   try {
@@ -178,6 +177,108 @@ async function _showTables(id) {
   } catch(err) {
     panel.replaceChildren(h('div', { class: 'conn-tables-empty conn-tables-error' }, err.message));
   }
+}
+
+async function _showTables(id) {
+  const panel = document.getElementById(`conn-tables-${id}`);
+  const conn = _allConns.find(c => c.id === id);
+  if (!panel || !conn) return;
+
+  if (!panel.classList.contains('hidden') && panel.dataset.loaded === 'true') {
+    panel.classList.add('hidden');
+    return;
+  }
+
+  await _reloadTables(id);
+}
+
+function _manageHidden(id) {
+  const conn = _allConns.find(c => c.id === id);
+  if (!conn) return;
+  const listHost = h('div');
+  const status = h('p', { class: 'form-hint', role: 'status', 'aria-live': 'polite' });
+  const content = h('div', { class: 'hidden-data-modal' },
+    h('p', { class: 'form-hint' },
+      'Hidden tables and columns are excluded from metadata, previews and generated SQL suggestions. This hide-list does not block direct SQL access; data access remains governed by the source database permissions.'),
+    status,
+    listHost,
+    h('div', { class: 'modal-footer' },
+      h('button', { type: 'button', class: 'btn btn-secondary', 'data-dismiss': 'modal' }, 'Close'),
+    ),
+  );
+  Modal.open(`Hidden data · ${conn.name}`, content);
+
+  let current = { hidden_tables: [], hidden_columns: [], version: 0 };
+  const render = () => {
+    const items = [];
+    (current.hidden_tables || []).forEach((item, index) => {
+      const label = item.schema ? `${item.schema}.${item.table}` : item.table;
+      items.push(h('li', { class: 'hidden-data-item' },
+        h('code', {}, label),
+        h('button', {
+          type: 'button',
+          class: 'btn btn-sm btn-secondary',
+          'aria-label': `Show table ${label}`,
+          onClick: () => update({
+            hidden_tables: current.hidden_tables.filter((_, i) => i !== index),
+            hidden_columns: current.hidden_columns,
+          }),
+        }, 'Show'),
+      ));
+    });
+    (current.hidden_columns || []).forEach((item, index) => {
+      const label = [item.schema, item.table, item.column].filter(Boolean).join('.');
+      items.push(h('li', { class: 'hidden-data-item' },
+        h('code', {}, label),
+        h('button', {
+          type: 'button',
+          class: 'btn btn-sm btn-secondary',
+          'aria-label': `Show column ${label}`,
+          onClick: () => update({
+            hidden_tables: current.hidden_tables,
+            hidden_columns: current.hidden_columns.filter((_, i) => i !== index),
+          }),
+        }, 'Show'),
+      ));
+    });
+    listHost.replaceChildren(items.length
+      ? h('ul', { class: 'hidden-data-list', 'aria-label': 'Hidden tables and columns' }, items)
+      : h('p', { class: 'conn-tables-empty' }, 'Nothing is hidden. Use Hide table or Hide column in a table preview.'));
+  };
+
+  const update = async next => {
+    status.textContent = 'Saving…';
+    try {
+      current = await ConnectionService.updateVisibility(id, {
+        hidden_tables: next.hidden_tables,
+        hidden_columns: next.hidden_columns,
+        version: current.version ?? 0,
+      });
+      render();
+      status.textContent = '';
+      Events.emit('connection:visibility-changed', { id });
+      const panel = document.getElementById(`conn-tables-${id}`);
+      if (panel?.dataset.loaded === 'true') await _reloadTables(id);
+    } catch(err) {
+      status.textContent = err.message;
+      if (err.status === 409) {
+        try {
+          current = await ConnectionService.visibility(id);
+          render();
+        } catch { /* keep the conflict visible for retry */ }
+      }
+    }
+  };
+
+  const load = async () => {
+    status.textContent = 'Loading hidden items…';
+    try {
+      current = await ConnectionService.visibility(id);
+      render();
+      status.textContent = '';
+    } catch(err) { status.textContent = err.message; }
+  };
+  load();
 }
 
 function _delete(id) {
@@ -247,6 +348,7 @@ export const ConnectionsFeature = {
         items$,
         onTest:       id => _test(id),
         onShowTables: id => _showTables(id),
+        onManageHidden: Store.getUser()?.role === 'admin' ? id => _manageHidden(id) : null,
         onDelete: Store.getUser()?.role === 'admin' ? _delete : null,
       });
       _list.mount(document.getElementById('connections-list'));

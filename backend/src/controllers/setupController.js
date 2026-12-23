@@ -2,6 +2,7 @@ const db = require('../db');
 const admin = require('../repositories/adminRepository');
 const { encrypt, decrypt } = require('../services/crypto');
 const { listTables, listColumns, quoteIdentifier, runQuery } = require('../services/queryRunner');
+const { filterTables, filterColumns } = require('../services/tableVisibility');
 const { ValidationError, ForbiddenError, ConflictError } = require('../errors/AppError');
 
 async function progress(id, client = db) {
@@ -68,9 +69,10 @@ async function finish(req, res) {
      WHERE g.user_id=$1 AND c.id=$2`, [req.user.id, connection]);
   const c = rows[0];
   if (!c) throw new ForbiddenError();
-  const tables = await listTables(c);
+  const tables = filterTables(c, await listTables(c));
+  const columns = await listColumns(c, { schema, table });
   if (!tables.some(t => t.name === table && t.schema === schema) ||
-      !(await listColumns(c,{schema,table}))?.length) throw new ValidationError('Choose an accessible table.');
+      !filterColumns(c, schema, table, columns).length) throw new ValidationError('Choose an accessible table.');
   const target = [schema,table].map(n => quoteIdentifier(n,c.type)).join('.');
   const sql = 'SELECT COUNT(*) AS row_count FROM ' + target;
   await runQuery(c, sql);

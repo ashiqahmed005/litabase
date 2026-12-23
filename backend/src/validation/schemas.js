@@ -47,6 +47,26 @@ const connectionFields = {
 const connectionCreate = Joi.object(connectionFields);
 const connectionUpdate = Joi.object(connectionFields).min(1);
 
+const identifier = Joi.string().min(1).max(255).pattern(/^[^\u0000]+$/);
+const connectionPreview = Joi.object({
+  schema: identifier,
+  table: identifier.required(),
+}).required();
+const hiddenTable = Joi.object({
+  schema: identifier,
+  table: identifier.required(),
+});
+const hiddenColumn = Joi.object({
+  schema: identifier,
+  table: identifier.required(),
+  column: identifier.required(),
+});
+const tableVisibility = Joi.object({
+  hidden_tables: Joi.array().items(hiddenTable).max(1000).required(),
+  hidden_columns: Joi.array().items(hiddenColumn).max(5000).required(),
+  version: Joi.number().integer().min(0).required(),
+}).required();
+
 // ── Queries ───────────────────────────────────────────────────────────────────
 const queryCreate = Joi.object({
   name: name.required(),
@@ -224,7 +244,7 @@ const alertUpdate = Joi.object(alertFields).min(1);
 
 module.exports = {
   register, login, invite, grant,
-  connectionCreate, connectionUpdate,
+  connectionCreate, connectionUpdate, connectionPreview, tableVisibility,
   queryCreate, queryUpdate, queryRun, queryRunSaved, dashboardFilter, dashboardFilters,
   modelCreate, modelUpdate,
   dashboardCreate, dashboardUpdate, widgetAdd, widgetUpdate, widgetReorder,

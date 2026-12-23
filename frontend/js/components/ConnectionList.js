@@ -29,6 +29,7 @@ export class ConnectionList extends Component {
             h('div', { class: 'list-item-actions' },
               h('button', { type: 'button', class: 'btn btn-sm btn-secondary', onClick: () => this.props.onShowTables(conn.id) }, 'Tables'),
               h('button', { type: 'button', class: 'btn btn-sm btn-secondary', onClick: () => this.props.onTest(conn.id) }, 'Test'),
+              this.props.onManageHidden ? h('button', { type: 'button', class: 'btn btn-sm btn-secondary', onClick: () => this.props.onManageHidden(conn.id) }, 'Hidden data') : null,
               this.props.onDelete ? h('button', { type: 'button', class: 'btn btn-sm btn-danger',    onClick: () => this.props.onDelete(conn.id) }, 'Delete') : null,
             ),
           ),
