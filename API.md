@@ -130,7 +130,25 @@ Filter operators are `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `like`, `nlike`,
 single value or an array of up to 20 values; arrays are useful with `in` and
 `notin`. The `gt`, `ge`, `lt`, `le`, `like`, and `nlike` operators require
 exactly one non-null value. Filters that do not match a query result column
-are skipped so unrelated widgets can still run.
+are skipped so unrelated widgets can still run. When filters are submitted, the
+response includes `filterStatus` with `status` (`applied`, `partial`, or
+`skipped`), the applied filter column names, and each skipped column with a
+reason (`column_not_in_result`). Clients should surface skipped filters
+alongside affected cards because the card result is not narrowed by them.
+
+```json
+{
+  "columns": ["amount"],
+  "rows": [[12]],
+  "rowCount": 1,
+  "executionMs": 4,
+  "filterStatus": {
+    "status": "skipped",
+    "applied": [],
+    "skipped": [{"column": "region", "reason": "column_not_in_result"}]
+  }
+}
+```
 
 ### Models, dashboards, and delivery
 
@@ -147,6 +165,7 @@ are skipped so unrelated widgets can still run.
 | PUT | `/api/dashboards/:id` | Admin/Editor | Update a dashboard you own if it has no dashboard/delivery grants or schedules (admins can manage any) |
 | DELETE | `/api/dashboards/:id` | Admin/Editor | Delete a dashboard you own if it has no dashboard/delivery grants or schedules (admins can manage any) |
 | POST | `/api/dashboards/:id/widgets` | Admin/Editor | Add a widget to an editable dashboard (admins can manage any) |
+| PUT | `/api/dashboards/:id/widgets/order` | Admin/Editor | Atomically replace widget positions for the full ordered widget list |
 | PUT | `/api/dashboards/:id/widgets/:widgetId` | Admin/Editor | Update a widget on an editable dashboard (admins can manage any) |
 | DELETE | `/api/dashboards/:id/widgets/:widgetId` | Admin/Editor | Remove a widget from an editable dashboard (admins can manage any) |
 | GET | `/api/dashboards/:id/widgets/:widgetId/revisions` | Admin | List revisions available to publish |
@@ -168,6 +187,12 @@ characters) and `number_format` (`number` or `compact`). `text` cards require
 trimmed `chart_config.content` (1–10,000 characters) and must not supply a
 `query_id`; saving a text card clears `query_id` and `revision_id`. Published
 text cards appear in dashboard reads and embeds without a query run endpoint.
+
+Reorder widgets with `PUT /api/dashboards/:id/widgets/order` and a body such as
+`{"widgets":[{"id":"<uuid>","position":{"order":0,"size":"md"}}]}`. The list
+must contain every widget currently on the dashboard exactly once; a stale or
+partial list returns `409` before any position is changed. All positions are
+updated in one transaction.
 
 ### Signed dashboard embeds
 

@@ -106,10 +106,18 @@ async function updateWidget(req, res) {
   res.json(widget);
 }
 
+async function reorderWidgets(req, res) {
+  await dashRepo.editDashboard(req.params.id, req.user,
+    client => dashRepo.reorderWidgets(req.params.id, req.body.widgets, client));
+  res.json({ success: true });
+}
+
 async function removeWidget(req, res) {
   await dashRepo.editDashboard(req.params.id, req.user,
     client => dashRepo.removeWidget(req.params.id, req.params.widgetId, client));
   res.json({ success: true });
 }
 
-module.exports = { list, findOne, create, update, remove, addWidget, updateWidget, removeWidget };
+module.exports = {
+  list, findOne, create, update, remove, addWidget, updateWidget, reorderWidgets, removeWidget,
+};

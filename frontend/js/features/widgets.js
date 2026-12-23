@@ -16,7 +16,7 @@ import { sqlLiteral } from '../core/sqlLiteral.js';
 import { DashboardService } from '../services/dashboard.service.js';
 import { populateSelect } from '../ui/templates.js';
 import { h } from '../core/dom.js';
-import { MAX_TEXT_LENGTH, renderMetricCard, renderTextCard } from '../core/cardDisplay.js';
+import { MAX_TEXT_LENGTH, renderMetricCard, renderTextCard, skippedFilterMessage } from '../core/cardDisplay.js';
 
 // ── Reactive state ────────────────────────────────────────────────────────────
 const widgets$ = signal([]);
@@ -254,7 +254,8 @@ function _fillFooter(widget, result) {
     const when = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const ms = result.executionMs != null ? `${result.executionMs}ms · ` : '';
     const capNotice = resultCapNotice(result.truncated);
-    meta.textContent = `${ms}${when}${capNotice ? ` · ${capNotice}` : ''}`;
+    const skippedNotice = skippedFilterMessage(result);
+    meta.textContent = `${ms}${when}${capNotice ? ` · ${capNotice}` : ''}${skippedNotice ? ` · ${skippedNotice}` : ''}`;
   }
   if (!stat) return;
   if (widget.chart_type === 'metric') {
@@ -395,14 +396,38 @@ async function _openWidgetModal(widget = null) {
   const metricFormatSelect = document.getElementById('widget-metric-number-format');
   const textContentInput = document.getElementById('widget-text-content');
   let columnsRequest = 0;
+  let columnsLoading = false;
+  let columnsError = '';
+  let loadedQueryId = '';
+  let loadedColumns = [];
+
+  function _resetColumns() {
+    loadedQueryId = '';
+    loadedColumns = [];
+    columnsError = '';
+    xColSelect.replaceChildren();
+    yColSelect.replaceChildren();
+    metricColumnSelect.replaceChildren(h('option', { value: '' }, 'Select a field'));
+  }
 
   async function _loadColumns(preferredX, preferredY) {
-    if (!querySelect.value) return;
+    const queryId = querySelect.value;
+    if (!queryId) {
+      columnsRequest += 1;
+      columnsLoading = false;
+      _resetColumns();
+      return;
+    }
     const requestId = ++columnsRequest;
+    columnsLoading = true;
+    columnsError = '';
+    _resetColumns();
     try {
-      const result = await QueryService.runSaved(querySelect.value);
+      const result = await QueryService.runSaved(queryId);
       if (requestId !== columnsRequest) return;
       const columns = Array.isArray(result.columns) ? result.columns : [];
+      loadedQueryId = queryId;
+      loadedColumns = columns;
       populateSelect(xColSelect, columns, c => c, c => c);
       populateSelect(yColSelect, columns, c => c, c => c);
       if (preferredX && columns.includes(preferredX)) xColSelect.value = preferredX;
@@ -420,7 +445,13 @@ async function _openWidgetModal(widget = null) {
       else if (columns.length === 1) metricColumnSelect.value = columns[0];
       else metricColumnSelect.value = '';
     } catch (error) {
-      if (requestId === columnsRequest) Toast.error(error.message);
+      if (requestId !== columnsRequest) return;
+      _resetColumns();
+      loadedQueryId = queryId;
+      columnsError = error.message;
+      Toast.error(error.message);
+    } finally {
+      if (requestId === columnsRequest) columnsLoading = false;
     }
   }
 
@@ -437,7 +468,7 @@ async function _openWidgetModal(widget = null) {
     textSettings.classList.toggle('hidden', !isText);
 
     if ((isChart || isMetric) && querySelect.value) {
-      const sameQuery = original?.query_id === querySelect.value;
+      const sameQuery = String(original?.query_id || '') === querySelect.value;
       const preferredX = isChart
         ? (sameQuery ? original?.chart_config?.x_column : xColSelect.value)
         : undefined;
@@ -449,6 +480,10 @@ async function _openWidgetModal(widget = null) {
       }
       await _loadColumns(preferredX, preferredY);
     }
+  }
+
+  function _columnsAreCurrent(queryId) {
+    return !columnsLoading && loadedQueryId === queryId && loadedColumns.length > 0;
   }
 
   querySelect.addEventListener('change', _syncColumnSelectors);
@@ -466,7 +501,14 @@ async function _openWidgetModal(widget = null) {
       chartConfig = { content };
     } else if (chartType === 'metric') {
       if (!queryId) return Toast.error('Select a saved query');
-      if (!metricColumnSelect.value) return Toast.error('Select a metric field');
+      if (!_columnsAreCurrent(queryId)) {
+        return Toast.error(columnsLoading
+          ? 'Wait for the selected query columns to load'
+          : (columnsError || 'Load the selected query columns before saving'));
+      }
+      if (!metricColumnSelect.value || !loadedColumns.includes(metricColumnSelect.value)) {
+        return Toast.error('Select a metric field from the current query result');
+      }
       chartConfig = {
         y_column: metricColumnSelect.value,
         unit: metricUnitInput.value.trim(),
@@ -474,7 +516,15 @@ async function _openWidgetModal(widget = null) {
       };
     } else if (chartType !== 'table') {
       if (!queryId) return Toast.error('Select a saved query');
-      if (!xColSelect.value || !yColSelect.value) return Toast.error('Select chart columns');
+      if (!_columnsAreCurrent(queryId)) {
+        return Toast.error(columnsLoading
+          ? 'Wait for the selected query columns to load'
+          : (columnsError || 'Load the selected query columns before saving'));
+      }
+      if (!xColSelect.value || !yColSelect.value
+        || !loadedColumns.includes(xColSelect.value) || !loadedColumns.includes(yColSelect.value)) {
+        return Toast.error('Select chart columns from the current query result');
+      }
       chartConfig = {
         x_column: xColSelect.value,
         y_column: yColSelect.value,
@@ -599,7 +649,6 @@ export const WidgetsFeature = {
 
   async _reorder(widgetId, newIndex) {
     const previous = _allWidgets;
-    const previousOrders = new Map(previous.map(w => [w.id, w.position?.order]));
     const visible = widgets$.get();
     const visibleIds = new Set(visible.map(w => w.id));
     if (!visibleIds.has(widgetId)) return;
@@ -620,10 +669,9 @@ export const WidgetsFeature = {
     _applyWidgetFilter();
 
     const dashboardId = Store.getDashboardId();
-    const changed = nextWidgets.filter(w => previousOrders.get(w.id) !== w.position.order);
     try {
-      await Promise.all(changed.map(w =>
-        DashboardService.updateWidget(dashboardId, w.id, { position: w.position })));
+      await DashboardService.reorderWidgets(dashboardId,
+        nextWidgets.map(w => ({ id: w.id, position: w.position })));
     } catch (err) {
       _allWidgets = previous;
       _applyWidgetFilter();

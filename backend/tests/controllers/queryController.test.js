@@ -300,6 +300,9 @@ describe('runSaved()', () => {
     expect(sql).toContain('WHERE "region" = $1');
     expect(runQuery.mock.calls[1][2]).toEqual({ values: ['North'] });
     expect(res.json.mock.calls[0][0]).toHaveProperty('executionMs');
+    expect(res.json.mock.calls[0][0].filterStatus).toEqual({
+      status: 'applied', applied: ['region'], skipped: [],
+    });
   });
 
   it('reruns a widget unchanged when dashboard filters do not match its pinned result columns', async () => {
@@ -320,6 +323,38 @@ describe('runSaved()', () => {
     expect(runQuery.mock.calls[0][1]).toContain('WHERE 1 = 0');
     expect(runQuery.mock.calls[1]).toEqual([expect.anything(), pinned.sql_text]);
     expect(res.json.mock.calls[0][0].rows).toEqual([[12]]);
+    expect(res.json.mock.calls[0][0].filterStatus).toEqual({
+      status: 'skipped', applied: [], skipped: [{ column: 'region', reason: 'column_not_in_result' }],
+    });
+  });
+
+  it('reports partially applied dashboard filters without hiding skipped columns', async () => {
+    const pinned = { ...conn, sql_text: 'SELECT region, amount FROM orders', password_encrypted: null };
+    publication.resolve.mockResolvedValue(pinned);
+    runQuery
+      .mockResolvedValueOnce({ columns: ['region', 'amount'], rows: [], rowCount: 0 })
+      .mockResolvedValueOnce({ columns: ['region', 'amount'], rows: [['North', 12]], rowCount: 1 });
+
+    const res = makeRes();
+    const widgetId = '12345678-1234-4234-8234-123456789abc';
+    await ctrl.runSaved({
+      params: { id: 'q1' },
+      body: {
+        widget_id: widgetId,
+        filters: [
+          { column: 'region', op: 'eq', values: ['North'] },
+          { column: 'year', op: 'eq', values: [2026] },
+        ],
+      },
+      user,
+    }, res);
+
+    expect(runQuery.mock.calls[1][2]).toEqual({ values: ['North'] });
+    expect(res.json.mock.calls[0][0].filterStatus).toEqual({
+      status: 'partial',
+      applied: ['region'],
+      skipped: [{ column: 'year', reason: 'column_not_in_result' }],
+    });
   });
 
   it('ignores dashboard filters for unfiltered widget runs', async () => {

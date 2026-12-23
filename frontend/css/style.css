@@ -449,6 +449,11 @@ body.widget-resizing { user-select: none; cursor: nwse-resize; }
 .metric-card--missing .metric-message { color: var(--text-muted); }
 .metric-card--incomplete .metric-message { color: #f59e0b; }
 .metric-card--error .metric-message { color: var(--danger); }
+.metric-filter-notice {
+  max-width: 52ch; padding: 6px 10px; border: 1px solid rgba(245, 158, 11, 0.35);
+  border-radius: 6px; background: rgba(245, 158, 11, 0.08);
+  color: #b45309; font-size: 12px; line-height: 1.45; overflow-wrap: anywhere;
+}
 
 .widget-footer {
   display: flex; align-items: flex-end; justify-content: space-between; gap: 12px;

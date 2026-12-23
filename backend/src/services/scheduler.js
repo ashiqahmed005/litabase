@@ -2,6 +2,7 @@ const cron         = require('node-cron');
 const scheduleRepo = require('../repositories/scheduleRepository');
 const { runQuery } = require('./queryRunner');
 const { sendReport, resultsToCsv } = require('./emailer');
+const { escapeHtml, resolveMetric, renderTextHtml, renderMetricHtml } = require('./reportCards');
 const adminRepo = require('../repositories/adminRepository');
 const { AppError } = require('../errors/AppError');
 
@@ -93,12 +94,29 @@ async function runSchedule(schedule, {manual = false, scheduledFor, actorId} = {
 
     for (const widget of widgets) {
       if (!await scheduleRepo.canDeliver(schedule, widgets, deliveryOptions)) return;
-      const label = widget.title || widget.query_name;
+      const cardType = widget.chart_type || 'table';
+      const fallback = cardType === 'text' ? 'Note' : (cardType === 'metric' ? 'KPI' : 'Widget');
+      const label = widget.title || widget.query_name || fallback;
+      if (cardType === 'text') {
+        const content = widget.chart_config && typeof widget.chart_config.content === 'string'
+          ? widget.chart_config.content
+          : '';
+        htmlBody += renderTextHtml(label, content);
+        csvParts.push(resultsToCsv(['text'], [[content.trim() ? content : 'No text provided.']]), '');
+        continue;
+      }
       try {
         const result = await auditScheduledQuery(schedule, widget, manual ? actorId : schedule.created_by,
           () => runQuery(widget, widget.sql_text, { ownerId: schedule.created_by, lane:'scheduled' }));
-        htmlBody  += buildHtmlTable(label, result);
-        csvParts.push(resultsToCsv([`# ${label}`], []), resultsToCsv(result.columns, result.rows), '');
+        if (cardType === 'metric') {
+          const metric = resolveMetric(result, widget.chart_config || {});
+          htmlBody += renderMetricHtml(label, metric);
+          csvParts.push(resultsToCsv(['metric', 'value'],
+            [[metric.field || '', metric.state === 'value' ? metric.display : metric.message]]), '');
+        } else {
+          htmlBody  += buildHtmlTable(label, result);
+          csvParts.push(resultsToCsv([`# ${label}`], []), resultsToCsv(result.columns, result.rows), '');
+        }
       } catch (error) {
         throw new Error(`Scheduled widget query failed (${widget.widget_id ?? widget.id}): ${error.message}`);
       }
@@ -123,15 +141,6 @@ async function runSchedule(schedule, {manual = false, scheduledFor, actorId} = {
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
-
-function escapeHtml(value) {
-  if (value == null) return '';
-  return String(value)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
 
 function buildHtmlTable(title, result) {
   const th = result.columns

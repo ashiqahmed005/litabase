@@ -58,6 +58,40 @@ describe('cardDisplay', () => {
     expect(container.querySelector('.card-message--missing')?.getAttribute('role')).toBe('status');
   });
 
+  it('preserves large integers and precise decimals from numeric strings', () => {
+    const digits = text => text.replace(/\D/g, '').replace(/^0+/, '');
+    expect(formatMetricNumber('9007199254740993', 'number')).toMatch(/9\D?0\D?0\D?7/);
+    expect(digits(formatMetricNumber('9007199254740993', 'number'))).toBe('9007199254740993');
+    expect(digits(formatMetricNumber('12345678901234567890', 'number'))).toBe('12345678901234567890');
+    expect(digits(formatMetricNumber('0.12345678901234567890', 'number'))).toBe('12345678901234567890');
+    expect(digits(formatMetricNumber('1.23e+21', 'number'))).toBe(`123${'0'.repeat(19)}`);
+
+    const preciseConfig = { ...config, number_format: 'number' };
+    const resolved = resolveMetric(result({ columns: ['revenue'], rows: [['9007199254740993']] }), preciseConfig);
+    expect(resolved.value).toBe('9007199254740993');
+    expect(digits(resolved.display)).toContain('9007199254740993');
+    expect(resolveMetric(result({ columns: ['revenue'], rows: [['1.2300']] }),
+      { ...preciseConfig, unit: '%' }).display).toContain('1.2300');
+  });
+
+  it('rejects duplicate metric output columns instead of picking the first', () => {
+    const resolved = resolveMetric({ columns: ['revenue', 'revenue'], rows: [[1, 2]] }, config);
+    expect(resolved.state).toBe('error');
+    expect(resolved.message).toContain('more than once');
+    expect(resolved.message).toContain('Alias');
+  });
+
+  it('notes dashboard filters skipped for a metric card', () => {
+    const container = document.createElement('div');
+    renderMetricCard(container, { query_name: 'Sales', chart_config: config }, result({
+      filterStatus: {
+        status: 'skipped', applied: [],
+        skipped: [{ column: 'region', reason: 'column_not_in_result' }],
+      },
+    }));
+    expect(container.querySelector('.metric-filter-notice').textContent).toContain('region');
+  });
+
   it('renders KPI value, context, and safe error states', () => {
     const container = document.createElement('div');
     const widget = { query_name: 'Sales', chart_config: config };

@@ -264,6 +264,41 @@ describe('updateWidget()', () => {
   });
 });
 
+describe('reorderWidgets()', () => {
+  it('updates every widget position inside the caller transaction', async () => {
+    const client = {
+      query: jest.fn()
+        .mockResolvedValueOnce({ rows: [{ id: 'w1' }, { id: 'w2' }] })
+        .mockResolvedValue({ rows: [] }),
+    };
+    const items = [
+      { id: 'w2', position: { order: 0, size: 'sm' } },
+      { id: 'w1', position: { order: 1, size: 'lg' } },
+    ];
+    await repo.reorderWidgets('d1', items, client);
+    expect(client.query.mock.calls[0]).toEqual([
+      'SELECT id FROM widgets WHERE dashboard_id = $1 FOR UPDATE', ['d1'],
+    ]);
+    expect(client.query).toHaveBeenCalledWith(
+      'UPDATE widgets SET position = $3 WHERE id = $1 AND dashboard_id = $2',
+      ['w2', 'd1', JSON.stringify(items[0].position)]
+    );
+    expect(client.query).toHaveBeenCalledWith(
+      'UPDATE widgets SET position = $3 WHERE id = $1 AND dashboard_id = $2',
+      ['w1', 'd1', JSON.stringify(items[1].position)]
+    );
+  });
+
+  it('rejects a partial or foreign widget list before writing any position', async () => {
+    const client = {
+      query: jest.fn().mockResolvedValueOnce({ rows: [{ id: 'w1' }, { id: 'w2' }] }),
+    };
+    await expect(repo.reorderWidgets('d1', [{ id: 'w1', position: { order: 0 } }], client))
+      .rejects.toMatchObject({ statusCode: 409 });
+    expect(client.query).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('removeWidget()', () => {
   it('deletes the widget scoped to the dashboard', async () => {
     db.query.mockResolvedValue({});

@@ -1,5 +1,5 @@
 const db = require('../db');
-const { ForbiddenError } = require('../errors/AppError');
+const { ForbiddenError, ConflictError } = require('../errors/AppError');
 const shareSnapshotExpression = require('./dashboardSnapshot');
 
 async function editDashboard(id, user, write) {
@@ -194,11 +194,29 @@ async function updateWidget(dashboardId, widgetId, data, client = db) {
   return rows[0] ?? null;
 }
 
+async function reorderWidgets(dashboardId, items, client = db) {
+  const { rows } = await client.query(
+    'SELECT id FROM widgets WHERE dashboard_id = $1 FOR UPDATE', [dashboardId]
+  );
+  const existing = new Set(rows.map(row => row.id));
+  const requested = new Set(items.map(item => item.id));
+  if (existing.size !== requested.size || [...existing].some(id => !requested.has(id))) {
+    throw new ConflictError('Widget list changed. Refresh the dashboard and try reordering again.');
+  }
+  for (const item of items) {
+    await client.query(
+      'UPDATE widgets SET position = $3 WHERE id = $1 AND dashboard_id = $2',
+      [item.id, dashboardId, JSON.stringify(item.position ?? {})]
+    );
+  }
+}
+
 async function removeWidget(dashboardId, widgetId, client = db) {
   await client.query('DELETE FROM widgets WHERE id = $1 AND dashboard_id = $2', [widgetId, dashboardId]);
 }
 
 module.exports = {
   editDashboard, findAll, findById, findWithWidgets, findEmbeddedDashboard,
-  findEmbeddedWidget, findWidget, create, update, remove, addWidget, updateWidget, removeWidget,
+  findEmbeddedWidget, findWidget, create, update, remove, addWidget, updateWidget,
+  reorderWidgets, removeWidget,
 };

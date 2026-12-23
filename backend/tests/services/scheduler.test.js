@@ -292,6 +292,62 @@ describe('runSchedule()', () => {
     expect(html).toContain('&lt;b&gt;bold&lt;/b&gt;');
   });
 
+  it('renders text cards in HTML and CSV without executing a query', async () => {
+    const textWidget = {
+      id: 'note-1', widget_id: 'note-1', chart_type: 'text', title: 'Quarterly context',
+      chart_config: { content: '<b>Pipeline</b>\nSecond line' }, delivery_input: [],
+    };
+    scheduleRepo.findWidgetsForDashboard.mockResolvedValue([textWidget]);
+
+    await runScheduled(sched);
+
+    expect(runQuery).not.toHaveBeenCalled();
+    expect(adminRepo.recordEvent).not.toHaveBeenCalled();
+    const { html, csvAttachment } = sendReport.mock.calls[0][0];
+    expect(html).toContain('Quarterly context');
+    expect(html).toContain('&lt;b&gt;Pipeline&lt;/b&gt;');
+    expect(html).not.toContain('<b>Pipeline</b>');
+    expect(csvAttachment.content).toContain('text');
+    expect(csvAttachment.content).toContain('Pipeline');
+    expect(csvAttachment.content).toContain('Second line');
+  });
+
+  it('renders KPI cards as formatted metric values in HTML and CSV', async () => {
+    const kpiWidget = {
+      ...widget, widget_id: 'kpi-1', title: 'Revenue', chart_type: 'metric',
+      chart_config: { y_column: 'revenue', unit: 'USD', number_format: 'number' },
+      delivery_input: [],
+    };
+    scheduleRepo.findWidgetsForDashboard.mockResolvedValue([kpiWidget]);
+    runQuery.mockResolvedValue({
+      columns: ['revenue'], rows: [['9007199254740993']], rowCount: 1,
+    });
+
+    await runScheduled(sched);
+
+    const { html, csvAttachment } = sendReport.mock.calls[0][0];
+    expect(html).toContain('9,007,199,254,740,993 USD');
+    expect(html).not.toContain('<table');
+    expect(csvAttachment.content).toBe('metric,value\nrevenue,"9,007,199,254,740,993 USD"\n');
+  });
+
+  it('renders a safe KPI helper state when the metric result is invalid', async () => {
+    const kpiWidget = {
+      ...widget, widget_id: 'kpi-2', title: 'Revenue', chart_type: 'metric',
+      chart_config: { y_column: 'revenue', unit: 'USD' }, delivery_input: [],
+    };
+    scheduleRepo.findWidgetsForDashboard.mockResolvedValue([kpiWidget]);
+    runQuery.mockResolvedValue({
+      columns: ['revenue'], rows: [[1], [2]], rowCount: 2,
+    });
+
+    await runScheduled(sched);
+
+    const { html } = sendReport.mock.calls[0][0];
+    expect(html).toContain('Expected one row but received 2');
+    expect(sendReport).toHaveBeenCalledTimes(1);
+  });
+
   it('does not throw when no widgets are found', async () => {
     scheduleRepo.findWidgetsForDashboard.mockResolvedValue([]);
     await expect(runScheduled(sched)).resolves.not.toThrow();

@@ -51,11 +51,18 @@ export class WidgetGrid extends Component {
 
   // Override update to destroy charts + sortable before swapping DOM.
   update() {
+    const activeHandle = document.activeElement?.closest?.('.widget-resize-handle');
+    const focusWidgetId = activeHandle?.closest('.widget-card')?.dataset.widgetId || null;
     this._destroyCharts();
     this._sortable?.destroy();
     this._sortable = null;
     super.update();
     this._postRender();
+    if (focusWidgetId) {
+      const card = [...this._root.querySelectorAll('.widget-card')]
+        .find(el => el.dataset.widgetId === focusWidgetId);
+      card?.querySelector('.widget-resize-handle')?.focus({ preventScroll: true });
+    }
   }
 
   onDestroy() {

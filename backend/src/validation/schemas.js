@@ -176,6 +176,13 @@ const widgetUpdate = Joi.object({
   }),
   position: widgetPosition,
 }).min(1);
+const widgetReorder = Joi.object({
+  widgets: Joi.array().items(Joi.object({
+    id: uuid.required(),
+    position: Joi.object({ order: Joi.number().integer().min(0).required() })
+      .unknown(true).required(),
+  })).min(1).unique('id').required(),
+});
 
 // ── Schedules ─────────────────────────────────────────────────────────────────
 const scheduleFields = {
@@ -220,6 +227,6 @@ module.exports = {
   connectionCreate, connectionUpdate,
   queryCreate, queryUpdate, queryRun, queryRunSaved, dashboardFilter, dashboardFilters,
   modelCreate, modelUpdate,
-  dashboardCreate, dashboardUpdate, widgetAdd, widgetUpdate,
+  dashboardCreate, dashboardUpdate, widgetAdd, widgetUpdate, widgetReorder,
   scheduleCreate, scheduleUpdate, alertCreate, alertUpdate,
 };

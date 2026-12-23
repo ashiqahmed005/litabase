@@ -95,6 +95,21 @@ describe('WidgetGrid cards', () => {
     grid.destroy();
   });
 
+  it('restores keyboard focus to the same card resize handle after a rerender', async () => {
+    const { grid, widgets$ } = mountGrid([widget({ position: { order: 0, size: 'md', h: 300 } })]);
+    grid.props.onResize = vi.fn((id, patch) => {
+      widgets$.set([widget({ position: { order: 0, size: 'md', ...patch } })]);
+    });
+    const handle = document.querySelector('.widget-resize-handle');
+    handle.focus();
+    expect(document.activeElement).toBe(handle);
+    handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(document.querySelector('.widget-resize-handle')).not.toBe(handle));
+    const nextHandle = document.querySelector('.widget-resize-handle');
+    expect(document.activeElement).toBe(nextHandle);
+    grid.destroy();
+  });
+
   it('creates Sortable only for editable grids', () => {
     const first = mountGrid([widget()]);
     expect(Sortable.create).toHaveBeenCalledTimes(1);

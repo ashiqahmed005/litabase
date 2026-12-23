@@ -223,6 +223,21 @@ describe('updateWidget()', () => {
   });
 });
 
+describe('reorderWidgets()', () => {
+  it('persists the full ordered widget list in one dashboard transaction', async () => {
+    const widgets = [
+      { id: 'w1', position: { order: 1 } },
+      { id: 'w2', position: { order: 0 } },
+    ];
+    dashRepo.reorderWidgets.mockResolvedValue(undefined);
+    const res = makeRes();
+    await ctrl.reorderWidgets({ params: { id: 'd1' }, body: { widgets }, user }, res);
+    expect(dashRepo.editDashboard).toHaveBeenCalledWith('d1', user, expect.any(Function));
+    expect(dashRepo.reorderWidgets).toHaveBeenCalledWith('d1', widgets, undefined);
+    expect(res.json).toHaveBeenCalledWith({ success: true });
+  });
+});
+
 describe('removeWidget()', () => {
   it('removes and returns success', async () => {
     dashRepo.removeWidget.mockResolvedValue(undefined);

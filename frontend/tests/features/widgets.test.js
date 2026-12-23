@@ -12,7 +12,9 @@ const mocks = vi.hoisted(() => ({
   listQueries: vi.fn(),
   addWidget: vi.fn(),
   updateWidget: vi.fn(),
+  reorderWidgets: vi.fn(),
   getDashboard: vi.fn(),
+  toastError: vi.fn(),
 }));
 
 vi.mock('../../js/components/WidgetGrid.js', () => ({
@@ -40,10 +42,13 @@ vi.mock('../../js/components/WidgetGrid.js', () => ({
 vi.mock('../../js/charts/charts.js', () => ({ Charts: { renderWidgetChart: mocks.renderWidgetChart, renderTable: vi.fn() } }));
 vi.mock('../../js/services/query.service.js', () => ({ QueryService: { runSaved: mocks.runSaved, list: mocks.listQueries } }));
 vi.mock('../../js/services/dashboard.service.js', () => ({ DashboardService: {
-  addWidget: mocks.addWidget, updateWidget: mocks.updateWidget, get: mocks.getDashboard,
+  addWidget: mocks.addWidget, updateWidget: mocks.updateWidget,
+  reorderWidgets: mocks.reorderWidgets, get: mocks.getDashboard,
 } }));
 vi.mock('../../js/ui/modal.js', () => ({ Modal: { open: vi.fn(), close: vi.fn() } }));
-vi.mock('../../js/ui/toast.js', () => ({ Toast: { error: vi.fn(), success: vi.fn() } }));
+vi.mock('../../js/ui/toast.js', () => ({
+  Toast: { error: mocks.toastError, success: vi.fn() },
+}));
 vi.mock('../../js/ui/templates.js', () => ({
   populateSelect: (select, items, valueFor, labelFor) => {
     select.replaceChildren(...items.map(item => {
@@ -78,7 +83,9 @@ describe('WidgetsFeature', () => {
     mocks.listQueries.mockReset().mockResolvedValue([{ id: 'query-1', name: 'Revenue by region' }]);
     mocks.addWidget.mockReset().mockResolvedValue({});
     mocks.updateWidget.mockReset().mockResolvedValue({});
+    mocks.reorderWidgets.mockReset().mockResolvedValue({});
     mocks.getDashboard.mockReset().mockResolvedValue({ widgets: [widget] });
+    mocks.toastError.mockReset();
     mocks.renderWidgetChart.mockReset();
     mocks.gridProps = null;
     Modal.open.mockReset();
@@ -347,6 +354,66 @@ describe('WidgetsFeature', () => {
     ));
   });
 
+  it('clears the metric field immediately on query change and blocks saving until current columns load', async () => {
+    mocks.listQueries.mockResolvedValue([
+      { id: 'query-1', name: 'Revenue by region' },
+      { id: 'query-2', name: 'Orders' },
+    ]);
+    const metric = {
+      ...widget, chart_type: 'metric', query_name: 'Revenue by region',
+      chart_config: { y_column: 'revenue', unit: 'USD' },
+    };
+    WidgetsFeature.render([metric]);
+    await mocks.gridProps.onEdit(metric);
+    const [, content] = Modal.open.mock.calls.at(-1);
+    const querySelect = content.querySelector('#widget-query-id');
+    const metricSelect = content.querySelector('#widget-metric-col');
+    expect(metricSelect.value).toBe('revenue');
+
+    let finishLoad;
+    mocks.runSaved.mockReturnValueOnce(new Promise(resolve => { finishLoad = resolve; }));
+    querySelect.value = 'query-2';
+    querySelect.dispatchEvent(new Event('change'));
+    expect(metricSelect.value).toBe('');
+    expect([...metricSelect.options].map(option => option.value)).toEqual(['']);
+
+    content.querySelector('#widget-save-btn').click();
+    expect(mocks.updateWidget).not.toHaveBeenCalled();
+    expect(mocks.toastError).toHaveBeenCalledWith(expect.stringContaining('Wait for the selected query columns'));
+
+    finishLoad({ columns: ['orders', 'items'], rows: [[1, 2]] });
+    await vi.waitFor(() => expect([...metricSelect.options].map(option => option.value))
+      .toEqual(['', 'orders', 'items']));
+    expect(metricSelect.value).toBe('');
+    content.querySelector('#widget-metric-col').value = 'orders';
+    content.querySelector('#widget-save-btn').click();
+
+    await vi.waitFor(() => expect(mocks.updateWidget).toHaveBeenCalledWith(
+      'dashboard-1', 'widget-1', expect.objectContaining({
+        query_id: 'query-2', chart_config: expect.objectContaining({ y_column: 'orders' }),
+      }),
+    ));
+  });
+
+  it('surfaces dashboard filters skipped for a metric card', async () => {
+    const metric = {
+      ...widget, id: 'kpi-skip', title: 'Revenue', chart_type: 'metric', query_name: 'Sales',
+      chart_config: { y_column: 'revenue' },
+    };
+    mocks.runSaved.mockResolvedValue({
+      columns: ['revenue'], rows: [[5]], rowCount: 1, executionMs: 7,
+      filterStatus: {
+        status: 'skipped', applied: [],
+        skipped: [{ column: 'region', reason: 'column_not_in_result' }],
+      },
+    });
+    WidgetsFeature.render([metric]);
+    await vi.waitFor(() => expect(document.querySelector('#widget-content-kpi-skip .metric-value')).toBeTruthy());
+    expect(document.querySelector('#widget-content-kpi-skip .metric-filter-notice').textContent)
+      .toContain('region');
+    expect(document.getElementById('widget-meta-kpi-skip').textContent).toContain('region');
+  });
+
   it('filters cards by text content and metric field', () => {
     WidgetsFeature.render([
       { id: 'text-1', chart_type: 'text', title: 'Intro note', chart_config: { content: 'Quarterly context' } },
@@ -377,7 +444,7 @@ describe('WidgetsFeature', () => {
     expect(mocks.gridProps.widgets$.get()[0].layout).toMatchObject({ cols: 8, h: 320 });
   });
 
-  it('reorders visible cards, persists every changed slot, and rolls back on failure', async () => {
+  it('reorders visible cards atomically and rolls back on failure', async () => {
     Store.setUser({ id: 'editor-1', role: 'editor' });
     WidgetsFeature.render([
       { ...widget, id: 'w-a', title: 'A', position: { order: 0, size: 'md' } },
@@ -385,12 +452,15 @@ describe('WidgetsFeature', () => {
       { ...widget, id: 'w-c', title: 'C', position: { order: 2, size: 'lg' } },
     ]);
     await WidgetsFeature._reorder('w-c', 0);
-    expect(mocks.updateWidget).toHaveBeenCalledWith('dashboard-1', 'w-c', { position: expect.objectContaining({ order: 0, size: 'lg' }) });
-    expect(mocks.updateWidget).toHaveBeenCalledWith('dashboard-1', 'w-a', { position: expect.objectContaining({ order: 1 }) });
-    expect(mocks.updateWidget).toHaveBeenCalledWith('dashboard-1', 'w-b', { position: expect.objectContaining({ order: 2 }) });
+    expect(mocks.updateWidget).not.toHaveBeenCalled();
+    expect(mocks.reorderWidgets).toHaveBeenCalledWith('dashboard-1', [
+      { id: 'w-c', position: expect.objectContaining({ order: 0, size: 'lg' }) },
+      { id: 'w-a', position: expect.objectContaining({ order: 1 }) },
+      { id: 'w-b', position: expect.objectContaining({ order: 2 }) },
+    ]);
     expect(mocks.gridProps.widgets$.get().map(w => w.id)).toEqual(['w-c', 'w-a', 'w-b']);
 
-    mocks.updateWidget.mockReset().mockRejectedValue(new Error('reorder failed'));
+    mocks.reorderWidgets.mockRejectedValue(new Error('reorder failed'));
     await WidgetsFeature._reorder('w-c', 2);
     expect(mocks.gridProps.widgets$.get().map(w => w.id)).toEqual(['w-c', 'w-a', 'w-b']);
   });
