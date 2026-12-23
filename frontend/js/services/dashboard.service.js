@@ -9,5 +9,6 @@ export const DashboardService = {
   delete:       (id)            => Http.delete(`/dashboards/${id}`),
   addWidget:    (id, data)      => Http.post(`/dashboards/${id}/widgets`, data),
   updateWidget: (id, wId, data) => Http.put(`/dashboards/${id}/widgets/${wId}`, data),
+  reorderWidgets: (id, widgets) => Http.put(`/dashboards/${id}/widgets/order`, { widgets }),
   deleteWidget: (id, wId)       => Http.delete(`/dashboards/${id}/widgets/${wId}`),
 };

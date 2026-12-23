@@ -16,17 +16,23 @@ import { sqlLiteral } from '../core/sqlLiteral.js';
 import { DashboardService } from '../services/dashboard.service.js';
 import { populateSelect } from '../ui/templates.js';
 import { h } from '../core/dom.js';
+import { MAX_TEXT_LENGTH, renderMetricCard, renderTextCard, skippedFilterMessage } from '../core/cardDisplay.js';
 
 // ── Reactive state ────────────────────────────────────────────────────────────
 const widgets$ = signal([]);
 const widgetFilter$ = signal({ text: '' });
 let _widgetGrid = null;
 let _allWidgets = [];
+let _widgetStateVersion = 0;
 
 // ── Form factory ──────────────────────────────────────────────────────────────
 function _widgetFormEl(queries, widget = null) {
   const querySelect = h('select', { class: 'select', id: 'widget-query-id' });
-  populateSelect(querySelect, queries, q => q.id, q => q.name);
+  if (queries.length) {
+    populateSelect(querySelect, queries, q => q.id, q => q.name);
+  } else {
+    querySelect.appendChild(h('option', { value: '' }, 'No saved queries available'));
+  }
   if (widget?.query_id) querySelect.value = String(widget.query_id);
 
   const titleInput = h('input', {
@@ -42,8 +48,10 @@ function _widgetFormEl(queries, widget = null) {
     h('option', { value: 'line' },    'Line Chart'),
     h('option', { value: 'pie' },     'Pie Chart'),
     h('option', { value: 'scatter' }, 'Scatter'),
+    h('option', { value: 'metric' },  'KPI Card'),
+    h('option', { value: 'text' },    'Text Card'),
   );
-  chartTypeSelect.value = widget?.chart_type || 'table';
+  chartTypeSelect.value = widget?.chart_type || (queries.length ? 'table' : 'text');
   const chartConfig = widget?.chart_config || {};
   const xLabelInput = h('input', {
     class: 'form-input', id: 'widget-x-label',
@@ -61,17 +69,41 @@ function _widgetFormEl(queries, widget = null) {
   );
   numberFormatSelect.value = chartConfig.number_format === 'compact' ? 'compact' : 'number';
 
+  const metricColumnSelect = h('select', { class: 'select', id: 'widget-metric-col' });
+  const metricUnitInput = h('input', {
+    class: 'form-input', id: 'widget-metric-unit', maxlength: 16,
+    placeholder: 'e.g. USD or %', value: chartConfig.unit || '',
+  });
+  const metricFormatSelect = h('select', { class: 'select', id: 'widget-metric-number-format' },
+    h('option', { value: 'number' }, 'Number'),
+    h('option', { value: 'compact' }, 'Compact (K, M, B)'),
+  );
+  metricFormatSelect.value = chartConfig.number_format === 'compact' ? 'compact' : 'number';
+
+  const textContentInput = h('textarea', {
+    class: 'form-input', id: 'widget-text-content', rows: 5,
+    maxlength: MAX_TEXT_LENGTH,
+    placeholder: 'Add context, a heading, or notes to this dashboard',
+  });
+  textContentInput.value = chartConfig.content || '';
+
+  const queryGroup = h('div', { class: 'form-group', id: 'widget-query-group' },
+    h('label', { for: 'widget-query-id' }, 'Saved Query'),
+    querySelect,
+    h('p', {
+      class: `form-hint${queries.length ? ' hidden' : ''}`,
+      id: 'widget-query-hint',
+    }, 'No saved queries yet. Create one from the SQL editor to use charts or KPI cards.'),
+  );
+
   return h('div', { class: 'form' },
-    h('div', { class: 'form-group' },
-      h('label', { for: 'widget-query-id' }, 'Saved Query'),
-      querySelect,
-    ),
+    queryGroup,
     h('div', { class: 'form-group' },
       h('label', { for: 'widget-title' }, 'Widget Title'),
       titleInput,
     ),
     h('div', { class: 'form-group' },
-      h('label', { for: 'widget-chart-type' }, 'Chart Type'),
+      h('label', { for: 'widget-chart-type' }, 'Card Type'),
       chartTypeSelect,
     ),
     h('div', { id: 'widget-col-selectors', class: 'hidden' },
@@ -100,6 +132,30 @@ function _widgetFormEl(queries, widget = null) {
       h('div', { class: 'form-group' },
         h('label', { for: 'widget-number-format' }, 'Value format'),
         numberFormatSelect,
+      ),
+    ),
+    h('div', { id: 'widget-metric-settings', class: 'hidden' },
+      h('div', { class: 'form-group' },
+        h('label', { for: 'widget-metric-col' }, 'Metric Field'),
+        metricColumnSelect,
+        h('p', { class: 'form-hint' }, 'Shows one value from the result. Dashboard filters apply to KPI cards.'),
+      ),
+      h('div', { class: 'form-row' },
+        h('div', { class: 'form-group' },
+          h('label', { for: 'widget-metric-unit' }, 'Unit (optional)'),
+          metricUnitInput,
+        ),
+        h('div', { class: 'form-group' },
+          h('label', { for: 'widget-metric-number-format' }, 'Value format'),
+          metricFormatSelect,
+        ),
+      ),
+    ),
+    h('div', { id: 'widget-text-settings', class: 'hidden' },
+      h('div', { class: 'form-group' },
+        h('label', { for: 'widget-text-content' }, 'Text'),
+        textContentInput,
+        h('p', { class: 'form-hint' }, `Up to ${MAX_TEXT_LENGTH.toLocaleString()} characters. Line breaks are preserved.`),
       ),
     ),
     h('div', { class: 'modal-footer' },
@@ -191,16 +247,24 @@ async function _openWidgetDrilldown(widget, point, dashboardFilters = []) {
 }
 
 // Called by WidgetGrid for each widget after render.
-function _fillFooter(widgetId, result) {
+function _fillFooter(widget, result) {
+  const widgetId = widget.id;
   const meta = document.getElementById(`widget-meta-${widgetId}`);
   const stat = document.getElementById(`widget-stat-${widgetId}`);
   if (meta) {
     const when = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const ms = result.executionMs != null ? `${result.executionMs}ms · ` : '';
     const capNotice = resultCapNotice(result.truncated);
-    meta.textContent = `${ms}${when}${capNotice ? ` · ${capNotice}` : ''}`;
+    const skippedNotice = skippedFilterMessage(result);
+    meta.textContent = `${ms}${when}${capNotice ? ` · ${capNotice}` : ''}${skippedNotice ? ` · ${skippedNotice}` : ''}`;
   }
   if (!stat) return;
+  if (widget.chart_type === 'metric') {
+    const rows = Array.isArray(result.rows) ? result.rows.length : Number(result.rowCount) || 0;
+    stat.replaceChildren(h('span', { class: 'widget-stat-label' },
+      rows ? `${rows} ${rows === 1 ? 'row' : 'rows'} returned` : 'No rows returned'));
+    return;
+  }
   stat.replaceChildren(
     h('span', { class: 'widget-stat-label' }, 'rows'),
     h('span', { class: 'widget-stat-value' }, String(result.rowCount ?? '—')),
@@ -217,29 +281,45 @@ async function _loadWidgetData(widget, chartsMap) {
   latestLoad.set(container, current);
   const stale = () => !container.isConnected || latestLoad.get(container) !== current;
   const customH = Number(widget.layout?.h);
+  const cardType = widget.chart_type || 'table';
   const applyHeight = () => {
     if (!container) return;
-    const isChart = !widget.chart_type || widget.chart_type === 'table' ? false : true;
     if (customH >= MIN_H_PX) {
-      if (isChart) {
+      if (cardType === 'text') {
         container.style.minHeight = `${customH}px`;
-        container.style.maxHeight = '';
-      } else {
+        container.style.maxHeight = `${customH}px`;
+      } else if (cardType === 'table') {
         container.style.minHeight = '';
         container.style.maxHeight = `${customH}px`;
+      } else {
+        container.style.minHeight = `${customH}px`;
+        container.style.maxHeight = '';
       }
     } else {
       container.style.minHeight = '';
       container.style.maxHeight = '';
     }
   };
+  if (cardType === 'text') {
+    container.className = 'widget-content widget-text-wrap';
+    renderTextCard(container, widget.chart_config || {});
+    const stat = document.getElementById(`widget-stat-${widget.id}`);
+    const meta = document.getElementById(`widget-meta-${widget.id}`);
+    if (meta) meta.textContent = '';
+    if (stat) stat.replaceChildren();
+    applyHeight();
+    return;
+  }
   try {
     const dashboardFilters = normalizeDashboardFilters(Store.getDashboardFilters());
     const result = await enqueueWidget(() => stale() ? null : QueryService.runSaved(widget.query_id, widget.id, dashboardFilters));
     if (stale() || !result) return;
-    if (!widget.chart_type || widget.chart_type === 'table') {
+    if (cardType === 'table') {
       container.className = 'widget-content widget-table-wrap';
       Charts.renderTable(container, result.columns, result.rows);
+    } else if (cardType === 'metric') {
+      container.className = 'widget-content widget-metric-wrap';
+      renderMetricCard(container, widget, result);
     } else {
       container.className = 'widget-content widget-chart-wrap';
       const canvas   = document.createElement('canvas');
@@ -261,7 +341,7 @@ async function _loadWidgetData(widget, chartsMap) {
       );
     }
     applyHeight();
-    _fillFooter(widget.id, result);
+    _fillFooter(widget, result);
   } catch(err) {
     if (stale()) return;
     const stat = document.getElementById(`widget-stat-${widget.id}`);
@@ -293,7 +373,6 @@ function _delete(widgetId) {
 async function _openWidgetModal(widget = null) {
   let queries;
   try { queries = await QueryService.list(); } catch (error) { return Toast.error(error.message); }
-  if (!queries.length) return Toast.error('Save a query first before adding widgets');
 
   const dashboardId = Store.getDashboardId();
   const isEdit = Boolean(widget);
@@ -301,40 +380,111 @@ async function _openWidgetModal(widget = null) {
 
   Modal.open(isEdit ? 'Edit Widget' : 'Add Widget', _widgetFormEl(queries, widget));
 
+  const queryGroup = document.getElementById('widget-query-group');
   const querySelect = document.getElementById('widget-query-id');
   const chartTypeSelect = document.getElementById('widget-chart-type');
   const colSelectors = document.getElementById('widget-col-selectors');
   const axisLabelSettings = document.getElementById('widget-axis-label-settings');
+  const metricSettings = document.getElementById('widget-metric-settings');
+  const textSettings = document.getElementById('widget-text-settings');
   const xColSelect = document.getElementById('widget-x-col');
   const yColSelect = document.getElementById('widget-y-col');
   const xLabelInput = document.getElementById('widget-x-label');
   const yLabelInput = document.getElementById('widget-y-label');
   const numberFormatSelect = document.getElementById('widget-number-format');
+  const metricColumnSelect = document.getElementById('widget-metric-col');
+  const metricUnitInput = document.getElementById('widget-metric-unit');
+  const metricFormatSelect = document.getElementById('widget-metric-number-format');
+  const textContentInput = document.getElementById('widget-text-content');
+  let columnsRequest = 0;
+  let columnsLoading = false;
+  let columnsError = '';
+  let loadedQueryId = '';
+  let loadedColumns = [];
+
+  function _resetColumns() {
+    loadedQueryId = '';
+    loadedColumns = [];
+    columnsError = '';
+    xColSelect.replaceChildren();
+    yColSelect.replaceChildren();
+    metricColumnSelect.replaceChildren(h('option', { value: '' }, 'Select a field'));
+  }
 
   async function _loadColumns(preferredX, preferredY) {
+    const queryId = querySelect.value;
+    if (!queryId) {
+      columnsRequest += 1;
+      columnsLoading = false;
+      _resetColumns();
+      return;
+    }
+    const requestId = ++columnsRequest;
+    columnsLoading = true;
+    columnsError = '';
+    _resetColumns();
     try {
-      const result = await QueryService.runSaved(querySelect.value);
-      populateSelect(xColSelect, result.columns, c => c, c => c);
-      populateSelect(yColSelect, result.columns, c => c, c => c);
-
-      if (preferredX && result.columns.includes(preferredX)) xColSelect.value = preferredX;
-      if (preferredY && result.columns.includes(preferredY)) {
+      const result = await QueryService.runSaved(queryId);
+      if (requestId !== columnsRequest) return;
+      const columns = Array.isArray(result.columns) ? result.columns : [];
+      loadedQueryId = queryId;
+      loadedColumns = columns;
+      populateSelect(xColSelect, columns, c => c, c => c);
+      populateSelect(yColSelect, columns, c => c, c => c);
+      if (preferredX && columns.includes(preferredX)) xColSelect.value = preferredX;
+      if (preferredY && columns.includes(preferredY)) {
         yColSelect.value = preferredY;
-      } else if (result.columns.length > 1) {
+      } else if (columns.length > 1) {
         yColSelect.selectedIndex = 1;
       }
-    } catch (error) { return Toast.error(error.message); }
+
+      metricColumnSelect.replaceChildren(
+        h('option', { value: '' }, 'Select a field'),
+        ...columns.map(c => h('option', { value: c }, c)),
+      );
+      if (preferredY && columns.includes(preferredY)) metricColumnSelect.value = preferredY;
+      else if (columns.length === 1) metricColumnSelect.value = columns[0];
+      else metricColumnSelect.value = '';
+    } catch (error) {
+      if (requestId !== columnsRequest) return;
+      _resetColumns();
+      loadedQueryId = queryId;
+      columnsError = error.message;
+      Toast.error(error.message);
+    } finally {
+      if (requestId === columnsRequest) columnsLoading = false;
+    }
   }
 
   async function _syncColumnSelectors() {
-    const isChart = chartTypeSelect.value !== 'table';
+    const chartType = chartTypeSelect.value;
+    const isText = chartType === 'text';
+    const isMetric = chartType === 'metric';
+    const isChart = !isText && !isMetric && chartType !== 'table';
+    queryGroup.classList.toggle('hidden', isText);
+    querySelect.disabled = isText;
     colSelectors.classList.toggle('hidden', !isChart);
-    axisLabelSettings.classList.toggle('hidden', !isChart || chartTypeSelect.value === 'pie');
-    if (isChart) {
-      const preferredX = original?.query_id === querySelect.value ? original?.chart_config?.x_column : xColSelect.value;
-      const preferredY = original?.query_id === querySelect.value ? original?.chart_config?.y_column : yColSelect.value;
+    axisLabelSettings.classList.toggle('hidden', !isChart || chartType === 'pie');
+    metricSettings.classList.toggle('hidden', !isMetric);
+    textSettings.classList.toggle('hidden', !isText);
+
+    if ((isChart || isMetric) && querySelect.value) {
+      const sameQuery = String(original?.query_id || '') === querySelect.value;
+      const preferredX = isChart
+        ? (sameQuery ? original?.chart_config?.x_column : xColSelect.value)
+        : undefined;
+      let preferredY;
+      if (isMetric) {
+        preferredY = sameQuery ? (original?.chart_config?.y_column || '') : '';
+      } else {
+        preferredY = sameQuery ? original?.chart_config?.y_column : yColSelect.value;
+      }
       await _loadColumns(preferredX, preferredY);
     }
+  }
+
+  function _columnsAreCurrent(queryId) {
+    return !columnsLoading && loadedQueryId === queryId && loadedColumns.length > 0;
   }
 
   querySelect.addEventListener('change', _syncColumnSelectors);
@@ -343,19 +493,56 @@ async function _openWidgetModal(widget = null) {
 
   document.getElementById('widget-save-btn').addEventListener('click', async () => {
     const chartType = chartTypeSelect.value;
-    const chartConfig = chartType !== 'table' ? {
-      x_column: xColSelect.value,
-      y_column: yColSelect.value,
-      x_label: xLabelInput.value.trim(),
-      y_label: yLabelInput.value.trim(),
-      number_format: numberFormatSelect.value === 'compact' ? 'compact' : 'number',
-    } : {};
+    const queryId = querySelect.value;
+    let chartConfig = {};
+
+    if (chartType === 'text') {
+      const content = textContentInput.value;
+      if (!content.trim()) return Toast.error('Enter text for the card');
+      chartConfig = { content };
+    } else if (chartType === 'metric') {
+      if (!queryId) return Toast.error('Select a saved query');
+      if (!_columnsAreCurrent(queryId)) {
+        return Toast.error(columnsLoading
+          ? 'Wait for the selected query columns to load'
+          : (columnsError || 'Load the selected query columns before saving'));
+      }
+      if (!metricColumnSelect.value || !loadedColumns.includes(metricColumnSelect.value)) {
+        return Toast.error('Select a metric field from the current query result');
+      }
+      chartConfig = {
+        y_column: metricColumnSelect.value,
+        unit: metricUnitInput.value.trim(),
+        number_format: metricFormatSelect.value === 'compact' ? 'compact' : 'number',
+      };
+    } else if (chartType !== 'table') {
+      if (!queryId) return Toast.error('Select a saved query');
+      if (!_columnsAreCurrent(queryId)) {
+        return Toast.error(columnsLoading
+          ? 'Wait for the selected query columns to load'
+          : (columnsError || 'Load the selected query columns before saving'));
+      }
+      if (!xColSelect.value || !yColSelect.value
+        || !loadedColumns.includes(xColSelect.value) || !loadedColumns.includes(yColSelect.value)) {
+        return Toast.error('Select chart columns from the current query result');
+      }
+      chartConfig = {
+        x_column: xColSelect.value,
+        y_column: yColSelect.value,
+        x_label: xLabelInput.value.trim(),
+        y_label: yLabelInput.value.trim(),
+        number_format: numberFormatSelect.value === 'compact' ? 'compact' : 'number',
+      };
+    } else if (!queryId) {
+      return Toast.error('Select a saved query');
+    }
+
     const payload = {
-      query_id:   querySelect.value,
-      title:      document.getElementById('widget-title').value || null,
+      title: document.getElementById('widget-title').value.trim() || null,
       chart_type: chartType,
       chart_config: chartConfig,
     };
+    if (chartType !== 'text') payload.query_id = queryId;
 
     try {
       if (isEdit) {
@@ -368,6 +555,9 @@ async function _openWidgetModal(widget = null) {
 
       Modal.close();
       const dash = await DashboardService.get(dashboardId);
+      _allWidgets = (dash.widgets || []).map(w => ({
+        ...w, layout: { ...(w.position || {}), size: _widgetSize(w) },
+      }));
       widgets$.set(dash.widgets); // signal triggers WidgetGrid update
     } catch(err) { Toast.error(err.message); }
   });
@@ -377,7 +567,10 @@ async function _openWidgetModal(widget = null) {
 
 const SIZE_TO_COLS = { sm: 4, md: 6, lg: 12 };
 function _normalizeSize(size) { return ['sm', 'md', 'lg'].includes(size) ? size : 'md'; }
-function _widgetSize(widget) { return _normalizeSize(widget?.layout?.size || widget?.chart_config?.size || widget?.size); }
+function _widgetSize(widget) {
+  return _normalizeSize(widget?.layout?.size || widget?.position?.size
+    || widget?.chart_config?.size || widget?.size);
+}
 
 const DENSITY_KEY = 'dashboard:density';
 const MIN_H_PX = 180;
@@ -390,7 +583,7 @@ function _applyWidgetFilter() {
   const { text } = widgetFilter$.get();
   const term = String(text || '').trim().toLowerCase();
   const filtered = !term ? _allWidgets : _allWidgets.filter(w => {
-    const hay = `${w.title || ''} ${w.query_name || ''}`.toLowerCase();
+    const hay = `${w.title || ''} ${w.query_name || ''} ${w.chart_config?.content || ''} ${w.chart_config?.y_column || ''}`.toLowerCase();
     return hay.includes(term);
   });
   widgets$.set(filtered);
@@ -440,19 +633,58 @@ export const WidgetsFeature = {
     if (patch.cols != null) nextLayout.cols = patch.cols;
     if (patch.h !== undefined) nextLayout.h = patch.h;
 
-    _allWidgets = _allWidgets.map(w => w.id === widgetId ? { ...w, layout: nextLayout } : w);
+    _allWidgets = _allWidgets.map(w => w.id === widgetId
+      ? { ...w, layout: nextLayout, position: { ...nextLayout } }
+      : w);
     _applyWidgetFilter();
     try {
       await DashboardService.updateWidget(dashboardId, widgetId, { position: nextLayout });
     } catch (err) {
       Toast.error(err.message);
-      _allWidgets = _allWidgets.map(w => w.id === widgetId ? { ...w, layout: prevLayout } : w);
+      _allWidgets = _allWidgets.map(w => w.id === widgetId
+        ? { ...w, layout: prevLayout, position: { ...(prev.position || {}) } }
+        : w);
       _applyWidgetFilter();
+    }
+  },
+
+  async _reorder(widgetId, newIndex) {
+    const previous = _allWidgets;
+    const visible = widgets$.get();
+    const visibleIds = new Set(visible.map(w => w.id));
+    if (!visibleIds.has(widgetId)) return;
+    const dashboardId = Store.getDashboardId();
+    const operationVersion = ++_widgetStateVersion;
+
+    const reordered = [...visible];
+    const from = reordered.findIndex(w => w.id === widgetId);
+    if (from < 0) return;
+    const [moved] = reordered.splice(from, 1);
+    reordered.splice(Math.min(Math.max(newIndex, 0), reordered.length), 0, moved);
+
+    const queue = [...reordered];
+    const ordered = previous.map(w => (visibleIds.has(w.id) ? queue.shift() : w));
+    const nextWidgets = ordered.map((w, index) => {
+      const position = { ...(w.layout || w.position || {}), order: index };
+      return { ...w, position, layout: position };
+    });
+    _allWidgets = nextWidgets;
+    _applyWidgetFilter();
+
+    try {
+      await DashboardService.reorderWidgets(dashboardId,
+        nextWidgets.map(w => ({ id: w.id, position: w.position })));
+    } catch (err) {
+      if (Store.getDashboardId() !== dashboardId || operationVersion !== _widgetStateVersion) return;
+      _allWidgets = previous;
+      _applyWidgetFilter();
+      Toast.error(err.message);
     }
   },
 
   // Called by DashboardFeature when a dashboard is opened.
   render(widgets) {
+    _widgetStateVersion += 1;
     _allWidgets = Array.isArray(widgets) ? [...widgets].map(w => ({ ...w, layout: { ...(w.position || {}), size: _widgetSize(w) } })) : [];
     _widgetGrid?.destroy();
     _widgetGrid = new WidgetGrid({
@@ -466,13 +698,7 @@ export const WidgetsFeature = {
       onEdit:     widget => _openWidgetModal(widget),
       onRefresh:  id => _widgetGrid?.refreshWidget(id),
       onResize:   (id, patch) => this._resize(id, patch),
-      onReorder:  (id, idx) => {
-        const current = _allWidgets.find(w => w.id === id);
-        const nextLayout = { ...(current?.layout || {}), order: idx };
-        _allWidgets = _allWidgets.map(w => w.id === id ? { ...w, layout: nextLayout } : w);
-        DashboardService.updateWidget(Store.getDashboardId(), id, { position: nextLayout })
-          .catch(() => {}); // non-critical — visual order already updated
-      },
+      onReorder:  (id, idx) => this._reorder(id, idx),
       onLoadData: (widget, chartsMap) => _loadWidgetData(widget, chartsMap),
       density:    _getDensity(),
     });

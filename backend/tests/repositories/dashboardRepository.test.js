@@ -44,6 +44,14 @@ describe('findWithWidgets()', () => {
     expect(snapshotSql).toContain('jsonb_agg');
   });
 
+  it('orders widgets by saved numeric position before creation time', async () => {
+    db.query.mockResolvedValue({ rows: [] });
+    await repo.findWithWidgets('d1');
+    const widgetSql = db.query.mock.calls[1][0];
+    expect(widgetSql).toContain("jsonb_typeof(w.position->'order')='number'");
+    expect(widgetSql).toContain('NULLS LAST');
+  });
+
   it('returns dashboard merged with its widgets array', async () => {
     // Both queries run in parallel — mock resolves in order
     db.query
@@ -88,6 +96,41 @@ describe('findWithWidgets()', () => {
     expect(db.query.mock.calls[1][0]).not.toContain(', q.sql_text');
     expect(db.query.mock.calls[1][0]).not.toContain('c.type AS connection_type');
     expect(db.query.mock.calls[1][1]).toEqual(['d1', 'viewer-1']);
+  });
+});
+
+describe('findEmbeddedDashboard()', () => {
+  it('includes text cards and only currently published query cards', async () => {
+    db.query.mockResolvedValueOnce({ rows: [dash] }).mockResolvedValueOnce({ rows: [widget] });
+    const result = await repo.findEmbeddedDashboard('d1');
+    const widgetSql = db.query.mock.calls[1][0];
+    expect(widgetSql).toContain("w.chart_type='text'");
+    expect(widgetSql).toContain('EXISTS (');
+    expect(widgetSql).toContain('r.id=w.revision_id AND r.query_id=w.query_id');
+    expect(widgetSql).toContain("jsonb_typeof(w.position->'order')='number'");
+    expect(widgetSql).toContain('NULLS LAST');
+    expect(result).toEqual({ ...dash, widgets: [widget] });
+  });
+
+  it('returns null when the embedded dashboard is missing', async () => {
+    db.query.mockResolvedValueOnce({ rows: [] });
+    expect(await repo.findEmbeddedDashboard('nope')).toBeNull();
+    expect(db.query).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('findWidget()', () => {
+  it('loads a widget scoped to its dashboard and optional transaction client', async () => {
+    const client = { query: jest.fn().mockResolvedValue({ rows: [widget] }) };
+    expect(await repo.findWidget('d1', 'w1', client)).toEqual(widget);
+    expect(client.query).toHaveBeenCalledWith(
+      'SELECT * FROM widgets WHERE id=$1 AND dashboard_id=$2', ['w1', 'd1']
+    );
+  });
+
+  it('returns null when the widget is not in that dashboard', async () => {
+    db.query.mockResolvedValue({ rows: [] });
+    expect(await repo.findWidget('d1', 'nope')).toBeNull();
   });
 });
 
@@ -152,6 +195,12 @@ describe('addWidget()', () => {
     await repo.addWidget('d1', { query_id: 'q1' });
     expect(db.query.mock.calls[0][1]).toContain('table');
   });
+
+  it('stores a null query_id for a text card', async () => {
+    db.query.mockResolvedValue({ rows: [widget] });
+    await repo.addWidget('d1', { chart_type: 'text', chart_config: { content: 'Note' }, title: 'Note' });
+    expect(db.query.mock.calls[0][1].slice(0, 4)).toEqual(['d1', null, 'Note', 'text']);
+  });
 });
 
 describe('updateWidget()', () => {
@@ -182,6 +231,21 @@ describe('updateWidget()', () => {
     );
   });
 
+  it('clears query_id and revision_id when saving a text card', async () => {
+    const text = { ...widget, chart_type: 'text', query_id: null, revision_id: null };
+    db.query.mockResolvedValue({ rows: [text] });
+
+    const result = await repo.updateWidget('d1', 'w1', {
+      query_id: 'ignored', chart_type: 'text', chart_config: { content: 'Note' },
+    });
+
+    const [sql, params] = db.query.mock.calls[0];
+    expect(sql).toContain('query_id=NULL, revision_id=NULL');
+    expect(sql).not.toContain('query_id=$');
+    expect(params).toEqual(['text', '{"content":"Note"}', 'w1', 'd1']);
+    expect(result).toEqual(text);
+  });
+
   it('returns the existing widget when no fields are provided', async () => {
     db.query.mockResolvedValue({ rows: [widget] });
 
@@ -197,6 +261,41 @@ describe('updateWidget()', () => {
   it('returns null when widget is not found in this dashboard', async () => {
     db.query.mockResolvedValue({ rows: [] });
     expect(await repo.updateWidget('d1', 'nope', {})).toBeNull();
+  });
+});
+
+describe('reorderWidgets()', () => {
+  it('updates every widget position inside the caller transaction', async () => {
+    const client = {
+      query: jest.fn()
+        .mockResolvedValueOnce({ rows: [{ id: 'w1' }, { id: 'w2' }] })
+        .mockResolvedValue({ rows: [] }),
+    };
+    const items = [
+      { id: 'w2', position: { order: 0, size: 'sm' } },
+      { id: 'w1', position: { order: 1, size: 'lg' } },
+    ];
+    await repo.reorderWidgets('d1', items, client);
+    expect(client.query.mock.calls[0]).toEqual([
+      'SELECT id FROM widgets WHERE dashboard_id = $1 FOR UPDATE', ['d1'],
+    ]);
+    expect(client.query).toHaveBeenCalledWith(
+      'UPDATE widgets SET position = $3 WHERE id = $1 AND dashboard_id = $2',
+      ['w2', 'd1', JSON.stringify(items[0].position)]
+    );
+    expect(client.query).toHaveBeenCalledWith(
+      'UPDATE widgets SET position = $3 WHERE id = $1 AND dashboard_id = $2',
+      ['w1', 'd1', JSON.stringify(items[1].position)]
+    );
+  });
+
+  it('rejects a partial or foreign widget list before writing any position', async () => {
+    const client = {
+      query: jest.fn().mockResolvedValueOnce({ rows: [{ id: 'w1' }, { id: 'w2' }] }),
+    };
+    await expect(repo.reorderWidgets('d1', [{ id: 'w1', position: { order: 0 } }], client))
+      .rejects.toMatchObject({ statusCode: 409 });
+    expect(client.query).toHaveBeenCalledTimes(1);
   });
 });
 

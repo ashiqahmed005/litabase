@@ -48,10 +48,24 @@ describe('findWidgetsForDashboard()', () => {
     const result = await repo.findWidgetsForDashboard('d1');
 
     expect(db.query).toHaveBeenCalledWith(
-      expect.stringContaining('JOIN query_revisions'),
+      expect.stringContaining('LEFT JOIN query_revisions'),
       ['d1']
     );
+    const sql = db.query.mock.calls[0][0];
+    expect(sql).toContain('LEFT JOIN connections');
+    expect(sql).toContain('w.chart_type');
+    expect(sql).toContain('w.chart_config');
+    expect(sql).toContain("w.position");
     expect(result).toEqual([row]);
+  });
+
+  it('compares delivery inputs with the same text and card joins used for reports', async () => {
+    db.query.mockResolvedValue({ rows: [{ exists: 1 }] });
+    await repo.canDeliver(sched, [{ delivery_input: ['w1'] }]);
+    const sql = db.query.mock.calls[0][0];
+    expect(sql).toContain('LEFT JOIN query_revisions');
+    expect(sql).toContain('LEFT JOIN connections');
+    expect(sql).toContain('w.chart_type');
   });
 });
 

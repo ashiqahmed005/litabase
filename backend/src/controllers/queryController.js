@@ -151,6 +151,7 @@ async function runSaved(req, res) {
     }
     let effectiveSql = row.sql_text;
     let effectiveValues = [];
+    let filterStatus;
     if (Array.isArray(filters) && filters.length) {
       const validFilters = validateDashboardFilters(filters);
       // Inspect the output columns from this pinned revision. A dashboard-level
@@ -159,13 +160,22 @@ async function runSaved(req, res) {
       const metadata = await runQuery(conn, dashboardColumnsSql(row.sql_text, row.type || 'postgres'));
       const columns = new Set(metadata.columns || []);
       const compatibleFilters = validFilters.filter(filter => columns.has(filter.column));
+      const skipped = validFilters
+        .filter(filter => !columns.has(filter.column))
+        .map(filter => ({ column: filter.column, reason: 'column_not_in_result' }));
+      filterStatus = {
+        status: !compatibleFilters.length ? 'skipped' : skipped.length ? 'partial' : 'applied',
+        applied: compatibleFilters.map(filter => filter.column),
+        skipped,
+      };
       if (compatibleFilters.length) {
         const filtered = applyDashboardFilters(row.sql_text, compatibleFilters, row.type || 'postgres');
         effectiveSql = filtered.sql;
         effectiveValues = filtered.values;
       }
     }
-    return runSavedCached(req, row, conn, effectiveSql, effectiveValues);
+    const runResult = await runSavedCached(req, row, conn, effectiveSql, effectiveValues);
+    return filterStatus ? { ...runResult, filterStatus } : runResult;
   });
   res.set('X-Query-Cache', result.cacheHit ? 'HIT' : 'MISS');
   const { cacheHit, ...response } = result;

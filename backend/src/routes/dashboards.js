@@ -20,6 +20,7 @@ router.post('/',                         requireRole('admin', 'editor'), validat
 router.put('/:id',                       requireRole('admin', 'editor'), dashboardOwner, validate(schemas.dashboardUpdate), asyncHandler(ctrl.update));
 router.delete('/:id',                    requireRole('admin', 'editor'), dashboardOwner, asyncHandler(ctrl.remove));
 router.post('/:id/widgets',              requireRole('admin', 'editor'), dashboardOwner, validate(schemas.widgetAdd), checkWidget,    asyncHandler(ctrl.addWidget));
+router.put('/:id/widgets/order',         requireRole('admin', 'editor'), dashboardOwner, validate(schemas.widgetReorder), asyncHandler(ctrl.reorderWidgets));
 router.put('/:id/widgets/:widgetId',     requireRole('admin', 'editor'), dashboardOwner, validate(schemas.widgetUpdate), checkWidget, asyncHandler(ctrl.updateWidget));
 router.delete('/:id/widgets/:widgetId',  requireRole('admin', 'editor'), dashboardOwner, asyncHandler(ctrl.removeWidget));
 
