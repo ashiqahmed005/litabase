@@ -199,6 +199,30 @@ async function analyzeTable(conn, { schema, table, columns }) {
   }
   if (sampled) {
     warnings.push(`Profiled the first ${PROFILE_SAMPLE_SIZE} rows only; previews still calculate totals from the full authorized input.`);
+    const sampledDateColumns = profiled.filter(column => column.role === 'date');
+    if (sampledDateColumns.length) {
+      try {
+        const maxSelect = sampledDateColumns
+          .map((column, index) => `MAX(${quote(conn, column.name)}) AS "__max_${index}"`)
+          .join(', ');
+        const maxResult = await runQuery(conn, `SELECT ${maxSelect} FROM ${ref}`, {
+          maxRows: 1,
+          timeoutMs: PROFILE_TIMEOUT_MS,
+        });
+        const maxRow = Array.isArray(maxResult.rows) ? maxResult.rows[0] : null;
+        sampledDateColumns.forEach((column, index) => {
+          column.max = toDateString(maxRow?.[index]);
+        });
+      } catch {
+        sampledDateColumns.forEach((column) => {
+          column.max = null;
+        });
+        warnings.push(
+          `Could not read the latest dates from the full table within ${PROFILE_TIMEOUT_MS / 1000} seconds, ` +
+          'so last-N-days windows are unavailable. Use all available dates instead.'
+        );
+      }
+    }
   }
   if (!dateColumns.length) {
     warnings.push('No date column was found. No trend card was suggested.');

@@ -222,8 +222,11 @@ or aggregated. Suggestions cover a summary/KPI card, monthly trend when a date
 column exists, a breakdown when a category column exists, and a bounded detail
 table, using row count when no safe numeric measure exists. Sparse,
 identifier-only, empty, and sampled tables return the limited suggestions they
-can support plus plain-language warnings. This endpoint uses the query run
-rate limit.
+can support plus plain-language warnings. When a table is sampled, profiled date
+columns also read their latest full-table value with a 10-second `MAX(...)`
+timeout so `last_days` windows anchor to the newest date rather than the sample;
+if that lookup times out, the response warns and `last_days` windows are
+unavailable for those columns. This endpoint uses the query run rate limit.
 
 A draft card contains `kind` (`metric`, `trend`, `breakdown`, or `detail`),
 `title`, `chart_type`, `measure: { column, aggregation }`, optional `unit` and
