@@ -40,6 +40,17 @@ async function update(id, { name, type, host, port, database_name, username, pas
   return rows[0] ?? null;
 }
 
+async function updateVisibility(id, hiddenTables, hiddenColumns, client = db) {
+  const { rows } = await client.query(
+    `UPDATE connections
+     SET hidden_tables=$2::jsonb, hidden_columns=$3::jsonb, updated_at=NOW()
+     WHERE id=$1
+     RETURNING id, hidden_tables, hidden_columns`,
+    [id, JSON.stringify(hiddenTables), JSON.stringify(hiddenColumns)]
+  );
+  return rows[0] ?? null;
+}
+
 async function remove(id) {
   const removed = await db.query(
     `DELETE FROM connections WHERE id = $1
@@ -48,4 +59,4 @@ async function remove(id) {
   if (removed.rowCount === 0) throw new ConflictError('Remove dependent saved queries and data models before deleting this source.');
 }
 
-module.exports = { findAll, findById, create, update, remove };
+module.exports = { findAll, findById, create, update, updateVisibility, remove };

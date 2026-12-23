@@ -1,0 +1,82 @@
+jest.mock('../../src/repositories/userRepository');
+jest.mock('../../src/repositories/connectionRepository');
+jest.mock('../../src/repositories/adminRepository');
+jest.mock('../../src/services/queryRunner');
+jest.mock('../../src/services/crypto');
+jest.mock('../../src/db');
+
+const users = require('../../src/repositories/userRepository');
+const db = require('../../src/db');
+const connRepo = require('../../src/repositories/connectionRepository');
+const adminRepo = require('../../src/repositories/adminRepository');
+const { runQuery, listColumns, quoteIdentifier } = require('../../src/services/queryRunner');
+const request = require('supertest');
+const jwt = require('jsonwebtoken');
+const app = require('../../src/app');
+
+process.env.JWT_SECRET = 'unit-test-only';
+
+const adminId = '75686df8-6d3e-446d-93b0-c49f4f80dd46';
+const editorId = '9a5b8fa0-45df-4f7c-9f30-1a38ecb7535e';
+const viewerId = '123e4567-e89b-42d3-a456-426614174000';
+const connectionId = '7f3c7b8a-2b1c-4d5e-8f90-123456789abc';
+const tokenFor = id => jwt.sign({ id }, process.env.JWT_SECRET);
+const connection = {
+  id: connectionId, name: 'Shop', type: 'postgres', host: 'db.internal',
+  database_name: 'shop', username: 'reader', hidden_tables: [], hidden_columns: [],
+};
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  db.query.mockResolvedValue({ rows: [{ '?column?': 1 }] });
+  users.findById.mockImplementation(async id => ({
+    [adminId]: { id: adminId, role: 'admin', session_version: 0 },
+    [editorId]: { id: editorId, role: 'editor', session_version: 0 },
+    [viewerId]: { id: viewerId, role: 'viewer', session_version: 0 },
+  })[id]);
+  connRepo.findById.mockResolvedValue(connection);
+  adminRepo.recordEvent.mockResolvedValue();
+  quoteIdentifier.mockImplementation(identifier => `"${identifier}"`);
+  listColumns.mockResolvedValue([
+    { name: 'id', nullable: false, is_primary_key: true },
+    { name: 'total', nullable: true, is_primary_key: false },
+  ]);
+  runQuery.mockResolvedValue({ columns: ['id', 'total'], rows: [[1, 25]], rowCount: 1 });
+});
+
+it('refuses table previews for viewers before touching the source', async () => {
+  await request(app).post(`/api/connections/${connectionId}/preview`)
+    .set('Authorization', 'Bearer ' + tokenFor(viewerId))
+    .send({ schema: 'public', table: 'orders' })
+    .expect(403);
+  expect(listColumns).not.toHaveBeenCalled();
+  expect(runQuery).not.toHaveBeenCalled();
+  expect(adminRepo.recordEvent).not.toHaveBeenCalled();
+});
+
+it('returns a bounded table preview to an authorized editor and audits it', async () => {
+  const response = await request(app).post(`/api/connections/${connectionId}/preview`)
+    .set('Authorization', 'Bearer ' + tokenFor(editorId))
+    .send({ schema: 'public', table: 'orders' })
+    .expect(200);
+
+  expect(response.body).toEqual({
+    schema: 'public', table: 'orders', columns: ['id', 'total'], rows: [[1, 25]],
+    rowCount: 1, rowLimit: 100, truncated: false,
+  });
+  expect(runQuery.mock.calls[0][2]).toMatchObject({ maxRows: 100 });
+  expect(adminRepo.recordEvent).toHaveBeenCalledWith(
+    editorId, 'table.preview', connectionId, expect.stringContaining('"outcome":"success"'));
+});
+
+it('rejects malformed preview input and keeps the hide-list admin-only', async () => {
+  await request(app).post(`/api/connections/${connectionId}/preview`)
+    .set('Authorization', 'Bearer ' + tokenFor(adminId))
+    .send({})
+    .expect(400);
+  expect(runQuery).not.toHaveBeenCalled();
+
+  await request(app).get(`/api/connections/${connectionId}/visibility`)
+    .set('Authorization', 'Bearer ' + tokenFor(editorId))
+    .expect(403);
+});

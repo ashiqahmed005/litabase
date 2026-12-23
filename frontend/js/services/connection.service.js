@@ -25,6 +25,12 @@ export const ConnectionService = {
     if (schema) params.set('schema', schema);
     return Http.get(`/connections/${id}/columns?${params.toString()}`);
   },
+  preview: (id, { schema, table }) => Http.post(`/connections/${id}/preview`, {
+    ...(schema ? { schema } : {}),
+    table,
+  }),
+  visibility: (id) => Http.get(`/connections/${id}/visibility`),
+  updateVisibility: (id, data) => Http.put(`/connections/${id}/visibility`, data),
   async delete(id) {
     await Http.delete(`/connections/${id}`);
     _invalidate();

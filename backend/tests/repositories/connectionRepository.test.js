@@ -80,6 +80,22 @@ describe('update()', () => {
   });
 });
 
+describe('updateVisibility()', () => {
+  it('replaces the hidden table and column lists', async () => {
+    const updated = { id: 'c1', hidden_tables: [{ schema: 'public', table: 'secrets' }], hidden_columns: [] };
+    db.query.mockResolvedValue({ rows: [updated] });
+
+    const result = await repo.updateVisibility('c1',
+      [{ schema: 'public', table: 'secrets' }], []);
+
+    expect(db.query).toHaveBeenCalledWith(
+      expect.stringContaining('hidden_tables=$2::jsonb'),
+      ['c1', JSON.stringify([{ schema: 'public', table: 'secrets' }]), '[]']
+    );
+    expect(result).toEqual(updated);
+  });
+});
+
 describe('remove()', () => {
   it('blocks deletion when queries or data models still depend on the connection', async () => {
     db.query.mockResolvedValue({ rowCount: 1 });

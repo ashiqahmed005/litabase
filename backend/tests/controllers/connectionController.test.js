@@ -1,14 +1,20 @@
 jest.mock('../../src/repositories/connectionRepository');
+jest.mock('../../src/repositories/adminRepository');
 jest.mock('../../src/services/crypto');
 jest.mock('../../src/services/queryRunner');
 
 const connRepo     = require('../../src/repositories/connectionRepository');
+const adminRepo    = require('../../src/repositories/adminRepository');
 const { encrypt }  = require('../../src/services/crypto');
-const { runQuery, listTables, listColumns, listSchema } = require('../../src/services/queryRunner');
+const { runQuery, listTables, listColumns, listSchema, quoteIdentifier } = require('../../src/services/queryRunner');
 const ctrl         = require('../../src/controllers/connectionController');
 const { ValidationError, NotFoundError } = require('../../src/errors/AppError');
 
-beforeEach(() => jest.clearAllMocks());
+beforeEach(() => {
+  jest.clearAllMocks();
+  quoteIdentifier.mockImplementation(identifier => `"${identifier}"`);
+  adminRepo.recordEvent.mockResolvedValue();
+});
 
 function makeRes() {
   const res = { json: jest.fn(), status: jest.fn() };
@@ -148,6 +154,180 @@ describe('columns()', () => {
     listColumns.mockResolvedValue(null);
     await expect(ctrl.columns({ params: { id: 'c1' }, query: { table: 'missing' } }, makeRes()))
       .rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('excludes hidden tables and hidden columns from metadata', async () => {
+    const restricted = {
+      ...conn,
+      hidden_tables: [{ schema: 'public', table: 'secrets' }],
+      hidden_columns: [{ schema: 'public', table: 'orders', column: 'card_number' }],
+    };
+    connRepo.findById.mockResolvedValue(restricted);
+    listTables.mockResolvedValue([
+      { schema: 'public', name: 'orders', type: 'table' },
+      { schema: 'public', name: 'secrets', type: 'table' },
+    ]);
+    listColumns.mockResolvedValue([
+      { name: 'id', data_type: 'integer', nullable: false, is_primary_key: true },
+      { name: 'card_number', data_type: 'text', nullable: true, is_primary_key: false },
+    ]);
+    listSchema.mockResolvedValue({
+      incomplete: false,
+      tables: [
+        { schema: 'public', name: 'orders', type: 'table', columns: [
+          { name: 'id' }, { name: 'card_number' },
+        ] },
+        { schema: 'public', name: 'secrets', type: 'table', columns: [{ name: 'token' }] },
+      ],
+    });
+
+    const tablesRes = makeRes();
+    await ctrl.tables({ params: { id: 'c1' } }, tablesRes);
+    expect(tablesRes.json.mock.calls[0][0].tables).toEqual([{ schema: 'public', name: 'orders', type: 'table' }]);
+
+    const columnsRes = makeRes();
+    await ctrl.columns({ params: { id: 'c1' }, query: { schema: 'public', table: 'orders' } }, columnsRes);
+    expect(columnsRes.json.mock.calls[0][0].columns.map(column => column.name)).toEqual(['id']);
+
+    const schemaRes = makeRes();
+    await ctrl.schema({ params: { id: 'c1' } }, schemaRes);
+    expect(schemaRes.json).toHaveBeenCalledWith({
+      incomplete: false,
+      tables: [{ schema: 'public', name: 'orders', type: 'table', columns: [{ name: 'id' }] }],
+    });
+
+    await expect(ctrl.columns({ params: { id: 'c1' }, query: { schema: 'public', table: 'secrets' } }, makeRes()))
+      .rejects.toBeInstanceOf(NotFoundError);
+  });
+});
+
+describe('preview()', () => {
+  const previewConn = {
+    ...conn,
+    hidden_columns: [{ schema: 'public', table: 'orders', column: 'card_number' }],
+  };
+  const previewReq = body => ({ params: { id: 'c1' }, user: adminUser, body });
+
+  it('returns at most 100 rows of visible columns with a stable primary-key order and an audit record', async () => {
+    connRepo.findById.mockResolvedValue(previewConn);
+    listColumns.mockResolvedValue([
+      { name: 'id', nullable: false, is_primary_key: true },
+      { name: 'total', nullable: true, is_primary_key: false },
+      { name: 'card_number', nullable: true, is_primary_key: false },
+    ]);
+    runQuery.mockResolvedValue({
+      columns: ['id', 'total'], rows: [[1, 20]], rowCount: 1, truncated: false,
+    });
+
+    const res = makeRes();
+    await ctrl.preview(previewReq({ schema: 'public', table: 'orders' }), res);
+
+    expect(listColumns).toHaveBeenCalledWith(previewConn, { schema: 'public', table: 'orders' });
+    const [, sql, options] = runQuery.mock.calls[0];
+    expect(sql).toContain('SELECT "id", "total"');
+    expect(sql).not.toContain('card_number');
+    expect(sql).toContain('FROM "public"."orders"');
+    expect(sql).toContain('ORDER BY "id"');
+    expect(sql).toContain('LIMIT 101');
+    expect(options).toMatchObject({ maxRows: 100 });
+    expect(res.json).toHaveBeenCalledWith({
+      schema: 'public', table: 'orders', columns: ['id', 'total'], rows: [[1, 20]],
+      rowCount: 1, rowLimit: 100, truncated: false,
+    });
+    expect(adminRepo.recordEvent).toHaveBeenCalledWith(
+      'u1', 'table.preview', 'c1', expect.stringContaining('"outcome":"success"'));
+  });
+
+  it('refuses a hidden table without querying the source and still records the failure', async () => {
+    const restricted = { ...previewConn, hidden_tables: [{ schema: 'public', table: 'secrets' }] };
+    connRepo.findById.mockResolvedValue(restricted);
+
+    await expect(ctrl.preview(previewReq({ schema: 'public', table: 'secrets' }), makeRes()))
+      .rejects.toBeInstanceOf(NotFoundError);
+    expect(listColumns).not.toHaveBeenCalled();
+    expect(runQuery).not.toHaveBeenCalled();
+    expect(adminRepo.recordEvent).toHaveBeenCalledWith(
+      'u1', 'table.preview', 'c1', expect.stringContaining('"outcome":"failure"'));
+  });
+
+  it('refuses a table whose columns are all hidden', async () => {
+    connRepo.findById.mockResolvedValue({
+      ...conn,
+      hidden_columns: [{ schema: 'public', table: 'orders', column: 'id' }],
+    });
+    listColumns.mockResolvedValue([{ name: 'id', is_primary_key: true }]);
+
+    await expect(ctrl.preview(previewReq({ table: 'orders' }), makeRes()))
+      .rejects.toBeInstanceOf(ValidationError);
+    expect(runQuery).not.toHaveBeenCalled();
+  });
+
+  it('reports when the source has more rows than the preview limit', async () => {
+    connRepo.findById.mockResolvedValue(conn);
+    listColumns.mockResolvedValue([{ name: 'id', is_primary_key: true }]);
+    runQuery.mockResolvedValue({
+      columns: ['id'], rows: [[1], [2]], rowCount: 2, truncated: true,
+    });
+
+    const res = makeRes();
+    await ctrl.preview(previewReq({ table: 'orders' }), res);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ rowLimit: 100, truncated: true }));
+  });
+
+  it('fails closed when the audit record cannot be written', async () => {
+    connRepo.findById.mockResolvedValue(conn);
+    listColumns.mockResolvedValue([{ name: 'id', is_primary_key: true }]);
+    runQuery.mockResolvedValue({ columns: ['id'], rows: [], rowCount: 0 });
+    adminRepo.recordEvent.mockRejectedValue(new Error('audit unavailable'));
+
+    await expect(ctrl.preview(previewReq({ table: 'orders' }), makeRes()))
+      .rejects.toMatchObject({ statusCode: 503, message: 'Unable to record query audit event' });
+  });
+});
+
+describe('visibility()', () => {
+  it('reads normalized hidden tables and columns', async () => {
+    connRepo.findById.mockResolvedValue({
+      ...conn,
+      hidden_tables: [{ table: 'secrets' }],
+      hidden_columns: [{ schema: 'public', table: 'orders', column: 'card_number' }],
+    });
+    const res = makeRes();
+    await ctrl.visibility({ params: { id: 'c1' } }, res);
+    expect(res.json).toHaveBeenCalledWith({
+      hidden_tables: [{ schema: 'public', table: 'secrets' }],
+      hidden_columns: [{ schema: 'public', table: 'orders', column: 'card_number' }],
+    });
+  });
+
+  it('replaces the hide-list through an audited admin change', async () => {
+    connRepo.findById.mockResolvedValue(conn);
+    connRepo.updateVisibility.mockResolvedValue({
+      id: 'c1',
+      hidden_tables: [{ schema: 'public', table: 'secrets' }],
+      hidden_columns: [],
+    });
+    adminRepo.change.mockImplementation((_actor, _action, _target, _detail, operation) => operation('client'));
+
+    const res = makeRes();
+    await ctrl.setVisibility({
+      params: { id: 'c1' },
+      user: adminUser,
+      body: {
+        hidden_tables: [{ schema: 'public', table: 'secrets' }, { schema: 'public', table: 'secrets' }],
+        hidden_columns: [],
+      },
+    }, res);
+
+    expect(adminRepo.change).toHaveBeenCalledWith(
+      adminUser, 'connection.visibility', 'c1',
+      JSON.stringify({ hidden_tables: 1, hidden_columns: 0 }), expect.any(Function));
+    expect(connRepo.updateVisibility).toHaveBeenCalledWith(
+      'c1', [{ schema: 'public', table: 'secrets' }], [], 'client');
+    expect(res.json).toHaveBeenCalledWith({
+      hidden_tables: [{ schema: 'public', table: 'secrets' }],
+      hidden_columns: [],
+    });
   });
 });
 

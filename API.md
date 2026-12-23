@@ -74,7 +74,10 @@ the relevant resource grant where applicable.
 | POST | `/api/connections/:id/test` | Admin/Editor | Test an authorized connection |
 | GET | `/api/connections/:id/tables` | Admin/Editor | List source tables |
 | GET | `/api/connections/:id/columns?table=...&schema=...` | Admin/Editor | List columns for a table |
-| GET | `/api/connections/:id/schema` | Admin/Editor | Read source schema metadata |
+| GET | `/api/connections/:id/schema` | Admin/Editor | Read source schema metadata (respects the connection hide-list) |
+| POST | `/api/connections/:id/preview` | Admin/Editor | Preview at most 100 rows of a visible table; audited as `table.preview` |
+| GET | `/api/connections/:id/visibility` | Admin | Read the hidden table and column hide-list |
+| PUT | `/api/connections/:id/visibility` | Admin | Replace the hidden table and column hide-list |
 | PUT | `/api/connections/:id` | Admin | Update a connection |
 | DELETE | `/api/connections/:id` | Admin | Delete a connection with no dependent saved queries or models |
 | POST | `/api/queries/run` | Admin/Editor | Run ad-hoc SQL on an authorized connection |

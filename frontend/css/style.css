@@ -240,26 +240,46 @@ input, select, textarea { font-family: var(--font); }
 .conn-tables-hint { font-size: 12px; color: var(--text-muted); margin-bottom: 10px; }
 .conn-tables-menu { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
 .conn-tables-menu-item { min-width: 0; }
-.conn-schema-item { display: grid; gap: 6px; }
-.conn-schema-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .conn-table-btn {
   width: 100%; display: flex; justify-content: space-between; gap: 10px; align-items: center;
   background: var(--bg-subtle); border: 1px solid var(--border); color: var(--text);
   border-radius: var(--radius-sm); padding: 8px 10px; font-size: 12px; text-align: left;
   transition: all .15s;
 }
-.conn-schema-row > .conn-table-btn { flex: 1; width: auto; min-width: 0; }
 .conn-table-btn:hover { border-color: rgba(79,124,255,.4); background: rgba(79,124,255,.06); }
+.conn-table-btn[aria-current="true"] { border-color: var(--accent); background: rgba(79,124,255,.12); }
+.conn-table-btn[aria-current="true"] .conn-table-name { color: var(--text); }
 .conn-table-name { color: var(--text-secondary); font-family: var(--mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .conn-table-type { color: var(--text-muted); flex-shrink: 0; font-size: 10px; text-transform: uppercase; letter-spacing: .04em; }
-.conn-columns-toggle { flex-shrink: 0; }
-.conn-column-panel { grid-column: 1 / -1; padding: 8px 10px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: var(--bg-subtle); }
 .conn-columns-list { display: grid; gap: 6px; list-style: none; margin: 0; padding: 0; }
 .conn-column-item { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; min-width: 0; font-size: 11px; }
 .conn-column-name { color: var(--text); font-family: var(--mono); overflow-wrap: anywhere; }
 .conn-column-type, .conn-column-key, .conn-column-nullable { color: var(--text-muted); }
 .conn-tables-empty { font-size: 12px; color: var(--text-muted); padding: 4px 0; }
 .conn-tables-error { color: var(--danger); }
+
+/* ===== Table preview ===== */
+.schema-preview-host:empty { display: none; }
+.schema-preview-host { margin-bottom: 12px; }
+.table-preview { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 14px; box-shadow: var(--shadow-soft); }
+.table-preview-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.table-preview-title { font-size: 13px; font-weight: 650; color: var(--text); font-family: var(--mono); overflow-wrap: anywhere; }
+.table-preview-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.table-preview-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border-subtle); margin-bottom: 10px; }
+.table-preview-tab { background: none; border: 0; border-bottom: 2px solid transparent; color: var(--text-muted); padding: 8px 12px; font-size: 12px; font-weight: 600; margin-bottom: -1px; }
+.table-preview-tab:hover { color: var(--text); }
+.table-preview-tab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+.table-preview-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.table-preview-note { font-size: 12px; color: var(--text-muted); margin-bottom: 8px; }
+.table-preview-body { min-width: 0; }
+.table-preview-summary { font-size: 12px; color: var(--text-muted); margin-bottom: 8px; font-variant-numeric: tabular-nums; }
+.table-preview-status { font-size: 12px; color: var(--text-muted); }
+.table-preview-table-wrap { max-height: 360px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-subtle); }
+.table-preview-table { min-width: max-content; }
+.conn-column-hide { margin-left: auto; }
+.hidden-data-modal { min-width: min(460px, 80vw); display: grid; gap: 12px; }
+.hidden-data-list { list-style: none; display: grid; gap: 8px; padding: 0; margin: 0; }
+.hidden-data-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: var(--bg-subtle); font-size: 12px; overflow-wrap: anywhere; }
 
 /* ===== Editor ===== */
 .editor-layout { display: flex; flex-direction: column; flex: 1; min-height: 0; }
