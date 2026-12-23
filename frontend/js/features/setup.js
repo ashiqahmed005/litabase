@@ -45,7 +45,7 @@ function chooseProject({ firstUse = false } = {}) {
     hint.textContent = start.value === 'sample'
       ? 'Use six synthetic orders and a starter dashboard to explore Litabase.'
       : start.value === 'connect'
-        ? 'Connect a read-only source, choose a table, and save its row count as a starter dashboard.'
+        ? 'Connect a read-only source, browse its tables, and start a dashboard from the data.'
         : 'Create the project and open a blank dashboard.';
   }
   start.addEventListener('change', refresh);
@@ -152,6 +152,7 @@ function chooseSource({ project = null, mode = null } = {}) {
       host:host.value,port:Number(port.value),username:username.value,
       password:password.value || undefined,ssl_enabled:tls.checked,
     });
+    const navigation = _navigationState();
     const saved = await Http.post('/setup/source',{
       project:nameValue,
       ...(project ? { project_id:project.id } : {}),
@@ -160,62 +161,42 @@ function chooseSource({ project = null, mode = null } = {}) {
       source:sample ? undefined : source,
     });
     password.value = '';
-    if (current()) await chooseTable(saved.connection_id, current, project);
+    if (!current() || !_sameNavigation(navigation)) return;
+    await openTableBrowser(saved.connection_id, current, project);
   });
 }
 
-async function chooseTable(connection, current = () => true, project = null) {
-  const path = '/connections/' + connection;
-  const projectQuery = project ? '?project_id=' + encodeURIComponent(project.id) : '';
-  const { tables } = await Http.get(path + '/tables' + projectQuery);
-  if (!current()) return;
-  const select = h('select',{class:'select','aria-label':'Table'},tables.map((t,i) =>
-    h('option',{value:String(i)},t.schema + '.' + t.name)));
-  const preview = h('p',{'aria-live':'polite'});
-  const selected = () => ({schema:tables[select.value].schema,table:tables[select.value].name});
-  let sequence = 0;
-  let ready = false;
-  async function inspect() {
-    ready = false;
-    const seq = ++sequence;
-    preview.textContent = 'Loading columns…';
-    try {
-      if (!tables.length) throw new Error('No tables available. Review source permissions.');
-      const params = new URLSearchParams(selected());
-      if (project) params.set('project_id', project.id);
-      const {columns} = await Http.get(path + '/columns?' + params);
-      if (seq !== sequence) return;
-      preview.textContent = columns.map(c => c.name + ' (' + c.data_type + ')').join(', ');
-      ready = columns.length > 0;
-    } catch (error) { if (seq === sequence) preview.textContent = error.message; }
-  }
-  select.addEventListener('change',inspect);
-  const fields = [];
-  if (project) fields.push(h('p', { class:'form-hint' }, `Project: ${project.name}`));
-  fields.push(field('Table',select),preview,
-    h('p',{},'Count all rows in the selected table and save the result as a dashboard widget.'));
-  step('2 of 2 · Choose a table to count', fields,
-  'Save and open dashboard',async ownsForm => {
-    if (!ready) throw new Error('Choose a table with visible columns.');
-    const saved = await Http.post('/setup/finish',{connection,...selected()});
-    if (!ownsForm()) return;
+async function openTableBrowser(connection, current = () => true, project = null) {
+  if (!connection || !current()) return;
+  const routeBefore = _routeState();
+  if (project) {
+    await ProjectFeature.activateProject(project.id, { navigate:false });
+    if (_routeState() !== routeBefore) return;
     Modal.close();
-    if (project) {
-      await ProjectFeature.activateProject(project.id, { navigate:false });
-      DashboardFeature.open(saved.dashboard_id, { query: { project: project.id } });
-    } else {
-      await DashboardFeature.open(saved.dashboard_id);
-    }
-  });
-  await inspect();
+    Router.navigate('tables', { query: { project: project.id, connection } });
+    return;
+  }
+  Modal.close();
+  Router.navigate('tables', { query: { connection } });
+}
+
+function _routeState() {
+  const route = Router.current();
+  return route
+    ? `${route.page}:${route.id || ''}:${route.query?.project || ''}:${route.query?.connection || ''}`
+    : null;
 }
 
 function _navigationState() {
-  const route = Router.current();
   return {
     projectId: Store.getActiveProjectId() || null,
-    route: route ? `${route.page}:${route.id || ''}:${route.query?.project || ''}` : null,
+    route: _routeState(),
   };
+}
+
+function _sameNavigation(navigation) {
+  const current = _navigationState();
+  return current.projectId === navigation.projectId && current.route === navigation.route;
 }
 
 async function openProjectDashboard(current, isCurrent = () => true) {
@@ -229,7 +210,7 @@ async function openProjectDashboard(current, isCurrent = () => true) {
   if (current.dashboard_id && current.connection_id) {
     return DashboardFeature.open(current.dashboard_id, { query: { project: project.id } });
   }
-  if (current.connection_id) return chooseTable(current.connection_id, isCurrent, project);
+  if (current.connection_id) return openTableBrowser(current.connection_id, isCurrent, project);
   chooseSource({ project, mode: 'connect' });
 }
 
@@ -253,7 +234,7 @@ export function initSetup() {
       if (auto && !current.fresh) return;
       if (current.project_id) return await openProjectDashboard(current, isCurrent);
       if (current.dashboard_id && current.connection_id) return DashboardFeature.open(current.dashboard_id);
-      if (current.connection_id) return await chooseTable(current.connection_id, isCurrent);
+      if (current.connection_id) return await openTableBrowser(current.connection_id, isCurrent);
       if (current.fresh) {
         if (Store.getProjects().length === 0) return chooseProject({ firstUse: true });
         if (auto) return;

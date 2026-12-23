@@ -21,6 +21,9 @@ function mountPreview(props = {}) {
   const callbacks = {
     onOpenInEditor: vi.fn(),
     onHidden: vi.fn(),
+    onCreateDashboard: vi.fn(),
+    onClose: vi.fn(),
+    onAccessLost: vi.fn(),
   };
   const component = new TablePreview({
     connection,
@@ -131,7 +134,9 @@ describe('TablePreview', () => {
       hidden_columns: [],
       version: 0,
     });
-    expect(onHidden).toHaveBeenCalledTimes(1);
+    expect(onHidden).toHaveBeenCalledWith({
+      kind: 'table', schema: 'sales', table: 'orders',
+    });
 
     visibility.mockResolvedValueOnce({
       hidden_tables: [{ schema: 'sales', table: 'orders' }],
@@ -146,6 +151,9 @@ describe('TablePreview', () => {
       hidden_tables: [{ schema: 'sales', table: 'orders' }],
       hidden_columns: [{ schema: 'sales', table: 'orders', column: 'note' }],
       version: 1,
+    });
+    expect(onHidden).toHaveBeenLastCalledWith({
+      kind: 'column', schema: 'sales', table: 'orders', column: 'note',
     });
     expect(onHidden).toHaveBeenCalledTimes(2);
   });
@@ -175,5 +183,63 @@ describe('TablePreview', () => {
     const { onOpenInEditor } = mountPreview();
     document.querySelector('[aria-label="Open sales.orders in SQL editor"]').click();
     expect(onOpenInEditor).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes the exact project, connection, schema and table to Create dashboard', async () => {
+    const { onCreateDashboard } = mountPreview({ projectId: 'project-1' });
+    document.querySelector('[aria-label="Create dashboard from sales.orders"]').click();
+    expect(onCreateDashboard).toHaveBeenCalledWith({
+      projectId: 'project-1',
+      connectionId: 'connection-1',
+      schema: 'sales',
+      table: 'orders',
+    });
+  });
+
+  it('closes the preview and can focus its heading for keyboard entry', async () => {
+    const { component, onClose } = mountPreview();
+    component.focus();
+    expect(document.activeElement).toBe(document.querySelector('.table-preview-title'));
+    document.querySelector('[aria-label="Close preview for sales.orders"]').click();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports revoked access for preview, columns and visibility without retry', async () => {
+    const previewLoss = vi.fn();
+    preview.mockRejectedValueOnce(Object.assign(new Error('Forbidden'), { status: 403 }));
+    const first = mountPreview({ onAccessLost: previewLoss });
+    await vi.waitFor(() => expect(previewLoss).toHaveBeenCalledTimes(1));
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(document.body.textContent).not.toContain('Retry');
+    first.component.destroy();
+
+    document.body.innerHTML = '';
+    const columnLoss = vi.fn();
+    const second = mountPreview({ onAccessLost: columnLoss });
+    await vi.waitFor(() => expect(preview).toHaveBeenCalled());
+    columns.mockRejectedValueOnce(Object.assign(new Error('Missing'), { status: 404 }));
+    document.querySelectorAll('[role="tab"]')[1].click();
+    await vi.waitFor(() => expect(columnLoss).toHaveBeenCalledTimes(1));
+    second.component.destroy();
+
+    document.body.innerHTML = '';
+    const visibilityLoss = vi.fn();
+    mountPreview({ isAdmin: true, onAccessLost: visibilityLoss });
+    await vi.waitFor(() => expect(preview).toHaveBeenCalled());
+    visibility.mockRejectedValueOnce(Object.assign(new Error('Forbidden'), { status: 403 }));
+    document.querySelector('[aria-label="Hide sales.orders from previews and metadata"]').click();
+    await vi.waitFor(() => expect(visibilityLoss).toHaveBeenCalledTimes(1));
+    expect(toastError).not.toHaveBeenCalled();
+  });
+
+  it('reloads both preview and loaded columns when visibility changes', async () => {
+    const { component } = mountPreview();
+    await vi.waitFor(() => expect(preview).toHaveBeenCalledTimes(1));
+    document.querySelectorAll('[role="tab"]')[1].click();
+    await vi.waitFor(() => expect(columns).toHaveBeenCalledTimes(1));
+
+    component.reload();
+    await vi.waitFor(() => expect(preview).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(columns).toHaveBeenCalledTimes(2));
   });
 });

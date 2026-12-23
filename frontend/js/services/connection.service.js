@@ -35,7 +35,16 @@ export const ConnectionService = {
     return result;
   },
   test:    (id) => Http.post(_withProject(`/connections/${id}/test`)),
-  tables:  (id) => Http.get(_withProject(`/connections/${id}/tables`)),
+  tables:  (id, options = {}) => {
+    const params = new URLSearchParams();
+    const projectId = Store.getActiveProjectId();
+    if (projectId) params.set('project_id', projectId);
+    if (options.search) params.set('search', String(options.search));
+    if (options.limit !== undefined && options.limit !== null) params.set('limit', String(options.limit));
+    if (options.offset !== undefined && options.offset !== null) params.set('offset', String(options.offset));
+    const query = params.toString();
+    return Http.get(`/connections/${id}/tables${query ? `?${query}` : ''}`);
+  },
   schema:  (id, signal) => Http.get(_withProject(`/connections/${id}/schema`), signal),
   columns: (id, { schema, table }) => {
     const params = new URLSearchParams({ table });

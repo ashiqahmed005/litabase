@@ -6,9 +6,11 @@ import { h } from '../core/dom.js';
 let _previewSeq = 0;
 
 function tableLabel(table) {
-  return table.schema && table.schema !== 'public' && table.schema !== 'main'
-    ? `${table.schema}.${table.name}`
-    : table.name;
+  return table.schema ? `${table.schema}.${table.name}` : table.name;
+}
+
+function isAccessLoss(error) {
+  return error?.status === 403 || error?.status === 404;
 }
 
 export class TablePreview extends Component {
@@ -29,6 +31,7 @@ export class TablePreview extends Component {
     const label = tableLabel(table);
     this._previewBody = h('div', { class: 'table-preview-body' });
     this._columnsBody = h('div', { class: 'table-preview-body' });
+    this._titleEl = h('h3', { class: 'table-preview-title', tabindex: '-1' }, label);
 
     const previewTab = this._tab('preview', 'Preview');
     const columnsTab = this._tab('columns', 'Columns');
@@ -66,8 +69,14 @@ export class TablePreview extends Component {
       'aria-label': `Table preview for ${label}`,
     },
       h('div', { class: 'table-preview-header' },
-        h('h3', { class: 'table-preview-title' }, label),
+        this._titleEl,
         h('div', { class: 'table-preview-actions' },
+          h('button', {
+            type: 'button',
+            class: 'btn btn-sm btn-primary',
+            'aria-label': `Create dashboard from ${label}`,
+            onClick: () => this._createDashboard(),
+          }, 'Create dashboard'),
           h('button', {
             type: 'button',
             class: 'btn btn-sm btn-secondary',
@@ -80,6 +89,12 @@ export class TablePreview extends Component {
             'aria-label': `Hide ${label} from previews and metadata`,
             onClick: () => this._hideTable(),
           }, 'Hide table') : null,
+          h('button', {
+            type: 'button',
+            class: 'btn btn-sm btn-secondary',
+            'aria-label': `Close preview for ${label}`,
+            onClick: () => this.props.onClose?.(),
+          }, 'Close preview'),
         ),
       ),
       tablist,
@@ -96,6 +111,16 @@ export class TablePreview extends Component {
     this._destroyed = true;
     this._previewGeneration++;
     this._columnsGeneration++;
+  }
+
+  focus() {
+    this._titleEl?.focus();
+  }
+
+  reload() {
+    if (this._destroyed) return;
+    this._loadPreview();
+    if (this._columnsLoaded || this._columnsLoading) this._loadColumns();
   }
 
   _tab(name, text) {
@@ -133,6 +158,25 @@ export class TablePreview extends Component {
     this._selectTab(names[next], true);
   }
 
+  _createDashboard() {
+    const { table, connection } = this.props;
+    this.props.onCreateDashboard?.({
+      projectId: this.props.projectId ?? null,
+      connectionId: connection.id,
+      schema: table.schema ?? null,
+      table: table.name,
+    });
+  }
+
+  _handleAccessLoss(error) {
+    if (!isAccessLoss(error)) return false;
+    if (typeof this.props.onAccessLost === 'function') {
+      this.props.onAccessLost(error);
+      return true;
+    }
+    return false;
+  }
+
   async _loadPreview() {
     const generation = ++this._previewGeneration;
     this._previewLoading = true;
@@ -146,6 +190,10 @@ export class TablePreview extends Component {
       this._renderPreview(result);
     } catch (error) {
       if (this._destroyed || generation !== this._previewGeneration) return;
+      if (this._handleAccessLoss(error)) {
+        this._previewBody.replaceChildren();
+        return;
+      }
       this._renderError(this._previewBody, error.message || 'Unable to load preview.', () => this._loadPreview());
     } finally {
       if (!this._destroyed && generation === this._previewGeneration) this._previewLoading = false;
@@ -190,6 +238,10 @@ export class TablePreview extends Component {
       this._renderColumns(result.columns || []);
     } catch (error) {
       if (this._destroyed || generation !== this._columnsGeneration) return;
+      if (this._handleAccessLoss(error)) {
+        this._columnsBody.replaceChildren();
+        return;
+      }
       this._renderError(this._columnsBody, error.message || 'Unable to load columns.', () => this._loadColumns());
     } finally {
       if (!this._destroyed && generation === this._columnsGeneration) this._columnsLoading = false;
@@ -228,7 +280,7 @@ export class TablePreview extends Component {
     ));
   }
 
-  async _saveHidden(buildNext) {
+  async _saveHidden(buildNext, detail) {
     if (this._busy) return;
     this._busy = true;
     try {
@@ -244,9 +296,11 @@ export class TablePreview extends Component {
         version: current?.version ?? 0,
       });
       if (this._destroyed) return;
-      this.props.onHidden?.();
+      this.props.onHidden?.(detail);
     } catch (error) {
-      if (!this._destroyed) Toast.error(error.message || 'Unable to update hidden data.');
+      if (this._destroyed) return;
+      if (this._handleAccessLoss(error)) return;
+      Toast.error(error.message || 'Unable to update hidden data.');
     } finally {
       this._busy = false;
     }
@@ -257,7 +311,7 @@ export class TablePreview extends Component {
     return this._saveHidden(current => ({
       ...current,
       hidden_tables: [...current.hidden_tables, { schema: table.schema, table: table.name }],
-    }));
+    }), { kind: 'table', schema: table.schema ?? null, table: table.name });
   }
 
   _hideColumn(column) {
@@ -267,6 +321,6 @@ export class TablePreview extends Component {
       hidden_columns: [...current.hidden_columns, {
         schema: table.schema, table: table.name, column: column.name,
       }],
-    }));
+    }), { kind: 'column', schema: table.schema ?? null, table: table.name, column: column.name });
   }
 }

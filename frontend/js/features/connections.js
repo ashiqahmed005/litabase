@@ -9,7 +9,6 @@ import { Router } from '../core/router.js';
 import { Modal } from '../ui/modal.js';
 import { Toast } from '../ui/toast.js';
 import { ConnectionList } from '../components/ConnectionList.js';
-import { SchemaBrowser } from '../components/SchemaBrowser.js';
 import { ConnectionService } from '../services/connection.service.js';
 import { ProjectService } from '../services/project.service.js';
 import { h } from '../core/dom.js';
@@ -19,7 +18,6 @@ const items$  = signal(null);
 let _allConns = [];
 let _fuse     = null;
 let _list     = null;
-const _schemaBrowsers = new Map();
 let _listRequest = 0;
 let _scopeEpoch = 0;
 
@@ -135,13 +133,21 @@ async function _handleSave() {
     Toast.success('Connection saved!');
   }
   Events.emit('connection:saved', conn);
+  const activeProject = Store.getActiveProjectId();
+  const onConnections = Router.current()?.page === 'connections';
+  const canBrowse = !linkError && onConnections && (
+    linkProject ? activeProject === projectId : !projectId
+  );
+  if (canBrowse) {
+    _openTables(conn.id);
+    return;
+  }
   _loadPage();
 }
 
 function _resetScope() {
   _listRequest++;
   _scopeEpoch++;
-  _clearSchemaBrowsers();
   _allConns = [];
   _fuse = null;
   const search = document.getElementById('connections-search');
@@ -149,90 +155,25 @@ function _resetScope() {
   items$.set(null);
 }
 
-function _renderTablesPanel(container, connection, tables) {
-  _clearSchemaBrowsers(connection.id);
-  container.replaceChildren();
-  if (!tables.length) {
-    container.appendChild(h('div', { class: 'conn-tables-empty' }, 'No tables found.'));
-    return;
-  }
-  const browser = new SchemaBrowser({
-    connection,
-    tables,
-    isAdmin: Store.getUser()?.role === 'admin',
-    onOpenTable: table => Events.emit('connection:table-open', { connection, table }),
-    onVisibilityChanged: () => {
-      Events.emit('connection:visibility-changed', { id: connection.id });
-      _reloadTables(connection.id);
-    },
-  }).mount(container);
-  _schemaBrowsers.set(connection.id, browser);
-}
-
-function _clearSchemaBrowsers(connectionId = null) {
-  if (connectionId) {
-    _schemaBrowsers.get(connectionId)?.destroy();
-    _schemaBrowsers.delete(connectionId);
-    return;
-  }
-  _schemaBrowsers.forEach(browser => browser.destroy());
-  _schemaBrowsers.clear();
+function _openTables(id) {
+  const projectId = Store.getActiveProjectId();
+  const query = { connection: id };
+  if (projectId && !Store.isProjectUnavailable()) query.project = projectId;
+  Router.navigate('tables', { query });
 }
 
 async function _test(id) {
-  const panel = document.getElementById(`conn-tables-${id}`);
-  const conn = _allConns.find(c => c.id === id);
   const epoch = _scopeEpoch;
   const scopeId = Store.getActiveProjectId();
   Toast.info('Testing connection...');
   try {
     const res = await ConnectionService.test(id);
     if (epoch !== _scopeEpoch || scopeId !== Store.getActiveProjectId()) return;
-    if (panel && !panel.isConnected) return;
     Toast.success(res.message);
-    if (Array.isArray(res.tables)) {
-      if (panel && conn) {
-        _renderTablesPanel(panel, conn, res.tables);
-        panel.classList.remove('hidden');
-        panel.dataset.loaded = 'true';
-      }
-    }
   } catch(err) {
     if (epoch !== _scopeEpoch || scopeId !== Store.getActiveProjectId()) return;
     Toast.error(err.message);
   }
-}
-
-async function _reloadTables(id) {
-  const panel = document.getElementById(`conn-tables-${id}`);
-  const conn = _allConns.find(c => c.id === id);
-  if (!panel || !conn) return;
-  const epoch = _scopeEpoch;
-  const scopeId = Store.getActiveProjectId();
-  panel.classList.remove('hidden');
-  panel.replaceChildren(h('div', { class: 'conn-tables-empty' }, 'Loading tables...'));
-  try {
-    const res = await ConnectionService.tables(id);
-    if (epoch !== _scopeEpoch || scopeId !== Store.getActiveProjectId() || !panel.isConnected) return;
-    _renderTablesPanel(panel, conn, res.tables || []);
-    panel.dataset.loaded = 'true';
-  } catch(err) {
-    if (epoch !== _scopeEpoch || scopeId !== Store.getActiveProjectId() || !panel.isConnected) return;
-    panel.replaceChildren(h('div', { class: 'conn-tables-empty conn-tables-error' }, err.message));
-  }
-}
-
-async function _showTables(id) {
-  const panel = document.getElementById(`conn-tables-${id}`);
-  const conn = _allConns.find(c => c.id === id);
-  if (!panel || !conn) return;
-
-  if (!panel.classList.contains('hidden') && panel.dataset.loaded === 'true') {
-    panel.classList.add('hidden');
-    return;
-  }
-
-  await _reloadTables(id);
 }
 
 function _manageHidden(id) {
@@ -300,8 +241,6 @@ function _manageHidden(id) {
       render();
       status.textContent = '';
       Events.emit('connection:visibility-changed', { id });
-      const panel = document.getElementById(`conn-tables-${id}`);
-      if (panel?.dataset.loaded === 'true') await _reloadTables(id);
     } catch(err) {
       status.textContent = err.message;
       if (err.status === 409) {
@@ -343,7 +282,6 @@ function _delete(id) {
 async function _loadPage() {
   const request = ++_listRequest;
   const scopeId = Store.getActiveProjectId();
-  _clearSchemaBrowsers();
   document.getElementById('connections-search').value = '';
   items$.set(null);
   try {
@@ -397,12 +335,11 @@ export const ConnectionsFeature = {
 
   init() {
     Router.onEnter('connections', () => {
-      _clearSchemaBrowsers();
       _list?.destroy();
       _list = new ConnectionList({
         items$,
         onTest:       id => _test(id),
-        onShowTables: id => _showTables(id),
+        onBrowseTables: id => _openTables(id),
         onManageHidden: Store.getUser()?.role === 'admin' ? id => _manageHidden(id) : null,
         onDelete: Store.getUser()?.role === 'admin' ? _delete : null,
       });
@@ -412,7 +349,6 @@ export const ConnectionsFeature = {
 
     document.getElementById('connections-search').addEventListener('input', Utils.debounce((e) => {
       const term = e.target.value.trim();
-      _clearSchemaBrowsers();
       items$.set(term && _fuse ? _fuse.search(term).map(r => r.item) : _allConns);
     }, 200));
 

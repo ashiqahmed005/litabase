@@ -814,6 +814,126 @@ async function runClickhouse(connection, sqlText, signal, values, maxRows) {
   }
 }
 
+const MAX_TABLE_SEARCH_LENGTH = 200;
+const MAX_TABLE_PAGE_ROWS = 1_000;
+
+function normalizeTablePageOptions(options = {}) {
+  const rawSearch = options.search ?? '';
+  if (typeof rawSearch !== 'string') throw new AppError('Table search must be a string', 400);
+  const search = rawSearch.trim();
+  if (search.length > MAX_TABLE_SEARCH_LENGTH) {
+    throw new AppError(`Table search must be ${MAX_TABLE_SEARCH_LENGTH} characters or fewer`, 400);
+  }
+  if (search.includes('\0')) throw new AppError('Table search contains invalid characters', 400);
+  const offset = options.offset ?? 0;
+  if (!Number.isSafeInteger(offset) || offset < 0) throw new AppError('Invalid table page offset', 400);
+  const limit = options.limit ?? 25;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_TABLE_PAGE_ROWS) {
+    throw new AppError('Invalid table page size', 400);
+  }
+  return { search, offset, limit };
+}
+
+function buildTablePageQuery(connection, options = {}) {
+  getConnector(connection.type);
+  const { search, offset, limit } = normalizeTablePageOptions(options);
+  const values = [];
+  let searchClause = '';
+  let base;
+  let order;
+
+  switch (connection.type) {
+    case 'postgres':
+      base = `
+        SELECT
+          table_schema AS schema,
+          table_name AS name,
+          CASE table_type
+            WHEN 'BASE TABLE' THEN 'table'
+            WHEN 'VIEW' THEN 'view'
+            ELSE LOWER(table_type)
+          END AS type
+        FROM information_schema.tables
+        WHERE table_schema NOT IN ('pg_catalog', 'information_schema')
+      `;
+      if (search) {
+        values.push(search);
+        searchClause = ` AND strpos(lower(table_schema || '.' || table_name), lower($${values.length})) > 0`;
+      }
+      order = ' ORDER BY table_schema, table_name';
+      break;
+    case 'mysql':
+      base = `
+        SELECT
+          table_schema AS \`schema\`,
+          table_name AS name,
+          CASE table_type
+            WHEN 'BASE TABLE' THEN 'table'
+            WHEN 'VIEW' THEN 'view'
+            ELSE LOWER(table_type)
+          END AS type
+        FROM information_schema.tables
+        WHERE table_schema = DATABASE()
+      `;
+      if (search) {
+        values.push(search);
+        searchClause = " AND LOCATE(LOWER(?), LOWER(CONCAT(table_schema, '.', table_name))) > 0";
+      }
+      order = ' ORDER BY table_name';
+      break;
+    case 'sqlite':
+      base = `
+        SELECT
+          'main' AS schema,
+          name,
+          type
+        FROM sqlite_master
+        WHERE type IN ('table', 'view')
+          AND name NOT LIKE 'sqlite_%'
+      `;
+      if (search) {
+        values.push(search);
+        searchClause = " AND instr(lower('main' || '.' || name), lower(?)) > 0";
+      }
+      order = ' ORDER BY name';
+      break;
+    case 'clickhouse':
+      base = `
+        SELECT database AS schema, name,
+          if(engine = 'View', 'view', 'table') AS type
+        FROM system.tables
+        WHERE database = currentDatabase()
+          AND database NOT IN ('system', 'information_schema', 'INFORMATION_SCHEMA')
+      `;
+      if (search) {
+        values.push(search);
+        searchClause = " AND positionCaseInsensitiveUTF8(concat(database, '.', name), ?) > 0";
+      }
+      order = ' ORDER BY name';
+      break;
+    default:
+      throw new AppError(`Unsupported connection type: ${connection.type}`, 400);
+  }
+
+  return {
+    sql: `${base}${searchClause}${order}\nLIMIT ${limit} OFFSET ${offset}`,
+    values,
+    search,
+    offset,
+    limit,
+  };
+}
+
+async function listTablesPage(connection, options = {}) {
+  const query = buildTablePageQuery(connection, options);
+  const result = await runQuery(connection, query.sql, query.values.length ? { values: query.values } : {});
+  return result.rows.map((row) => ({
+    schema: row[0],
+    name: row[1],
+    type: row[2],
+  }));
+}
+
 async function listTables(connection, options) {
   const connector = getConnector(connection.type);
   const result = await runQuery(connection, connector.tablesSql, options);
@@ -894,7 +1014,7 @@ function appendResultRowByteSize(currentBytes, row, previousRowCount) {
 }
 
 module.exports = {
-  runQuery, listTables, listColumns, listSchema,
+  runQuery, listTables, listTablesPage, buildTablePageQuery, listColumns, listSchema,
   getConnector, getConnectorTypes,
   normalizeIdentifier, quoteIdentifier, normalizeColumnType, bindClickhouseValues, clickhouseUrl,
 };

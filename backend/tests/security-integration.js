@@ -378,6 +378,11 @@ async function verify(port, password, cert) {
       const preview = await api('post', 'connections/' + connection_id + '/preview', editor)
         .send({ schema: 'public', table: 'project_source_fixture', project_id: projectA.id }).expect(200);
       assert.deepEqual(preview.body.rows, [[1]]);
+      const paged = await api('get',
+        'connections/' + connection_id + '/tables?project_id=' + projectA.id
+        + '&search=project_source_fixture&limit=1&offset=0', editor).expect(200);
+      assert.deepEqual(paged.body.tables, [{ schema: 'public', name: 'project_source_fixture', type: 'table' }]);
+      assert.equal(paged.body.hasMore, false);
     } finally {
       await db.query('DROP TABLE project_source_fixture');
     }
@@ -672,7 +677,7 @@ async function testMysql(dir) {
     await waitFor(id, [...client, 'SELECT 1']);
     docker('exec',id,...client,`CREATE DATABASE shop; CREATE USER 'reader'@'%' IDENTIFIED BY '${password}';
       GRANT SELECT ON shop.* TO 'reader'@'%'`);
-    const { runQuery } = require('../src/services/queryRunner');
+    const { runQuery, listTablesPage } = require('../src/services/queryRunner');
     const source = { type: 'mysql', host: '127.0.0.1', port, username: 'reader', database_name: 'shop',
       password_encrypted: require('../src/services/crypto').encrypt(password) };
     assert.deepEqual((await runQuery(source, 'SELECT 42')).rows, [[42]]);
@@ -690,6 +695,10 @@ async function testMysql(dir) {
     if (previousCa === undefined) delete process.env.SOURCE_CA_FILE;
     else process.env.SOURCE_CA_FILE = previousCa;
     docker('exec',id,...client,"CREATE TABLE shop.filter_fixture (region VARCHAR(128)); INSERT INTO shop.filter_fixture VALUES ('North'), ('South')");
+    assert.deepEqual(
+      await listTablesPage(source, { search: 'filter_fixture', limit: 1, offset: 0 }),
+      [{ schema: 'shop', name: 'filter_fixture', type: 'table' }]
+    );
     const { applyDashboardFilters } = require('../src/services/dashboardFilters');
     const hostile = "North\\' OR '1'='1";
     const filtered = applyDashboardFilters('SELECT region FROM filter_fixture', [

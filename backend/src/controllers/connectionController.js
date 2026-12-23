@@ -1,7 +1,7 @@
 const connRepo = require('../repositories/connectionRepository');
 const adminRepo = require('../repositories/adminRepository');
 const { encrypt } = require('../services/crypto');
-const { runQuery, listTables, listColumns, listSchema, quoteIdentifier } = require('../services/queryRunner');
+const { runQuery, listTables, listTablesPage, listColumns, listSchema, quoteIdentifier } = require('../services/queryRunner');
 const {
   resolveSchema,
   normalizeHiddenTables,
@@ -15,6 +15,110 @@ const { AppError, ValidationError, NotFoundError, ConflictError } = require('../
 
 const PREVIEW_ROW_LIMIT = 100;
 const PREVIEW_TIMEOUT_MS = 10_000;
+const TABLE_PAGE_DEFAULT_LIMIT = 25;
+const TABLE_PAGE_MAX_LIMIT = 100;
+const TABLE_PAGE_SCAN_SIZE = 500;
+const TABLE_PAGE_SCAN_LIMIT = 5000;
+const TABLE_SEARCH_MAX_LENGTH = 200;
+
+function _hasOwn(source, key) {
+  return Object.prototype.hasOwnProperty.call(source || {}, key);
+}
+
+function _parseTablePageQuery(query) {
+  if (!['search', 'limit', 'offset'].some(key => _hasOwn(query, key))) return null;
+
+  let search = '';
+  if (query.search !== undefined) {
+    if (typeof query.search !== 'string') throw new ValidationError('search must be a string');
+    search = query.search.trim();
+    if (search.length > TABLE_SEARCH_MAX_LENGTH) {
+      throw new ValidationError(`search must be ${TABLE_SEARCH_MAX_LENGTH} characters or fewer`);
+    }
+    if (search.includes('\0')) throw new ValidationError('search contains invalid characters');
+  }
+
+  let limit = TABLE_PAGE_DEFAULT_LIMIT;
+  if (query.limit !== undefined) {
+    if (typeof query.limit !== 'string' || !/^\d+$/.test(query.limit)) {
+      throw new ValidationError('limit must be a positive integer');
+    }
+    limit = Number(query.limit);
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > TABLE_PAGE_MAX_LIMIT) {
+      throw new ValidationError(`limit must be between 1 and ${TABLE_PAGE_MAX_LIMIT}`);
+    }
+  }
+
+  let offset = 0;
+  if (query.offset !== undefined) {
+    if (typeof query.offset !== 'string' || !/^\d+$/.test(query.offset)) {
+      throw new ValidationError('offset must be a non-negative integer');
+    }
+    offset = Number(query.offset);
+    if (!Number.isSafeInteger(offset)) throw new ValidationError('offset is too large');
+  }
+
+  return { search, limit, offset };
+}
+
+async function _pagedTables(conn, options) {
+  const hidden = new Set(normalizeHiddenTables(conn).map(item =>
+    JSON.stringify([item.schema, item.table])));
+  const tables = [];
+  let cursor = options.offset;
+  let scanned = 0;
+  let hasMore = false;
+  let nextOffset = null;
+
+  while (!hasMore && scanned < TABLE_PAGE_SCAN_LIMIT) {
+    const batchSize = Math.min(TABLE_PAGE_SCAN_SIZE, TABLE_PAGE_SCAN_LIMIT - scanned);
+    const batch = await listTablesPage(conn, {
+      search: options.search,
+      offset: cursor,
+      limit: batchSize,
+    });
+    if (!batch.length) break;
+
+    let foundLookahead = false;
+    for (let index = 0; index < batch.length; index++) {
+      const row = batch[index];
+      const key = JSON.stringify([resolveSchema(conn, row.schema), row.name]);
+      if (hidden.has(key)) continue;
+      if (tables.length >= options.limit) {
+        hasMore = true;
+        nextOffset = cursor + index;
+        foundLookahead = true;
+        break;
+      }
+      tables.push(row);
+    }
+    if (foundLookahead) break;
+    cursor += batch.length;
+    scanned += batch.length;
+    if (batch.length < batchSize) break;
+  }
+
+  if (!hasMore && scanned >= TABLE_PAGE_SCAN_LIMIT) {
+    const probe = await listTablesPage(conn, {
+      search: options.search,
+      offset: cursor,
+      limit: 1,
+    });
+    if (probe.length) {
+      hasMore = true;
+      nextOffset = cursor;
+    }
+  }
+
+  return {
+    tables,
+    search: options.search,
+    limit: options.limit,
+    offset: options.offset,
+    nextOffset,
+    hasMore,
+  };
+}
 
 async function list(req, res) {
   res.json(await connRepo.findAll(req.user, req.query?.project_id));
@@ -48,6 +152,12 @@ async function test(req, res) {
 async function tables(req, res) {
   const conn = await connRepo.findById(req.params.id);
   if (!conn) throw new NotFoundError('Connection not found');
+
+  const pageOptions = _parseTablePageQuery(req.query);
+  if (pageOptions) {
+    res.json(await _pagedTables(conn, pageOptions));
+    return;
+  }
 
   const items = filterTables(conn, await listTables(conn));
   res.json({ tables: items });

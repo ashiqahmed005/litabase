@@ -62,7 +62,9 @@ jest.mock('mysql2/promise', () => ({
 // Set encryption key so crypto.js doesn't throw
 process.env.ENCRYPTION_KEY = 'test-key-exactly-32-chars-xxxxxx';
 
-const { runQuery, listColumns, listSchema, normalizeColumnType } = require('../../src/services/queryRunner');
+const {
+  runQuery, listTables, listTablesPage, buildTablePageQuery, listColumns, listSchema, normalizeColumnType,
+} = require('../../src/services/queryRunner');
 
 const pgConn = {
   type: 'postgres', host: 'localhost', port: 5432,
@@ -473,6 +475,119 @@ describe('listSchema', () => {
     await expect(runQuery(connection, sql, { partialOnSizeLimit: true })).resolves.toMatchObject({
       columns: ['large_value'], rows: [], rowCount: 0, truncated: true,
     });
+  });
+});
+
+describe('table catalog paging', () => {
+  const search = 'Orders "EU".2026_%';
+  const connections = {
+    postgres: pgConn,
+    mysql: mysqlConn,
+    sqlite: { type: 'sqlite', database_name: 'catalog.sqlite' },
+    clickhouse: {
+      type: 'clickhouse', host: 'localhost', port: 8123,
+      database_name: 'analytics', username: 'reader', password_encrypted: null, ssl_enabled: false,
+    },
+  };
+
+  it.each([
+    ['postgres', "strpos(lower(table_schema || '.' || table_name), lower($1)) > 0", 'ORDER BY table_schema, table_name'],
+    ['mysql', "LOCATE(LOWER(?), LOWER(CONCAT(table_schema, '.', table_name))) > 0", 'ORDER BY table_name'],
+    ['sqlite', "instr(lower('main' || '.' || name), lower(?)) > 0", 'ORDER BY name'],
+    ['clickhouse', "positionCaseInsensitiveUTF8(concat(database, '.', name), ?) > 0", 'ORDER BY name'],
+  ])('builds parameterized search and page SQL for %s', (type, searchSql, orderSql) => {
+    const query = buildTablePageQuery(connections[type], { search: `  ${search}  `, limit: 25, offset: 100 });
+
+    expect(query.search).toBe(search);
+    expect(query.values).toEqual([search]);
+    expect(query.sql).toContain(searchSql);
+    expect(query.sql).toContain(orderSql);
+    expect(query.sql).toContain('LIMIT 25 OFFSET 100');
+    expect(query.sql).not.toContain(search);
+  });
+
+  it('omits the search clause when no search term is supplied', () => {
+    const query = buildTablePageQuery(connections.postgres, { limit: 10, offset: 0 });
+    expect(query.values).toEqual([]);
+    expect(query.sql).not.toContain('strpos');
+    expect(query.sql).toContain('LIMIT 10 OFFSET 0');
+  });
+
+  it.each([
+    [{ search: 12 }, 'Table search must be a string'],
+    [{ search: 'x'.repeat(201) }, 'Table search must be 200 characters or fewer'],
+    [{ search: 'bad\0term' }, 'Table search contains invalid characters'],
+    [{ limit: 0 }, 'Invalid table page size'],
+    [{ offset: -1 }, 'Invalid table page offset'],
+  ])('rejects invalid page options %p', (options, message) => {
+    expect(() => buildTablePageQuery(connections.postgres, options)).toThrow(message);
+  });
+
+  it('pages and searches a SQLite catalog beyond the legacy row cap', async () => {
+    const fs = require('node:fs');
+    const os = require('node:os');
+    const path = require('node:path');
+    const Database = require('better-sqlite3');
+    const filename = path.join(os.tmpdir(), `litabase-large-catalog-${process.pid}-${Date.now()}.sqlite`);
+    const db = new Database(filename);
+    db.transaction(() => {
+      for (let index = 0; index < 5005; index++) {
+        const name = `catalog_${String(index).padStart(4, '0')}`;
+        db.exec(`CREATE TABLE ${name} (id INTEGER PRIMARY KEY)`);
+      }
+    })();
+    db.close();
+    const connection = { type: 'sqlite', database_name: filename };
+
+    try {
+      const tail = await listTablesPage(connection, { limit: 5, offset: 5000 });
+      expect(tail.map(table => table.name)).toEqual([
+        'catalog_5000', 'catalog_5001', 'catalog_5002', 'catalog_5003', 'catalog_5004',
+      ]);
+      await expect(listTablesPage(connection, { search: 'catalog_5004', limit: 25, offset: 0 }))
+        .resolves.toEqual([{ schema: 'main', name: 'catalog_5004', type: 'table' }]);
+    } finally {
+      fs.rmSync(filename, { force: true });
+    }
+  });
+
+  it('searches and pages quoted SQLite table names in catalog order', async () => {
+    const fs = require('node:fs');
+    const os = require('node:os');
+    const path = require('node:path');
+    const Database = require('better-sqlite3');
+    const filename = path.join(os.tmpdir(), `litabase-catalog-${process.pid}-${Date.now()}.sqlite`);
+    const db = new Database(filename);
+    db.exec(`
+      CREATE TABLE "Orders ""EU"".2026" (id INTEGER);
+      CREATE TABLE orders_b (id INTEGER);
+      CREATE TABLE orders_c (id INTEGER);
+      CREATE VIEW orders_v AS SELECT id FROM orders_b;
+    `);
+    db.close();
+    const connection = { type: 'sqlite', database_name: filename };
+
+    try {
+      await expect(listTablesPage(connection, { search: '"eu".2026', limit: 10, offset: 0 }))
+        .resolves.toEqual([{ schema: 'main', name: 'Orders "EU".2026', type: 'table' }]);
+      await expect(listTablesPage(connection, { search: 'orders_', limit: 2, offset: 0 }))
+        .resolves.toEqual([
+          { schema: 'main', name: 'orders_b', type: 'table' },
+          { schema: 'main', name: 'orders_c', type: 'table' },
+        ]);
+      await expect(listTablesPage(connection, { search: 'main.orders_', limit: 2, offset: 1 }))
+        .resolves.toEqual([
+          { schema: 'main', name: 'orders_c', type: 'table' },
+          { schema: 'main', name: 'orders_v', type: 'view' },
+        ]);
+      await expect(listTablesPage(connection, { limit: 2, offset: 2 }))
+        .resolves.toEqual([
+          { schema: 'main', name: 'orders_c', type: 'table' },
+          { schema: 'main', name: 'orders_v', type: 'view' },
+        ]);
+    } finally {
+      fs.rmSync(filename, { force: true });
+    }
   });
 });
 

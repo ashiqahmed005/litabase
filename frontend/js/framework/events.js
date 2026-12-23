@@ -16,6 +16,9 @@ export const Events = {
   },
 
   emit(event, payload) {
-    _listeners.get(event)?.forEach(fn => fn(payload));
+    const listeners = _listeners.get(event);
+    if (!listeners?.size) return 0;
+    listeners.forEach(fn => fn(payload));
+    return listeners.size;
   },
 };

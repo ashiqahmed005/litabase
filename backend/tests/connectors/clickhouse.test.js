@@ -7,7 +7,7 @@ jest.mock('@clickhouse/client', () => ({
 }));
 
 const { createClient } = require('@clickhouse/client');
-const { getConnector, runQuery, listTables, listColumns, listSchema } = require('../../src/services/queryRunner');
+const { getConnector, runQuery, listTables, listTablesPage, listColumns, listSchema } = require('../../src/services/queryRunner');
 
 const connection = {
   type: 'clickhouse', host: 'localhost', port: 8123,
@@ -134,6 +134,24 @@ describe('ClickHouse connector', () => {
     const calls = mockClickhouse.query.mock.calls.length;
     await expect(listColumns(connection, { schema: 'other_database', table: 'orders' })).resolves.toBeNull();
     expect(mockClickhouse.query).toHaveBeenCalledTimes(calls);
+  });
+
+  it('searches and pages ClickHouse tables with bound query parameters', async () => {
+    mockClickhouse.query.mockResolvedValue(result([{
+      schema: 'analytics', name: 'Orders "EU".2026', type: 'table',
+    }], [{ name: 'schema' }, { name: 'name' }, { name: 'type' }]));
+
+    await expect(listTablesPage(connection, {
+      search: 'Orders "EU".2026', limit: 10, offset: 20,
+    })).resolves.toEqual([{
+      schema: 'analytics', name: 'Orders "EU".2026', type: 'table',
+    }]);
+
+    expect(mockClickhouse.query).toHaveBeenCalledWith(expect.objectContaining({
+      query: expect.stringContaining("positionCaseInsensitiveUTF8(concat(database, '.', name), {litabase_p0: String}) > 0"),
+      query_params: { litabase_p0: 'Orders "EU".2026' },
+    }));
+    expect(mockClickhouse.query.mock.calls[0][0].query).toContain('LIMIT 10 OFFSET 20');
   });
 
   it('enforces explicit source login and refuses unknown connection types', async () => {
