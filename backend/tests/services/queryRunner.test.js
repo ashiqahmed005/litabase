@@ -494,7 +494,7 @@ describe('table catalog paging', () => {
     ['postgres', "strpos(lower(table_schema || '.' || table_name), lower($1)) > 0", 'ORDER BY table_schema, table_name'],
     ['mysql', "LOCATE(LOWER(?), LOWER(CONCAT(table_schema, '.', table_name))) > 0", 'ORDER BY table_name'],
     ['sqlite', "instr(lower('main' || '.' || name), lower(?)) > 0", 'ORDER BY name'],
-    ['clickhouse', "positionCaseInsensitive(concat(database, '.', name), ?) > 0", 'ORDER BY name'],
+    ['clickhouse', "positionCaseInsensitiveUTF8(concat(database, '.', name), ?) > 0", 'ORDER BY name'],
   ])('builds parameterized search and page SQL for %s', (type, searchSql, orderSql) => {
     const query = buildTablePageQuery(connections[type], { search: `  ${search}  `, limit: 25, offset: 100 });
 

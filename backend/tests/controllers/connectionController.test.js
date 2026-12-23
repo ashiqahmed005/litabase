@@ -216,6 +216,60 @@ describe('tables()', () => {
     });
   });
 
+  it('bounds hidden-table scans and returns a partial page with more available', async () => {
+    const names = Array.from({ length: 5001 }, (_, index) => (
+      index === 4999 ? 'orders' : `secret_${index}`
+    ));
+    connRepo.findById.mockResolvedValue({
+      ...conn,
+      hidden_tables: names.filter(name => name !== 'orders').map(name => ({ schema: 'public', table: name })),
+    });
+    listTablesPage.mockImplementation((_connection, { offset, limit }) => Promise.resolve(
+      names.slice(offset, offset + limit).map(name => ({ schema: 'public', name, type: 'table' }))
+    ));
+
+    const res = makeRes();
+    await ctrl.tables({ params: { id: 'c1' }, query: { limit: '25' } }, res);
+
+    expect(listTablesPage).toHaveBeenCalledTimes(11);
+    expect(listTablesPage).toHaveBeenNthCalledWith(1, expect.any(Object), {
+      search: '', offset: 0, limit: 500,
+    });
+    expect(listTablesPage).toHaveBeenNthCalledWith(10, expect.any(Object), {
+      search: '', offset: 4500, limit: 500,
+    });
+    expect(listTablesPage).toHaveBeenNthCalledWith(11, expect.any(Object), {
+      search: '', offset: 5000, limit: 1,
+    });
+    expect(res.json).toHaveBeenCalledWith({
+      tables: [{ schema: 'public', name: 'orders', type: 'table' }],
+      search: '', limit: 25, offset: 0, nextOffset: 5000, hasMore: true,
+    });
+  });
+
+  it('does not report more when the scan limit lands at the end of the catalog', async () => {
+    const names = Array.from({ length: 5000 }, (_, index) => `secret_${index}`);
+    connRepo.findById.mockResolvedValue({
+      ...conn,
+      hidden_tables: names.map(name => ({ schema: 'public', table: name })),
+    });
+    listTablesPage.mockImplementation((_connection, { offset, limit }) => Promise.resolve(
+      names.slice(offset, offset + limit).map(name => ({ schema: 'public', name, type: 'table' }))
+    ));
+
+    const res = makeRes();
+    await ctrl.tables({ params: { id: 'c1' }, query: { limit: '25' } }, res);
+
+    expect(listTablesPage).toHaveBeenCalledTimes(11);
+    expect(listTablesPage).toHaveBeenLastCalledWith(expect.any(Object), {
+      search: '', offset: 5000, limit: 1,
+    });
+    expect(res.json).toHaveBeenCalledWith({
+      tables: [],
+      search: '', limit: 25, offset: 0, nextOffset: null, hasMore: false,
+    });
+  });
+
   it('serves pages beyond the legacy 5000-row metadata cap', async () => {
     connRepo.findById.mockResolvedValue(conn);
     listTablesPage.mockResolvedValue([

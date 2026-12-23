@@ -907,7 +907,7 @@ function buildTablePageQuery(connection, options = {}) {
       `;
       if (search) {
         values.push(search);
-        searchClause = " AND positionCaseInsensitive(concat(database, '.', name), ?) > 0";
+        searchClause = " AND positionCaseInsensitiveUTF8(concat(database, '.', name), ?) > 0";
       }
       order = ' ORDER BY name';
       break;

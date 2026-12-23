@@ -18,6 +18,7 @@ const PREVIEW_TIMEOUT_MS = 10_000;
 const TABLE_PAGE_DEFAULT_LIMIT = 25;
 const TABLE_PAGE_MAX_LIMIT = 100;
 const TABLE_PAGE_SCAN_SIZE = 500;
+const TABLE_PAGE_SCAN_LIMIT = 5000;
 const TABLE_SEARCH_MAX_LENGTH = 200;
 
 function _hasOwn(source, key) {
@@ -65,14 +66,16 @@ async function _pagedTables(conn, options) {
     JSON.stringify([item.schema, item.table])));
   const tables = [];
   let cursor = options.offset;
+  let scanned = 0;
   let hasMore = false;
   let nextOffset = null;
 
-  while (!hasMore) {
+  while (!hasMore && scanned < TABLE_PAGE_SCAN_LIMIT) {
+    const batchSize = Math.min(TABLE_PAGE_SCAN_SIZE, TABLE_PAGE_SCAN_LIMIT - scanned);
     const batch = await listTablesPage(conn, {
       search: options.search,
       offset: cursor,
-      limit: TABLE_PAGE_SCAN_SIZE,
+      limit: batchSize,
     });
     if (!batch.length) break;
 
@@ -91,7 +94,20 @@ async function _pagedTables(conn, options) {
     }
     if (foundLookahead) break;
     cursor += batch.length;
-    if (batch.length < TABLE_PAGE_SCAN_SIZE) break;
+    scanned += batch.length;
+    if (batch.length < batchSize) break;
+  }
+
+  if (!hasMore && scanned >= TABLE_PAGE_SCAN_LIMIT) {
+    const probe = await listTablesPage(conn, {
+      search: options.search,
+      offset: cursor,
+      limit: 1,
+    });
+    if (probe.length) {
+      hasMore = true;
+      nextOffset = cursor;
+    }
   }
 
   return {

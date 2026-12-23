@@ -3,7 +3,7 @@ const { createClient } = require('@clickhouse/client');
 
 process.env.ENCRYPTION_KEY ||= '12345678901234567890123456789012';
 const { encrypt } = require('../../src/services/crypto');
-const { runQuery, listTables, listColumns, listSchema } = require('../../src/services/queryRunner');
+const { runQuery, listTables, listTablesPage, listColumns, listSchema } = require('../../src/services/queryRunner');
 
 const testUrl = process.env.CLICKHOUSE_TEST_URL;
 const describeIntegration = testUrl ? describe : describe.skip;
@@ -46,6 +46,8 @@ describeIntegration('ClickHouse source integration', () => {
     await expect(listTables(connection)).resolves.toEqual(expect.arrayContaining([
       expect.objectContaining({ schema: database, name: table, type: 'table' }),
     ]));
+    await expect(listTablesPage(connection, { search: table.toUpperCase(), limit: 1, offset: 0 }))
+      .resolves.toEqual([{ schema: database, name: table, type: 'table' }]);
     await expect(listColumns(connection, { schema: database, table })).resolves.toEqual(expect.arrayContaining([
       expect.objectContaining({ name: 'id', normalized_type: 'number' }),
       expect.objectContaining({ name: 'label', normalized_type: 'string' }),

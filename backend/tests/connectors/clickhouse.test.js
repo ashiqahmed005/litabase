@@ -148,7 +148,7 @@ describe('ClickHouse connector', () => {
     }]);
 
     expect(mockClickhouse.query).toHaveBeenCalledWith(expect.objectContaining({
-      query: expect.stringContaining("positionCaseInsensitive(concat(database, '.', name), {litabase_p0: String}) > 0"),
+      query: expect.stringContaining("positionCaseInsensitiveUTF8(concat(database, '.', name), {litabase_p0: String}) > 0"),
       query_params: { litabase_p0: 'Orders "EU".2026' },
     }));
     expect(mockClickhouse.query.mock.calls[0][0].query).toContain('LIMIT 10 OFFSET 20');

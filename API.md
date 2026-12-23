@@ -137,9 +137,17 @@ returns the existing `{ tables }` payload. Supplying any of those query
 parameters returns a paged catalog response:
 `{ tables, search, limit, offset, nextOffset, hasMore }`. `search` matches the
 schema-qualified table name case-insensitively (up to 200 characters), `limit`
-is 1–100 (default 25), and `offset` is a non-negative catalog cursor. Hidden
-tables are excluded before pages are filled; `nextOffset` points to the next
-visible row and is `null` when the listing is complete.
+is 1–100 (default 25), and `offset` is a non-negative position in the full
+ordered catalog, not a count of visible rows. Hidden tables are excluded before
+pages are filled. Clients must request the next page with the returned
+`nextOffset`; computing `offset = page × limit` can skip or repeat tables when
+hidden entries are present. `nextOffset` is `null` only when the listing is
+complete.
+
+Each request scans at most 5,000 raw catalog entries to fill a page. If that
+budget is reached, the response can contain fewer than `limit` tables, or none,
+with `hasMore: true` and `nextOffset` set to the next catalog position. A
+following request continues the scan from that cursor.
 
 Connection discovery, testing, metadata, preview, and ad-hoc SQL accept an
 optional project context: `project_id` as a query parameter for `GET

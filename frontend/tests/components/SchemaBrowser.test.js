@@ -219,6 +219,26 @@ describe('SchemaBrowser', () => {
     expect(document.querySelector('.table-browser-more-btn')).toBeNull();
   });
 
+  it('keeps a zero-result scan page incomplete and loads the next cursor', async () => {
+    tables.mockResolvedValueOnce(page({ tables: [], hasMore: true, nextOffset: 5000 }))
+      .mockResolvedValueOnce(page({ tables: [orders], offset: 5000, hasMore: false, nextOffset: null }));
+    mountBrowser();
+
+    await vi.waitFor(() => expect(document.querySelector('.table-browser-status').textContent)
+      .toBe('No visible tables so far · more available.'));
+    expect(document.querySelector('.table-browser-empty').textContent)
+      .toContain('No visible tables in the scanned portion');
+    const more = document.querySelector('.table-browser-more-btn');
+    expect(more).not.toBeNull();
+    more.click();
+
+    await waitForTable('sales.orders');
+    expect(tables).toHaveBeenLastCalledWith('connection-1', expect.objectContaining({
+      search: undefined, limit: 25, offset: 5000,
+    }));
+    expect(document.querySelector('.table-browser-status').textContent).toBe('Showing 1 table.');
+  });
+
   it('shows empty and error states with working recovery actions', async () => {
     tables.mockResolvedValueOnce(page({ tables: [] }))
       .mockRejectedValueOnce(new Error('Request timed out — check your connection and try again.'))

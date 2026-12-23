@@ -251,7 +251,14 @@ export class SchemaBrowser extends Component {
       return;
     }
     if (!this._tables.length) {
-      if (this._search) {
+      if (this._hasMore) {
+        const message = this._search
+          ? `No matching tables in the scanned portion for “${this._search}”. Use Load more tables to continue.`
+          : 'No visible tables in the scanned portion. Use Load more tables to continue.';
+        this._listHost.replaceChildren(h('div', { class: 'table-browser-empty' },
+          h('p', {}, message),
+        ));
+      } else if (this._search) {
         this._listHost.replaceChildren(h('div', { class: 'table-browser-empty' },
           h('p', {}, `No tables match “${this._search}”.`),
           h('button', {
@@ -348,6 +355,12 @@ export class SchemaBrowser extends Component {
       return;
     }
     if (!this._tables.length) {
+      if (this._hasMore) {
+        this._status.textContent = this._search
+          ? 'No matching tables so far · more available.'
+          : 'No visible tables so far · more available.';
+        return;
+      }
       this._status.textContent = this._search
         ? `No tables match “${this._search}”.`
         : 'No visible tables in this source.';
