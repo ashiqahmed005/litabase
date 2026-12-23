@@ -45,9 +45,10 @@ const projectMember = Joi.object({
 }).required();
 
 // ── Connections ───────────────────────────────────────────────────────────────
+const connectionType = Joi.string().valid('postgres', 'mysql', 'sqlite', 'clickhouse');
 const connectionFields = {
   name,
-  type: Joi.string().valid('postgres', 'mysql', 'sqlite', 'clickhouse').required(),
+  type: connectionType.required(),
   host: Joi.string().trim().allow('').max(255),
   port: Joi.number().integer().min(1).max(65535),
   database_name: Joi.string().trim().allow('').max(255),
@@ -56,7 +57,10 @@ const connectionFields = {
   ssl_enabled: Joi.boolean(),
 };
 const connectionCreate = Joi.object(connectionFields);
-const connectionUpdate = Joi.object(connectionFields).min(1);
+const connectionUpdate = Joi.object({
+  ...connectionFields,
+  type: connectionType,
+}).min(1);
 
 const identifier = Joi.string().min(1).max(255).pattern(/^[^\u0000]+$/);
 const connectionPreview = Joi.object({

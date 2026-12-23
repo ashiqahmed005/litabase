@@ -406,6 +406,43 @@ describe('update()', () => {
     );
   });
 
+  it('preserves omitted fields during a partial update', async () => {
+    const existing = {
+      ...conn, host: 'db.internal', port: 5432, database_name: 'app',
+      username: 'reader', ssl_enabled: true,
+    };
+    connRepo.findById.mockResolvedValue(existing);
+    connRepo.update.mockResolvedValue(existing);
+
+    await ctrl.update({ params: { id: 'c1' }, body: { host: 'new.internal' } }, makeRes());
+
+    expect(connRepo.update).toHaveBeenCalledWith('c1', {
+      name: 'Prod',
+      type: 'postgres',
+      host: 'new.internal',
+      port: 5432,
+      database_name: 'app',
+      username: 'reader',
+      passwordEncrypted: 'enc',
+      ssl_enabled: true,
+    });
+  });
+
+  it('allows explicitly disabling ssl without overwriting other fields', async () => {
+    const existing = {
+      ...conn, host: 'db.internal', port: 5432, database_name: 'app',
+      username: 'reader', ssl_enabled: true,
+    };
+    connRepo.findById.mockResolvedValue(existing);
+    connRepo.update.mockResolvedValue(existing);
+
+    await ctrl.update({ params: { id: 'c1' }, body: { ssl_enabled: false } }, makeRes());
+
+    expect(connRepo.update).toHaveBeenCalledWith('c1',
+      expect.objectContaining({ ssl_enabled: false, host: 'db.internal' })
+    );
+  });
+
   it('re-encrypts when a new password is supplied', async () => {
     connRepo.findById.mockResolvedValue(conn);
     connRepo.update.mockResolvedValue(conn);

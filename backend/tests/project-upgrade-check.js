@@ -21,9 +21,13 @@ const MIGRATIONS = [
   'migrations/010-table-visibility.sql',
   'migrations/011-visibility-version.sql',
   'migrations/012-projects.sql',
+  'migrations/013-project-ownership-freeze.sql',
 ];
 const MIGRATION_012 = fs.readFileSync(
   path.join(__dirname, '../src/db/migrations/012-projects.sql'), 'utf8'
+).replace(/\r\n/g, '\n');
+const MIGRATION_013 = fs.readFileSync(
+  path.join(__dirname, '../src/db/migrations/013-project-ownership-freeze.sql'), 'utf8'
 ).replace(/\r\n/g, '\n');
 
 const adminId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -267,10 +271,13 @@ async function check() {
 
     db = require('../src/db');
     await db.migrate();
-    assert.equal((await db.query('SELECT count(*) FROM litabase_migrations')).rows[0].count, '12');
-    const ledger = (await db.query('SELECT filename,checksum FROM litabase_migrations WHERE version=12')).rows[0];
-    assert.equal(ledger.filename, 'migrations/012-projects.sql');
-    assert.equal(ledger.checksum, checksum(MIGRATION_012));
+    assert.equal((await db.query('SELECT count(*) FROM litabase_migrations')).rows[0].count, '13');
+    const ledger12 = (await db.query('SELECT filename,checksum FROM litabase_migrations WHERE version=12')).rows[0];
+    assert.equal(ledger12.filename, 'migrations/012-projects.sql');
+    assert.equal(ledger12.checksum, checksum(MIGRATION_012));
+    const ledger13 = (await db.query('SELECT filename,checksum FROM litabase_migrations WHERE version=13')).rows[0];
+    assert.equal(ledger13.filename, 'migrations/013-project-ownership-freeze.sql');
+    assert.equal(ledger13.checksum, checksum(MIGRATION_013));
     assert.deepEqual(await legacySnapshot(sql => db.query(sql)), beforeLegacy);
     assert.equal((await db.query('SELECT count(*) FROM projects')).rows[0].count, '0');
     assert.equal((await db.query('SELECT count(*) FROM project_members')).rows[0].count, '0');
@@ -327,6 +334,41 @@ async function check() {
     ).set('Authorization', 'Embed ' + embedToken).expect(200);
     assert.equal(embedded.body.id, dash1Id);
     assert.equal(embedded.body.widgets[0].id, widgetId);
+
+    const ownedProjectId = (await db.query(
+      "INSERT INTO projects(name,created_by) VALUES('Owned Project',$1) RETURNING id", [adminId]
+    )).rows[0].id;
+    const otherProjectId = (await db.query(
+      "INSERT INTO projects(name,created_by) VALUES('Other Project',$1) RETURNING id", [adminId]
+    )).rows[0].id;
+    const ownedQuery = (await db.query(
+      `INSERT INTO queries(name,sql_text,connection_id,created_by,project_id)
+       VALUES('Owned Query','SELECT 1',$1,$2,$3) RETURNING id`,
+      [connectionId, editorId, ownedProjectId]
+    )).rows[0].id;
+    const ownedDashboard = (await db.query(
+      `INSERT INTO dashboards(name,created_by,project_id)
+       VALUES('Owned Dashboard',$1,$2) RETURNING id`,
+      [editorId, ownedProjectId]
+    )).rows[0].id;
+    await db.query(
+      `INSERT INTO widgets(dashboard_id,query_id,title) VALUES($1,$2,'Owned widget')`,
+      [ownedDashboard, ownedQuery]
+    );
+    await assert.rejects(
+      db.query('UPDATE dashboards SET project_id=$1 WHERE id=$2', [otherProjectId, ownedDashboard]),
+      /Cannot change project ownership of a dashboard with widgets/
+    );
+    await assert.rejects(
+      db.query('UPDATE queries SET project_id=$1 WHERE id=$2', [otherProjectId, ownedQuery]),
+      /Cannot change project ownership of a query with widgets/
+    );
+    const emptyDashboard = (await db.query(
+      `INSERT INTO dashboards(name,created_by,project_id)
+       VALUES('Empty Dashboard',$1,$2) RETURNING id`,
+      [editorId, ownedProjectId]
+    )).rows[0].id;
+    await db.query('UPDATE dashboards SET project_id=$1 WHERE id=$2', [otherProjectId, emptyDashboard]);
 
     const legacyWidget = await db.query(
       'INSERT INTO widgets(dashboard_id,query_id,title) VALUES($1,$2,$3) RETURNING id,revision_id',

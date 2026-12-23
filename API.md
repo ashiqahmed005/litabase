@@ -69,8 +69,9 @@ the relevant resource grant where applicable.
 
 Projects organize new saved work inside one installation. Existing resources
 remain in the legacy scope (`project_id` unset) under their current access
-checks. Project routes require an authenticated account; mutation endpoints
-require an administrator.
+checks. Project names are not unique; use IDs for access and lookups. Project
+routes require an authenticated account; mutation endpoints require an
+administrator.
 
 | Method | Path | Access | Purpose |
 |---|---|---|---|

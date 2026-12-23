@@ -182,7 +182,14 @@ async function update(req, res) {
   const passwordEncrypted = password ? encrypt(password) : existing.password_encrypted;
 
   const connection = await connRepo.update(req.params.id, {
-    name, type, host, port, database_name, username, passwordEncrypted, ssl_enabled,
+    name: name ?? existing.name,
+    type: type ?? existing.type,
+    host: host ?? existing.host,
+    port: port ?? existing.port,
+    database_name: database_name ?? existing.database_name,
+    username: username ?? existing.username,
+    passwordEncrypted,
+    ssl_enabled: ssl_enabled ?? existing.ssl_enabled,
   });
   res.json(connection);
 }

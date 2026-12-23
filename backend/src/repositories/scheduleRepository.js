@@ -14,7 +14,7 @@ async function findAll(user) {
      FROM schedules s
      LEFT JOIN dashboards d ON d.id = s.dashboard_id
      LEFT JOIN users u ON u.id = s.created_by
-     WHERE d.project_id IS NULL
+     WHERE d.id IS NULL OR d.project_id IS NULL
      ORDER BY s.created_at DESC`
   );
   return rows;

@@ -10,7 +10,9 @@ describe('findAll()', () => {
   it('returns schedules joined with dashboard and creator names', async () => {
     db.query.mockResolvedValue({ rows: [sched] });
     const result = await repo.findAll();
-    expect(db.query).toHaveBeenCalledWith(expect.stringContaining('LEFT JOIN dashboards'));
+    const sql = db.query.mock.calls[0][0];
+    expect(sql).toContain('LEFT JOIN dashboards');
+    expect(sql).toContain('WHERE d.id IS NULL OR d.project_id IS NULL');
     expect(result).toEqual([sched]);
   });
 });
