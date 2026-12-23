@@ -68,6 +68,50 @@ const connectionPreview = Joi.object({
   table: identifier.required(),
   project_id: uuid,
 }).required();
+const tableDraftInspect = connectionPreview;
+const draftAggregation = Joi.string().valid('count', 'sum', 'avg', 'min', 'max');
+const draftStatusValue = Joi.alternatives().try(
+  Joi.boolean(),
+  Joi.number().strict(),
+  Joi.string().max(255).allow('').pattern(/^[^\\\u0000]*$/),
+);
+const draftCard = Joi.object({
+  id: Joi.string().trim().min(1).max(64),
+  kind: Joi.string().valid('metric', 'trend', 'breakdown', 'detail').required(),
+  title: name.required(),
+  chart_type: Joi.string().valid('metric', 'line', 'bar', 'pie', 'table').required(),
+  measure: Joi.object({
+    column: identifier.allow(null, ''),
+    aggregation: draftAggregation.required(),
+  }).required(),
+  unit: Joi.string().trim().allow('').max(16),
+  number_format: Joi.string().valid('number', 'compact'),
+  date_column: identifier.allow(null, ''),
+  date_range: Joi.object({
+    kind: Joi.string().valid('all', 'last_days').required(),
+    days: Joi.number().integer().min(1).max(3650).allow(null),
+  }).required(),
+  status_column: identifier.allow(null, ''),
+  status_value: draftStatusValue.allow(null),
+  category_column: identifier.allow(null, ''),
+  columns: Joi.array().items(identifier).max(20).allow(null),
+}).required();
+const tableDraftPreview = Joi.object({
+  schema: identifier,
+  table: identifier.required(),
+  project_id: uuid,
+  card: draftCard,
+}).required();
+const dashboardDraft = Joi.object({
+  create_key: uuid.required(),
+  project_id: uuid.required(),
+  connection_id: uuid.required(),
+  schema: identifier,
+  table: identifier.required(),
+  name: name.required(),
+  reviewed: Joi.boolean().valid(true).required(),
+  cards: Joi.array().items(draftCard).min(1).max(8).required(),
+}).required();
 const hiddenTable = Joi.object({
   schema: identifier,
   table: identifier.required(),
@@ -266,6 +310,7 @@ module.exports = {
   register, login, invite, grant,
   projectCreate, projectUpdate, projectMember,
   connectionCreate, connectionUpdate, connectionPreview, tableVisibility,
+  tableDraftInspect, tableDraftPreview, dashboardDraft,
   queryCreate, queryUpdate, queryRun, queryRunSaved, dashboardFilter, dashboardFilters,
   modelCreate, modelUpdate,
   dashboardCreate, dashboardUpdate, widgetAdd, widgetUpdate, widgetReorder,

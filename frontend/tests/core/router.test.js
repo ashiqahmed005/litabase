@@ -102,6 +102,14 @@ describe('Router.navigate()', () => {
     Router.navigate('connections');
     expect(spy).not.toHaveBeenCalled();
   });
+
+  it('keeps the Connections nav item active for the table dashboard draft page', () => {
+    buildDOM(['dashboards', 'connections', 'table-dashboard']);
+    Router.navigate('table-dashboard');
+    expect(document.querySelector('.nav-item[data-page="connections"]').classList.contains('active')).toBe(true);
+    expect(document.querySelector('.nav-item[data-page="connections"]').getAttribute('aria-current')).toBe('page');
+    expect(document.getElementById('page-table-dashboard').classList.contains('hidden')).toBe(false);
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

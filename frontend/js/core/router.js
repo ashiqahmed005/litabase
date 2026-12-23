@@ -57,7 +57,7 @@ function _activate(route) {
   document.getElementById(`page-${route.page}`)?.classList.remove('hidden');
 
   const navPage = route.page === 'dashboard-view' ? 'dashboards'
-    : route.page === 'tables' ? 'connections'
+    : route.page === 'tables' || route.page === 'table-dashboard' ? 'connections'
       : route.page;
   const nav = document.querySelector(`.nav-item[data-page="${navPage}"]`);
   if (nav) {

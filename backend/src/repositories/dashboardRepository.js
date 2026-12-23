@@ -200,6 +200,70 @@ async function create({ name, description, createdBy, projectId }) {
   return rows[0];
 }
 
+async function createDraft({
+  name, description, createdBy, projectId, connectionId, schema, table, createKey, widgets, recheck,
+}) {
+  const client = await db.pool.connect();
+  try {
+    await client.query('BEGIN');
+    await recheck(client);
+    const inserted = await client.query(
+      `INSERT INTO dashboards (name, description, created_by, project_id, create_key)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (created_by, create_key) DO NOTHING
+       RETURNING *`,
+      [name, description ?? null, createdBy, projectId, createKey]
+    );
+    if (!inserted.rowCount) {
+      const existing = await client.query(
+        'SELECT * FROM dashboards WHERE created_by=$1 AND create_key=$2',
+        [createdBy, createKey]
+      );
+      const dashboard = existing.rows[0];
+      if (!dashboard) throw new ConflictError('Dashboard draft could not be saved. Retry.');
+      if (dashboard.project_id !== projectId) {
+        throw new ConflictError('This draft key was already used for another project. Start a new draft.');
+      }
+      const existingWidgets = await client.query(
+        `SELECT * FROM widgets WHERE dashboard_id=$1
+         ORDER BY CASE WHEN jsonb_typeof(position->'order')='number'
+           THEN (position->>'order')::numeric END NULLS LAST, created_at ASC, id ASC`,
+        [dashboard.id]
+      );
+      await client.query('COMMIT');
+      return { dashboard, widgets: existingWidgets.rows, reused: true };
+    }
+    const dashboard = inserted.rows[0];
+    const savedWidgets = [];
+    for (const widget of widgets) {
+      const query = await client.query(
+        `INSERT INTO queries (name, description, sql_text, connection_id, created_by, project_id)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+        [widget.query.name, widget.query.description ?? null, widget.query.sql_text,
+          connectionId, createdBy, projectId]
+      );
+      const saved = await client.query(
+        `INSERT INTO widgets (dashboard_id, query_id, title, chart_type, chart_config, position)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+        [dashboard.id, query.rows[0].id, widget.title, widget.chart_type,
+          JSON.stringify(widget.chart_config ?? {}), JSON.stringify(widget.position ?? {})]
+      );
+      savedWidgets.push(saved.rows[0]);
+    }
+    await client.query('COMMIT');
+    return {
+      dashboard,
+      widgets: savedWidgets,
+      reused: false,
+    };
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 async function assertWidgetQuery(dashboardId, queryId, user, client = db) {
   const { rows } = await client.query(
     `SELECT d.project_id, q.project_id AS query_project_id, q.connection_id
@@ -307,6 +371,6 @@ async function removeWidget(dashboardId, widgetId, client = db) {
 
 module.exports = {
   editDashboard, findAll, findById, findWithWidgets, findEmbeddedDashboard,
-  findEmbeddedWidget, findWidget, create, update, remove, addWidget, updateWidget,
+  findEmbeddedWidget, findWidget, create, createDraft, update, remove, addWidget, updateWidget,
   reorderWidgets, removeWidget, assertWidgetQuery,
 };

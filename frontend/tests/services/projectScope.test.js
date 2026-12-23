@@ -103,4 +103,36 @@ describe('project-scoped frontend services', () => {
     expect(http.get).toHaveBeenCalledWith('/connections/conn-1/tables');
     expect(http.post).toHaveBeenCalledWith('/connections/conn-1/preview', { table: 'orders' });
   });
+
+  it('scopes table draft inspection, previews and idempotent saves to the project', () => {
+    Store.setActiveProjectId('project-1');
+    ConnectionService.tableDraft('conn-1', { schema: 'public', table: 'orders' });
+    ConnectionService.previewTableDraft('conn-1', {
+      table: 'orders',
+      card: { kind: 'metric' },
+    });
+    DashboardService.createDraft({ name: 'Orders draft' });
+    DashboardService.createDraft({ name: 'Explicit', project_id: 'project-2' });
+
+    expect(http.post).toHaveBeenNthCalledWith(1, '/connections/conn-1/table-draft', {
+      schema: 'public', table: 'orders', project_id: 'project-1',
+    });
+    expect(http.post).toHaveBeenNthCalledWith(2, '/connections/conn-1/table-draft/preview', {
+      table: 'orders', project_id: 'project-1', card: { kind: 'metric' },
+    });
+    expect(http.post).toHaveBeenNthCalledWith(3, '/dashboards/draft', {
+      name: 'Orders draft', project_id: 'project-1',
+    });
+    expect(http.post).toHaveBeenNthCalledWith(4, '/dashboards/draft', {
+      name: 'Explicit', project_id: 'project-2',
+    });
+
+    Store.clearProjectScope();
+    ConnectionService.tableDraft('conn-1', { table: 'orders' });
+    ConnectionService.previewTableDraft('conn-1', { table: 'orders', card: { kind: 'metric' } });
+    expect(http.post).toHaveBeenNthCalledWith(5, '/connections/conn-1/table-draft', { table: 'orders' });
+    expect(http.post).toHaveBeenNthCalledWith(6, '/connections/conn-1/table-draft/preview', {
+      table: 'orders', card: { kind: 'metric' },
+    });
+  });
 });

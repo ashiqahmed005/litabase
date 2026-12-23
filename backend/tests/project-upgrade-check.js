@@ -25,6 +25,7 @@ const MIGRATIONS = [
   'migrations/014-project-setup.sql',
   'migrations/015-project-setup-progress.sql',
   'migrations/016-sample-project.sql',
+  'migrations/017-dashboard-draft-key.sql',
 ];
 const MIGRATION_012 = fs.readFileSync(
   path.join(__dirname, '../src/db/migrations/012-projects.sql'), 'utf8'
@@ -40,6 +41,9 @@ const MIGRATION_015 = fs.readFileSync(
 ).replace(/\r\n/g, '\n');
 const MIGRATION_016 = fs.readFileSync(
   path.join(__dirname, '../src/db/migrations/016-sample-project.sql'), 'utf8'
+).replace(/\r\n/g, '\n');
+const MIGRATION_017 = fs.readFileSync(
+  path.join(__dirname, '../src/db/migrations/017-dashboard-draft-key.sql'), 'utf8'
 ).replace(/\r\n/g, '\n');
 
 const adminId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -283,7 +287,7 @@ async function check() {
 
     db = require('../src/db');
     await db.migrate();
-    assert.equal((await db.query('SELECT count(*) FROM litabase_migrations')).rows[0].count, '16');
+    assert.equal((await db.query('SELECT count(*) FROM litabase_migrations')).rows[0].count, '17');
     const ledger12 = (await db.query('SELECT filename,checksum FROM litabase_migrations WHERE version=12')).rows[0];
     assert.equal(ledger12.filename, 'migrations/012-projects.sql');
     assert.equal(ledger12.checksum, checksum(MIGRATION_012));
@@ -299,6 +303,9 @@ async function check() {
     const ledger16 = (await db.query('SELECT filename,checksum FROM litabase_migrations WHERE version=16')).rows[0];
     assert.equal(ledger16.filename, 'migrations/016-sample-project.sql');
     assert.equal(ledger16.checksum, checksum(MIGRATION_016));
+    const ledger17 = (await db.query('SELECT filename,checksum FROM litabase_migrations WHERE version=17')).rows[0];
+    assert.equal(ledger17.filename, 'migrations/017-dashboard-draft-key.sql');
+    assert.equal(ledger17.checksum, checksum(MIGRATION_017));
     assert.deepEqual(await legacySnapshot(sql => db.query(sql)), beforeLegacy);
     assert.equal((await db.query('SELECT count(*) FROM projects')).rows[0].count, '0');
     assert.equal((await db.query('SELECT count(*) FROM project_members')).rows[0].count, '0');
