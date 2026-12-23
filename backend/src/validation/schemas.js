@@ -101,6 +101,7 @@ const tableDraftPreview = Joi.object({
   table: identifier.required(),
   project_id: uuid,
   card: draftCard,
+  include_counts: Joi.boolean().default(false),
 }).required();
 const dashboardDraft = Joi.object({
   create_key: uuid.required(),

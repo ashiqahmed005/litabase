@@ -162,20 +162,45 @@ it('authorizes draft inspection with explicit project source access or legacy gr
     .expect(200);
 });
 
-it('previews a draft card with full filtered totals and writes an audit event', async () => {
-  runQuery
-    .mockResolvedValueOnce({ columns: ['row_count'], rows: [[13]], rowCount: 1 })
-    .mockResolvedValueOnce({ columns: ['value'], rows: [[11000]], rowCount: 1, truncated: false });
-  const response = await request(app).post(`/api/connections/${connectionId}/table-draft/preview`)
+it('previews bounded rows by default and runs exact totals only when requested', async () => {
+  runQuery.mockResolvedValueOnce({
+    columns: ['value'], rows: [[11000]], rowCount: 1, truncated: false,
+  });
+  const bounded = await request(app).post(`/api/connections/${connectionId}/table-draft/preview`)
     .set('Authorization', 'Bearer ' + tokenFor(editorId))
     .send({ schema: 'public', table: 'orders', project_id: projectId, card })
     .expect(200);
-  expect(response.body).toMatchObject({
-    matching_rows: 13, source_rows: 18, rowCount: 1,
+  expect(runQuery).toHaveBeenCalledTimes(1);
+  expect(bounded.body).toMatchObject({
+    matching_rows: null, source_rows: 18, sampled: false, rowCount: 1,
     chart_type: 'metric', explanation: 'Shows sum of amount.',
+  });
+
+  runQuery.mockReset();
+  runQuery
+    .mockResolvedValueOnce({ columns: ['row_count'], rows: [[13]], rowCount: 1 })
+    .mockResolvedValueOnce({ columns: ['value'], rows: [[11000]], rowCount: 1, truncated: false });
+  const exact = await request(app).post(`/api/connections/${connectionId}/table-draft/preview`)
+    .set('Authorization', 'Bearer ' + tokenFor(editorId))
+    .send({
+      schema: 'public', table: 'orders', project_id: projectId, card, include_counts: true,
+    })
+    .expect(200);
+  expect(runQuery).toHaveBeenCalledTimes(2);
+  expect(exact.body).toMatchObject({
+    matching_rows: 13, source_rows: 18, sampled: false, rowCount: 1,
   });
   expect(adminRepo.recordEvent).toHaveBeenCalledWith(
     editorId, 'table.draft.preview', connectionId, expect.stringContaining('"outcome":"success"'));
+});
+
+it('uses the query rate limiter for heavy table draft inspection', () => {
+  const router = require('../../src/routes/connections');
+  const { queryRunLimiter, metadataLimiter } = require('../../src/middleware/rateLimit');
+  const layer = router.stack.find(item => item.route?.path === '/:id/table-draft');
+  const handlers = layer.route.stack.map(item => item.handle);
+  expect(handlers).toContain(queryRunLimiter);
+  expect(handlers).not.toContain(metadataLimiter);
 });
 
 it('saves a project draft only after project source authorization', async () => {

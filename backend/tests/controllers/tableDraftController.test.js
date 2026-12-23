@@ -132,15 +132,41 @@ describe('inspect()', () => {
 });
 
 describe('preview()', () => {
-  it('compares the card preview with the full filtered row count and audits it', async () => {
-    runQuery
-      .mockResolvedValueOnce({ columns: ['row_count'], rows: [[13]], rowCount: 1 })
-      .mockResolvedValueOnce({ columns: ['value'], rows: [[11000]], rowCount: 1, truncated: false });
+  it('previews bounded card rows without running a full count unless requested', async () => {
+    runQuery.mockResolvedValueOnce({
+      columns: ['value'], rows: [[11000]], rowCount: 1, truncated: false,
+    });
     const res = makeRes();
     const card = { kind: 'metric', title: 'Summary' };
     await ctrl.preview({
       params: { id: 'connection-1' },
       body: { schema: 'public', table: 'orders', card }, user,
+    }, res);
+    expect(runQuery).toHaveBeenCalledTimes(1);
+    expect(runQuery).toHaveBeenCalledWith(
+      connection, 'SELECT SUM("amount") AS "value" FROM "public"."orders"',
+      { maxRows: 300, timeoutMs: 10000 });
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      matching_rows: null, source_rows: 18, sampled: false, rowCount: 1, truncated: false,
+      chart_type: 'metric', chart_config: { y_column: 'value', unit: '', number_format: 'number' },
+      explanation: 'Shows sum of amount.',
+    }));
+    expect(adminRepo.recordEvent).toHaveBeenCalledWith(
+      user.id, 'table.draft.preview', 'connection-1',
+      expect.stringContaining('"outcome":"success"'));
+  });
+
+  it('runs the exact filtered count only when explicitly requested', async () => {
+    runQuery
+      .mockResolvedValueOnce({ columns: ['row_count'], rows: [[13]], rowCount: 1 })
+      .mockResolvedValueOnce({ columns: ['value'], rows: [[11000]], rowCount: 1, truncated: false });
+    const res = makeRes();
+    await ctrl.preview({
+      params: { id: 'connection-1' },
+      body: {
+        schema: 'public', table: 'orders', card: { kind: 'metric', title: 'Summary' },
+        include_counts: true,
+      }, user,
     }, res);
     expect(runQuery).toHaveBeenNthCalledWith(1,
       connection, 'SELECT COUNT(*) AS "row_count" FROM "public"."orders"',
@@ -149,13 +175,8 @@ describe('preview()', () => {
       connection, 'SELECT SUM("amount") AS "value" FROM "public"."orders"',
       { maxRows: 300, timeoutMs: 10000 });
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
-      matching_rows: 13, source_rows: 18, rowCount: 1, truncated: false,
-      chart_type: 'metric', chart_config: { y_column: 'value', unit: '', number_format: 'number' },
-      explanation: 'Shows sum of amount.',
+      matching_rows: 13, source_rows: 18, sampled: false, rowCount: 1, truncated: false,
     }));
-    expect(adminRepo.recordEvent).toHaveBeenCalledWith(
-      user.id, 'table.draft.preview', 'connection-1',
-      expect.stringContaining('"outcome":"success"'));
   });
 
   it('propagates validation errors from card rendering and records a failure audit', async () => {

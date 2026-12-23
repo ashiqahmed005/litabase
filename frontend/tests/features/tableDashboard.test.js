@@ -185,6 +185,7 @@ function makePreviewResult(overrides = {}) {
     truncated: false,
     matching_rows: 13,
     source_rows: 18,
+    sampled: false,
     ...overrides,
   };
 }
@@ -292,6 +293,7 @@ describe('TableDashboardFeature', () => {
         kind: body.card.kind,
         title: body.card.title,
         chart_type: body.card.chart_type,
+        matching_rows: body.includeCounts ? 13 : null,
       });
       if (body.card.kind === 'metric') {
         return {
@@ -525,16 +527,18 @@ describe('TableDashboardFeature', () => {
     expect(document.getElementById('tdraft-review-summary').textContent).not.toContain('Monthly trend');
   });
 
-  it('previews metrics, charts, SQL and full-input totals, and marks edited previews stale', async () => {
+  it('previews metrics, charts, SQL and optional exact totals, and marks edited previews stale', async () => {
     await openDraft();
     const metric = cardByTitle('Summary');
     setInput(field(metric, 'unit'), 'USD');
     metric.querySelector('.tdraft-preview-btn').click();
     await vi.waitFor(() => expect(mocks.previewTableDraft).toHaveBeenCalledTimes(1));
+    expect(mocks.previewTableDraft.mock.calls[0][1].includeCounts).toBe(false);
 
     const previewHost = metric.querySelector('.tdraft-card-preview');
     await vi.waitFor(() => expect(previewHost.textContent)
-      .toContain('Full authorized input: 13 matching rows of 18 source rows.'));
+      .toContain('Exact matching row count was not requested'));
+    expect(previewHost.textContent).not.toContain('Exact matching rows:');
     expect(previewHost.textContent).toContain('Totals use all matching rows, not just the preview sample.');
     expect(previewHost.textContent).toContain('Preview shows one summary value.');
     expect(previewHost.textContent).toContain('USD');
@@ -542,9 +546,17 @@ describe('TableDashboardFeature', () => {
     expect(metric.querySelector('.tdraft-card-calc').textContent)
       .toContain('Calculation: Sum of amount across all matching rows.');
 
+    toggleCheckbox(field(metric, 'exact-count'), true);
+    expect(previewHost.textContent).toContain('Preview is out of date.');
+    metric.querySelector('.tdraft-preview-btn').click();
+    await vi.waitFor(() => expect(mocks.previewTableDraft).toHaveBeenCalledTimes(2));
+    expect(mocks.previewTableDraft.mock.calls[1][1].includeCounts).toBe(true);
+    await vi.waitFor(() => expect(previewHost.textContent)
+      .toContain('Exact matching rows: 13 of 18 profiled source rows.'));
+
     setInput(field(metric, 'title'), 'Revenue');
     expect(previewHost.textContent).toContain('Preview is out of date.');
-    expect(mocks.previewTableDraft).toHaveBeenCalledTimes(1);
+    expect(mocks.previewTableDraft).toHaveBeenCalledTimes(2);
 
     const breakdown = cardByTitle('By region');
     breakdown.querySelector('.tdraft-preview-btn').click();
@@ -578,7 +590,7 @@ describe('TableDashboardFeature', () => {
 
     retry.click();
     await vi.waitFor(() => expect(metric.querySelector('.tdraft-card-preview').textContent)
-      .toContain('Full authorized input:'));
+      .toContain('Exact matching row count was not requested'));
     expect(mocks.previewTableDraft).toHaveBeenCalledTimes(2);
 
     const callsBefore = mocks.previewTableDraft.mock.calls.length;

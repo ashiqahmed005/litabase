@@ -81,10 +81,13 @@ async function preview(req, res) {
     const { schema, visible } = await loadVisibleTable({ conn, schemaInput: req.body.schema, table });
     const analysis = await analyzeTable(conn, { schema, table, columns: visible });
     const rendered = renderCard(conn, { schema, table, analysis, card: req.body.card });
-    const counted = await runQuery(conn, rendered.count_sql, {
-      maxRows: 1, timeoutMs: PREVIEW_TIMEOUT_MS,
-    });
-    const matchingRows = Number(counted.rows?.[0]?.[0] ?? 0);
+    let matchingRows = null;
+    if (req.body.include_counts === true) {
+      const counted = await runQuery(conn, rendered.count_sql, {
+        maxRows: 1, timeoutMs: PREVIEW_TIMEOUT_MS,
+      });
+      matchingRows = Number(counted.rows?.[0]?.[0] ?? 0);
+    }
     const data = await runQuery(conn, rendered.sql, {
       maxRows: PREVIEW_MAX_ROWS, timeoutMs: PREVIEW_TIMEOUT_MS,
     });
@@ -103,6 +106,7 @@ async function preview(req, res) {
       truncated: Boolean(data.truncated),
       matching_rows: matchingRows,
       source_rows: analysis.row_count,
+      sampled: Boolean(analysis.sampled),
     };
   });
   res.json(result);

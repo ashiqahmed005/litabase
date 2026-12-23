@@ -20,7 +20,7 @@ router.get('/:id/tables',    metadataLimiter, validateProjectContext, check, asy
 router.get('/:id/columns',   metadataLimiter, validateProjectContext, check, asyncHandler(ctrl.columns));
 router.get('/:id/schema',    metadataLimiter, validateProjectContext, check, asyncHandler(ctrl.schema));
 router.post('/:id/preview',  queryRunLimiter, validate(schemas.connectionPreview), check, asyncHandler(ctrl.preview));
-router.post('/:id/table-draft', metadataLimiter, validate(schemas.tableDraftInspect), check, asyncHandler(draftCtrl.inspect));
+router.post('/:id/table-draft', queryRunLimiter, validate(schemas.tableDraftInspect), check, asyncHandler(draftCtrl.inspect));
 router.post('/:id/table-draft/preview', queryRunLimiter, validate(schemas.tableDraftPreview), check, asyncHandler(draftCtrl.preview));
 router.get('/:id/visibility', requireRole('admin'), asyncHandler(ctrl.visibility));
 router.put('/:id/visibility', requireRole('admin'), validate(schemas.tableVisibility), asyncHandler(ctrl.setVisibility));

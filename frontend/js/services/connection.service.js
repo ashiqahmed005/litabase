@@ -69,13 +69,14 @@ export const ConnectionService = {
       ...(projectId ? { project_id: projectId } : {}),
     });
   },
-  previewTableDraft: (id, { schema, table, card }) => {
+  previewTableDraft: (id, { schema, table, card, includeCounts = false }) => {
     const projectId = Store.getActiveProjectId();
     return Http.post(`/connections/${id}/table-draft/preview`, {
       ...(schema ? { schema } : {}),
       table,
       ...(projectId ? { project_id: projectId } : {}),
       card,
+      ...(includeCounts ? { include_counts: true } : {}),
     });
   },
   visibility: (id) => Http.get(`/connections/${id}/visibility`),

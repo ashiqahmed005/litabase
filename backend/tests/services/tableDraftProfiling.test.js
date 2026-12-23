@@ -12,18 +12,13 @@ beforeEach(() => {
   runQuery.mockReset();
 });
 
-it('treats UUID columns as identifiers without calling MIN/MAX on them', async () => {
+it('profiles a bounded sample without aggregate scans or identifier columns', async () => {
+  const rows = Array.from({ length: 1001 }, (_, index) => [
+    index === 0 ? null : (index % 2 === 0 ? 'completed' : 'pending'),
+  ]);
   runQuery.mockImplementation(async (_conn, sql) => {
-    if (sql.includes('__row_count')) {
-      expect(sql).toContain('MIN("status")');
-      expect(sql).not.toContain('"row_uuid"');
-      return {
-        columns: ['__row_count', 'distinct_1', 'min_1', 'max_1'],
-        rows: [[18, 4, 'pending', 'completed']],
-        rowCount: 1,
-      };
-    }
-    return { columns: ['__value', '__count'], rows: [], rowCount: 0 };
+    expect(sql).toBe('SELECT "status" FROM "public"."orders" LIMIT 1001');
+    return { columns: ['status'], rows, rowCount: rows.length };
   });
 
   const analysis = await analyzeTable(conn, {
@@ -35,7 +30,59 @@ it('treats UUID columns as identifiers without calling MIN/MAX on them', async (
     ],
   });
 
+  expect(runQuery).toHaveBeenCalledTimes(1);
+  const [call] = runQuery.mock.calls;
+  expect(call[1]).not.toMatch(/COUNT|MIN\(|MAX\(|DISTINCT/i);
+  expect(call[1]).not.toContain('row_uuid');
+  expect(analysis.row_count).toBe(1000);
+  expect(analysis.sampled).toBe(true);
+  expect(analysis.sample_limit).toBe(1000);
+  expect(analysis.warnings[0]).toContain('Profiled the first 1000 rows only');
   expect(analysis.columns[0]).toMatchObject({ name: 'row_uuid', role: 'identifier' });
-  expect(analysis.columns[1]).toMatchObject({ name: 'status', role: 'category', distinct_count: 4 });
+  expect(analysis.columns[1]).toMatchObject({ name: 'status', role: 'category', distinct_count: 2 });
   expect(analysis.category_columns).toEqual(['status']);
+  expect(analysis.value_columns).toEqual([{
+    name: 'status',
+    role: 'category',
+    values: [
+      { value: 'pending', count: 500 },
+      { value: 'completed', count: 499 },
+    ],
+  }]);
+  expect(analysis.columns[1]._sampleCounts).toBeUndefined();
+});
+
+it('promotes date-shaped sample text and computes date and value stats from the sample', async () => {
+  runQuery.mockResolvedValueOnce({
+    columns: ['order_day', 'region', 'mixed'],
+    rows: [
+      ['2026-02-03', 'north', '2026-01-01'],
+      ['2026-01-15', 'south', 'unknown'],
+      ['2026-03-09', null, '2026-02-01'],
+      [null, 'north', null],
+    ],
+    rowCount: 4,
+  });
+
+  const analysis = await analyzeTable(conn, {
+    schema: 'public',
+    table: 'orders',
+    columns: [
+      { name: 'order_day', data_type: 'text', is_primary_key: false },
+      { name: 'region', data_type: 'text', is_primary_key: false },
+      { name: 'mixed', data_type: 'text', is_primary_key: false },
+    ],
+  });
+
+  expect(runQuery.mock.calls[0][1]).toBe('SELECT "order_day", "region", "mixed" FROM "public"."orders" LIMIT 1001');
+  expect(analysis.sampled).toBe(false);
+  expect(analysis.row_count).toBe(4);
+  expect(analysis.columns[0]).toMatchObject({
+    name: 'order_day', role: 'date', min: '2026-01-15', max: '2026-03-09',
+  });
+  expect(analysis.date_range).toEqual({ column: 'order_day', min: '2026-01-15', max: '2026-03-09' });
+  expect(analysis.columns[1]).toMatchObject({ name: 'region', role: 'category', distinct_count: 2 });
+  expect(analysis.columns[2]).toMatchObject({ name: 'mixed', role: 'category', distinct_count: 3 });
+  expect(analysis.value_columns.find(column => column.name === 'region').values)
+    .toEqual([{ value: 'north', count: 2 }, { value: 'south', count: 1 }]);
 });

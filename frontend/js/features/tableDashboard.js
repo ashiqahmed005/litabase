@@ -468,6 +468,7 @@ function _createState(context, connection, inspection) {
     schema: inspection?.schema ?? context.schema ?? null,
     table: inspection?.table ?? context.table,
     row_count: Number.isFinite(Number(inspection?.row_count)) ? Number(inspection.row_count) : 0,
+    sampled: Boolean(inspection?.sampled),
     columns: Array.isArray(inspection?.columns) ? inspection.columns : [],
     date_columns: Array.isArray(inspection?.date_columns) ? inspection.date_columns : [],
     measure_columns: Array.isArray(inspection?.measure_columns) ? inspection.measure_columns : [],
@@ -513,6 +514,7 @@ function _createState(context, connection, inspection) {
       _previewStale: false,
       _previewGeneration: 0,
       _previewVersion: 0,
+      _includeCounts: false,
     };
   });
   return {
@@ -562,11 +564,16 @@ function _renderPreviewResult(state, ctrl, card, result) {
   const host = ctrl.previewHost;
   const rows = Array.isArray(result?.rows) ? result.rows : [];
   const columns = Array.isArray(result?.columns) ? result.columns : [];
-  const matching = Number(result?.matching_rows);
-  const source = Number(result?.source_rows);
+  const matching = result?.matching_rows == null ? null : Number(result.matching_rows);
+  const source = result?.source_rows == null ? null : Number(result.source_rows);
   const parts = [];
-  if (Number.isFinite(matching) && Number.isFinite(source)) {
-    parts.push(`Full authorized input: ${_plural(matching, 'matching row')} of ${_plural(source, 'source row')}.`);
+  if (Number.isFinite(matching)) {
+    const sourceText = Number.isFinite(source)
+      ? `${matching} of ${_plural(source, 'profiled source row')}${result?.sampled ? ' sampled' : ''}`
+      : _plural(matching, 'matching row');
+    parts.push(`Exact matching rows: ${sourceText}.`);
+  } else {
+    parts.push('Exact matching row count was not requested; preview rows are bounded.');
   }
   parts.push(result?.truncated
     ? 'Totals use all matching rows even though the preview rows are capped.'
@@ -1011,6 +1018,18 @@ function _createCardEditor(state, card) {
     class: 'btn btn-sm btn-secondary tdraft-preview-btn',
     onClick: () => _previewCard(state, card, ctrl),
   }, 'Preview card');
+  const exactCountInput = h('input', {
+    type: 'checkbox',
+    id: `${base}-exact-count`,
+    onChange: event => {
+      card._includeCounts = event.target.checked;
+      if (card._preview || card._previewError || card._previewLoading || card._previewStale) {
+        _invalidatePreviewState(card);
+        ctrl.sync();
+      }
+    },
+  });
+  exactCountInput.checked = Boolean(card._includeCounts);
   const previewHost = h('div', { class: 'tdraft-card-preview' });
 
   const grid = h('div', { class: 'tdraft-card-grid' },
@@ -1048,7 +1067,11 @@ function _createCardEditor(state, card) {
     calcEl,
     h('div', { class: 'tdraft-card-actions' },
       previewBtn,
-      h('span', { class: 'form-hint' }, 'Preview is read-only. It rechecks access and compares with the full authorized input.'),
+      h('label', { class: 'tdraft-include-label', for: `${base}-exact-count` },
+        exactCountInput,
+        h('span', {}, 'Count exact matching rows'),
+      ),
+      h('span', { class: 'form-hint' }, 'Preview is read-only and rechecks access. Exact row counts run an extra full-table count, so they are optional for large tables.'),
     ),
     previewHost,
   );
@@ -1082,6 +1105,7 @@ function _createCardEditor(state, card) {
     calcEl,
     problemEl,
     previewBtn,
+    exactCountInput,
     previewHost,
   });
   if (chartTypeSelect) refs.chartTypeSelect = chartTypeSelect;
@@ -1249,6 +1273,7 @@ function _createCardEditor(state, card) {
     refs.previewBtn.disabled = disabled || card._previewLoading;
     refs.previewBtn.textContent = card._previewLoading ? 'Previewing…' : 'Preview card';
     refs.previewBtn.setAttribute('aria-busy', String(Boolean(card._previewLoading)));
+    refs.exactCountInput.disabled = disabled;
     const included = state.cards.filter(item => item._include !== false);
     const includedIndex = included.indexOf(card);
     const canMove = card._include !== false && !state.saving;
@@ -1297,6 +1322,7 @@ async function _previewCard(state, card, ctrl) {
       schema: state.schema,
       table: state.context.table,
       card: _serializeCard(card),
+      includeCounts: Boolean(card._includeCounts),
     });
     if (_state !== state || card._previewGeneration !== generation) return;
     card._preview = result;
@@ -1512,7 +1538,7 @@ function _renderWorkspace(state) {
   },
     h('div', { class: 'tdraft-stats' },
       h('span', { class: 'tdraft-stat' },
-        h('span', { class: 'tdraft-stat-label' }, 'Rows analyzed'),
+        h('span', { class: 'tdraft-stat-label' }, analysis.sampled ? 'Rows sampled' : 'Rows analyzed'),
         h('strong', {}, String(analysis.row_count)),
       ),
       h('span', { class: 'tdraft-stat' },

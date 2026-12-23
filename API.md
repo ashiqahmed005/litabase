@@ -161,8 +161,8 @@ entry available to open a fresh sample project again later.
 | GET | `/api/connections/:id/columns?table=...&schema=...` | Admin/Editor | List columns for a table (optional `project_id` query parameter) |
 | GET | `/api/connections/:id/schema` | Admin/Editor | Read source schema metadata (respects the connection hide-list; optional `?project_id=` context) |
 | POST | `/api/connections/:id/preview` | Admin/Editor | Preview at most 100 rows of a visible table; audited as `table.preview` (optional `project_id` body field) |
-| POST | `/api/connections/:id/table-draft` | Admin/Editor | Profile one visible table and return deterministic editable card suggestions for a dashboard draft; audited as `table.draft.inspect` (optional `project_id` body field) |
-| POST | `/api/connections/:id/table-draft/preview` | Admin/Editor | Validate and preview one draft card, including the full filtered row count; audited as `table.draft.preview` (optional `project_id` body field) |
+| POST | `/api/connections/:id/table-draft` | Admin/Editor | Profile a bounded sample of one visible table and return deterministic editable card suggestions for a dashboard draft; audited as `table.draft.inspect` (optional `project_id` body field) |
+| POST | `/api/connections/:id/table-draft/preview` | Admin/Editor | Validate and preview one draft card with bounded rows and optional exact filtered row count; audited as `table.draft.preview` (optional `project_id` body field) |
 | GET | `/api/connections/:id/visibility` | Admin | Read the hidden table and column hide-list and its version |
 | PUT | `/api/connections/:id/visibility` | Admin | Replace the hidden table and column hide-list using its current version (stale writes return `409`) |
 | PUT | `/api/connections/:id` | Admin | Update a connection |
@@ -212,15 +212,18 @@ it, the legacy connection grant is required.
 #### Table dashboard drafts (LITA-320)
 
 `POST /api/connections/:id/table-draft` with `{ schema?, table, project_id? }`
-profiles only visible columns from the connection's hide-list and returns the
-column roles, bounded value samples, row count, date range, warnings, and
-deterministic card suggestions. Date columns are detected by source type or
-date-shaped values; identifiers (`id`, `*_id`, `*_key`, primary keys, or
-UUID columns) and other non-numeric columns are never summed or aggregated. Suggestions cover a
-summary/KPI card, monthly trend when a date column exists, a breakdown when a
-category column exists, and a bounded detail table, using row count when no
-safe numeric measure exists. Sparse, identifier-only, and empty tables return
-the limited suggestions they can support plus plain-language warnings.
+profiles a bounded sample of at most 1,000 rows (reading one extra row to
+detect sampling) from only visible columns and returns the column roles,
+bounded value samples, profiled row count, `sampled` and `sample_limit`, date
+range, warnings, and deterministic card suggestions. Date columns are detected
+by source type or date-shaped values; identifiers (`id`, `*_id`, `*_key`,
+primary keys, or UUID columns) and other non-numeric columns are never summed
+or aggregated. Suggestions cover a summary/KPI card, monthly trend when a date
+column exists, a breakdown when a category column exists, and a bounded detail
+table, using row count when no safe numeric measure exists. Sparse,
+identifier-only, empty, and sampled tables return the limited suggestions they
+can support plus plain-language warnings. This endpoint uses the query run
+rate limit.
 
 A draft card contains `kind` (`metric`, `trend`, `breakdown`, or `detail`),
 `title`, `chart_type`, `measure: { column, aggregation }`, optional `unit` and
@@ -233,12 +236,16 @@ aggregation, time window, and the meaning of any status filter such as
 `max`; only visible numeric non-identifier columns can be aggregated.
 
 `POST /api/connections/:id/table-draft/preview` accepts the same table context
-plus `card`. It rechecks the hide-list, validates every referenced column, and
-returns the card SQL, plain-language explanation, chart config, preview rows
-(bounded to 300 and card-specific limits), `matching_rows` from the full
-filtered input, and `source_rows` for the full visible table. Filter values are
-safely escaped or rejected; NUL and backslash values are rejected so generated
-SQL is self-contained across PostgreSQL, MySQL, SQLite, and ClickHouse.
+plus `card` and optional `include_counts` (default `false`). It rechecks the
+hide-list, validates every referenced column, and returns the card SQL,
+plain-language explanation, chart config, preview rows (bounded to 300 and
+card-specific limits), `source_rows` from the bounded profile sample,
+`sampled`, and `matching_rows`. By default `matching_rows` is `null` and no
+full-table `COUNT(*)` runs; send `include_counts: true` to opt in to an exact
+filtered count for small tables. Card totals still come from the generated
+aggregate SQL over the filtered input. Filter values are safely escaped or
+rejected; NUL and backslash values are rejected so generated SQL is
+self-contained across PostgreSQL, MySQL, SQLite, and ClickHouse.
 
 `POST /api/dashboards/draft` creates the project-scoped private dashboard from
 reviewed cards in one transaction. The body requires `create_key` (UUIDv4),
@@ -413,8 +420,9 @@ errors return a generic `500` message; database details and credentials are
 not returned to clients.
 
 Login and registration are limited to 20 requests per 15 minutes by default;
-query runs to 60 per user per minute; connection metadata operations to 120
-per user per minute; alert mutations to 20 per user per 15 minutes. The
+query runs and table draft inspection/preview to 60 per user per minute;
+connection metadata operations to 120 per user per minute; alert mutations to
+20 per user per 15 minutes. The
 corresponding settings are `AUTH_RATE_LIMIT_MAX`, `QUERY_RATE_LIMIT_MAX`,
 `METADATA_RATE_LIMIT_MAX`, and `ALERT_MUTATION_RATE_LIMIT_MAX`. See the
 [environment variable reference](README.md#environment-variable-reference) to

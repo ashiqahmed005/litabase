@@ -3,7 +3,7 @@ const { ValidationError } = require('../errors/AppError');
 const { runQuery, quoteIdentifier, normalizeColumnType } = require('./queryRunner');
 
 const MAX_PROFILE_COLUMNS = 24;
-const MAX_PROFILE_QUERIES = 25;
+const PROFILE_SAMPLE_SIZE = 1000;
 const MAX_CATEGORY_VALUES = 12;
 const VALUE_QUERY_LIMIT = 25;
 const MAX_VALUE_COLUMNS = 6;
@@ -87,9 +87,29 @@ function classifyColumns(columns) {
   });
 }
 
-async function profileValues(conn, ref, columns) {
-  const valueColumns = [];
-  const lowCardinality = columns
+function compareValues(left, right) {
+  if (typeof left === 'number' && typeof right === 'number') return left - right;
+  if (typeof left === 'boolean' && typeof right === 'boolean') return Number(left) - Number(right);
+  const leftText = String(left);
+  const rightText = String(right);
+  if (leftText === rightText) return 0;
+  return leftText < rightText ? -1 : 1;
+}
+
+function collectSampleValues(values) {
+  const counts = new Map();
+  for (const value of values) {
+    if (value == null) continue;
+    const key = `${typeof value}:${String(value)}`;
+    const entry = counts.get(key);
+    if (entry) entry.count += 1;
+    else counts.set(key, { value, count: 1 });
+  }
+  return counts;
+}
+
+function selectProfileValues(profiled, sampleCounts) {
+  const lowCardinality = profiled
     .map((column, index) => ({ column, index }))
     .filter(({ column }) => ['category', 'boolean'].includes(column.role)
       && Number(column.distinct_count) > 0
@@ -100,19 +120,16 @@ async function profileValues(conn, ref, columns) {
     })
     .slice(0, MAX_VALUE_COLUMNS)
     .map(({ column }) => column);
+  const valueColumns = [];
   for (const column of lowCardinality) {
-    const quoted = quote(conn, column.name);
-    const sql = `SELECT ${quoted} AS "__value", COUNT(*) AS "__count" FROM ${ref} ` +
-      `WHERE ${quoted} IS NOT NULL GROUP BY ${quoted} ` +
-      `ORDER BY COUNT(*) DESC, ${quoted} ASC LIMIT ${VALUE_QUERY_LIMIT}`;
-    const result = await runQuery(conn, sql, { maxRows: VALUE_QUERY_LIMIT, timeoutMs: PROFILE_TIMEOUT_MS });
-    const valueIndex = result.columns.indexOf('__value');
-    const countIndex = result.columns.indexOf('__count');
-    column.values = result.rows.map(row => ({
-      value: row[valueIndex >= 0 ? valueIndex : 0],
-      count: Number(row[countIndex >= 0 ? countIndex : 1] ?? 0),
-    }));
-    valueColumns.push({ name: column.name, role: column.role, values: column.values });
+    const counts = sampleCounts.get(column);
+    const values = counts
+      ? [...counts.values()]
+        .sort((left, right) => right.count - left.count || compareValues(left.value, right.value))
+        .slice(0, VALUE_QUERY_LIMIT)
+      : [];
+    column.values = values;
+    valueColumns.push({ name: column.name, role: column.role, values });
   }
   return valueColumns;
 }
@@ -121,62 +138,67 @@ async function analyzeTable(conn, { schema, table, columns }) {
   const ref = tableReference(conn, schema, table);
   const columnsWithRoles = classifyColumns(columns);
   const profiled = columnsWithRoles.slice(0, MAX_PROFILE_COLUMNS);
-  const dateProbeColumns = new Set(profiled
-    .filter(column => column.role === 'category' && canProbeDateValues(column))
-    .map(column => column.name));
-  const select = ['COUNT(*) AS "__row_count"'];
-  for (const [index, column] of profiled.entries()) {
-    const quoted = quote(conn, column.name);
-    if (column.role === 'date') {
-      select.push(`MIN(${quoted}) AS "min_${index}"`, `MAX(${quoted}) AS "max_${index}"`);
-    } else if (column.role === 'category') {
-      select.push(`COUNT(DISTINCT ${quoted}) AS "distinct_${index}"`);
-      if (dateProbeColumns.has(column.name)) {
-        select.push(`MIN(${quoted}) AS "min_${index}"`, `MAX(${quoted}) AS "max_${index}"`);
-      }
-    } else if (column.role === 'boolean') {
-      select.push(`COUNT(DISTINCT ${quoted}) AS "distinct_${index}"`);
-    }
-  }
-  const profile = await runQuery(conn, `SELECT ${select.join(', ')} FROM ${ref}`, {
-    maxRows: 1,
+  const sampleColumns = profiled.filter(column => ['date', 'category', 'boolean'].includes(column.role));
+  const sampleSelect = sampleColumns.length
+    ? sampleColumns.map(column => quote(conn, column.name)).join(', ')
+    : '1 AS "__sample"';
+  const sample = await runQuery(conn, `SELECT ${sampleSelect} FROM ${ref} LIMIT ${PROFILE_SAMPLE_SIZE + 1}`, {
+    maxRows: PROFILE_SAMPLE_SIZE + 1,
     timeoutMs: PROFILE_TIMEOUT_MS,
   });
-  const profileColumns = profile.columns || [];
-  const profileRow = profile.rows[0] || [];
-  const profileValue = alias => {
-    const index = profileColumns.indexOf(alias);
-    return index >= 0 ? profileRow[index] : undefined;
-  };
-  const rowCount = Number(profileValue('__row_count') ?? 0);
-  for (const [index, column] of profiled.entries()) {
+  const fetchedRows = Array.isArray(sample.rows) ? sample.rows : [];
+  const sampled = fetchedRows.length > PROFILE_SAMPLE_SIZE;
+  const rows = sampled ? fetchedRows.slice(0, PROFILE_SAMPLE_SIZE) : fetchedRows;
+  const rowCount = rows.length;
+  const sampleIndexes = new Map(sampleColumns.map((column, index) => [column, index]));
+  const sampleCounts = new Map();
+
+  for (const column of sampleColumns) {
+    const index = sampleIndexes.get(column);
+    const values = rows.map(row => row[index]);
     if (column.role === 'date') {
-      column.min = toDateString(profileValue(`min_${index}`));
-      column.max = toDateString(profileValue(`max_${index}`));
-    } else if (column.role === 'category') {
-      if (dateProbeColumns.has(column.name)) {
-        const min = toDateString(profileValue(`min_${index}`));
-        const max = toDateString(profileValue(`max_${index}`));
-        if (min && max) {
-          column.role = 'date';
-          column.min = min;
-          column.max = max;
-          continue;
-        }
+      let min = null;
+      let max = null;
+      for (const value of values) {
+        const date = toDateString(value);
+        if (!date) continue;
+        if (!min || date < min) min = date;
+        if (!max || date > max) max = date;
       }
-      column.distinct_count = Number(profileValue(`distinct_${index}`) ?? 0);
+      column.min = min;
+      column.max = max;
+    } else if (column.role === 'category') {
+      const counts = collectSampleValues(values);
+      const nonNullValues = [...counts.values()].map(entry => entry.value);
+      const dateValues = canProbeDateValues(column) && nonNullValues.length > 0
+        ? nonNullValues.map(value => toDateString(value))
+        : [];
+      if (dateValues.length > 0 && dateValues.every(Boolean)) {
+        column.role = 'date';
+        column.min = dateValues.reduce((min, date) => (!min || date < min ? date : min), null);
+        column.max = dateValues.reduce((max, date) => (!max || date > max ? date : max), null);
+        continue;
+      }
+      column.distinct_count = counts.size;
+      sampleCounts.set(column, counts);
     } else if (column.role === 'boolean') {
-      column.distinct_count = Number(profileValue(`distinct_${index}`) ?? 0);
+      const counts = collectSampleValues(values);
+      column.distinct_count = counts.size;
+      sampleCounts.set(column, counts);
     }
   }
+
   const dateColumns = columnsWithRoles.filter(column => column.role === 'date');
   const measureColumns = columnsWithRoles.filter(column => column.role === 'measure');
   const categoryColumns = columnsWithRoles.filter(column => column.role === 'category');
-  const valueColumns = await profileValues(conn, ref, profiled);
+  const valueColumns = selectProfileValues(profiled, sampleCounts);
   const firstDate = dateColumns[0] || null;
   const warnings = [];
   if (rowCount === 0) {
     warnings.push('This table has no rows yet. Suggested cards will stay empty until data is added.');
+  }
+  if (sampled) {
+    warnings.push(`Profiled the first ${PROFILE_SAMPLE_SIZE} rows only; previews still calculate totals from the full authorized input.`);
   }
   if (!dateColumns.length) {
     warnings.push('No date column was found. No trend card was suggested.');
@@ -191,6 +213,8 @@ async function analyzeTable(conn, { schema, table, columns }) {
     schema: schema ?? null,
     table,
     row_count: rowCount,
+    sampled,
+    sample_limit: PROFILE_SAMPLE_SIZE,
     columns: columnsWithRoles,
     date_columns: dateColumns.map(column => column.name),
     measure_columns: measureColumns.map(column => column.name),
