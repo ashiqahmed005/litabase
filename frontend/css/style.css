@@ -411,9 +411,17 @@ tbody tr:hover td { background: var(--accent-soft); color: var(--text); }
 }
 .sample-banner-copy p { color: var(--text-secondary); font-size: 12px; line-height: 1.45; }
 .sample-banner-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.dashboard-toolbar { display: flex; gap: 12px; align-items: center; margin-bottom: 18px; flex-wrap: wrap; }
-.dashboard-filter-input { margin-bottom: 0; max-width: 320px; }
-.dashboard-active-filter { font-size: 12px; color: var(--text-muted); }
+.dashboard-toolbar { display: flex; gap: 10px 12px; align-items: flex-end; margin-bottom: 18px; flex-wrap: wrap; }
+.dashboard-control { display: flex; flex-direction: column; gap: 5px; min-width: 0; flex: 0 1 260px; }
+.dashboard-control--grow { flex: 1 1 420px; }
+.dashboard-control-label { font-size: 11px; font-weight: 650; color: var(--text-muted); letter-spacing: .02em; }
+.dashboard-filter-form { display: flex; gap: 8px; align-items: center; min-width: 0; flex-wrap: wrap; }
+.dashboard-filter-input { margin-bottom: 0; max-width: 320px; flex: 1 1 220px; }
+.dashboard-density-select { align-self: flex-end; }
+.dashboard-active-filter { flex: 1 1 100%; font-size: 12px; color: var(--text); }
+.dashboard-filter-scope,
+.dashboard-status { flex: 1 1 100%; margin: -2px 0 0; }
+.dashboard-status:empty { display: none; }
 
 /* ===== Widgets ===== */
 .widgets-grid {
@@ -474,6 +482,7 @@ body.widget-resizing { user-select: none; cursor: nwse-resize; }
   display: grid; place-items: center; transition: background-color var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out);
 }
 .widget-menu-btn:hover { background: var(--surface-2); border-color: var(--border); color: var(--text); }
+.widget-menu-btn[aria-expanded="true"] { background: var(--surface-2); border-color: var(--accent); color: var(--text); }
 .widget-menu-btn .icon { width: 16px; height: 16px; }
 .widget-menu-pop {
   display: none; position: absolute; right: 0; top: 34px; z-index: 30;
@@ -543,6 +552,7 @@ body.widget-resizing { user-select: none; cursor: nwse-resize; }
 .widget-stat-label { font-size: 11px; color: var(--text-muted); font-weight: 500; }
 .widget-stat-value { font-size: 22px; font-weight: 700; color: var(--text); letter-spacing: -0.5px; font-variant-numeric: tabular-nums; }
 .widget-meta { font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.widget-card-header:focus-within { cursor: default; }
 
 .widget-card[data-size="sm"] .widget-chart-wrap,
 .widget-card[data-size="sm"] .widget-loading { min-height: 210px; }
@@ -578,6 +588,21 @@ body.widget-resizing { user-select: none; cursor: nwse-resize; }
 
 @media (max-width: 760px) {
   #header { padding: 10px 12px; }
+  .dashboard-toolbar { align-items: stretch; }
+  .dashboard-control,
+  .dashboard-control--grow { flex: 1 1 100%; }
+  .dashboard-filter-form { align-items: stretch; }
+  .dashboard-filter-input { max-width: none; width: 100%; flex-basis: 100%; }
+  .dashboard-density-select,
+  label[for="dashboard-density"] { display: none; }
+  .widgets-grid,
+  .widgets-grid[data-density="2"],
+  .widgets-grid[data-density="3"],
+  .widgets-grid[data-density="4"] { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .widgets-grid .widget-card,
+  .widgets-grid[data-density] .widget-card { grid-column: 1 / -1 !important; }
+  .widget-title-text { white-space: normal; overflow-wrap: anywhere; }
+  .widget-meta { white-space: normal; overflow-wrap: anywhere; }
   .header-tagline { display: none; }
   .user-name { display: none; }
   .sidebar {
@@ -755,6 +780,9 @@ dialog::backdrop { background: var(--overlay); }
 .drilldown-row { font-size: 13px; color: var(--text-secondary); font-family: var(--mono); font-size: 12px; }
 .drilldown-row strong { color: var(--text-muted); font-family: var(--font); font-size: 12px; }
 .drilldown-row + .drilldown-row { margin-top: 6px; }
+.drilldown-sql { margin-top: 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
+.drilldown-sql summary { padding: 9px 12px; cursor: pointer; font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+.drilldown-sql pre { margin: 0; padding: 10px 12px; border-top: 1px solid var(--border-subtle); overflow: auto; max-height: 220px; color: var(--text-secondary); font-family: var(--mono); font-size: 11px; line-height: 1.5; white-space: pre; }
 
 .empty-state { text-align: center; padding: 60px 20px; color: var(--text-muted); }
 .empty-state .empty-icon { display: flex; justify-content: center; margin-bottom: 12px; opacity: .5; }

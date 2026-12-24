@@ -130,6 +130,17 @@ describe('addWidget()', () => {
     } }, makeRes())).rejects.toBeInstanceOf(ValidationError);
   });
 
+  it('rejects invalid chart unit and number format settings', async () => {
+    await expect(ctrl.addWidget({ params: { id: 'd1' }, body: {
+      query_id: 'q1', chart_type: 'bar',
+      chart_config: { x_column: 'month', y_column: 'total', unit: 'x'.repeat(17) },
+    } }, makeRes())).rejects.toBeInstanceOf(ValidationError);
+    await expect(ctrl.addWidget({ params: { id: 'd1' }, body: {
+      query_id: 'q1', chart_type: 'line',
+      chart_config: { x_column: 'month', y_column: 'total', number_format: 'scientific' },
+    } }, makeRes())).rejects.toBeInstanceOf(ValidationError);
+  });
+
   it('adds a text card without a saved query and returns 201', async () => {
     const text = { id: 'w-text', chart_type: 'text', query_id: null, chart_config: { content: 'Note' } };
     dashRepo.addWidget.mockResolvedValue(text);

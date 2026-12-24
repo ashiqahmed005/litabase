@@ -50,9 +50,12 @@
         <button type="button" class="btn btn-danger btn-sm" id="sample-remove-btn">Remove sample</button>
       </div>
     </div>
-    <div class="dashboard-toolbar">
-      <input type="search" id="dashboard-widget-filter" class="search-input dashboard-filter-input"
-             placeholder="Filter widgets by title…" aria-label="Filter dashboard widgets" />
+    <div class="dashboard-toolbar" aria-label="Dashboard cards, filters and layout">
+      <div class="dashboard-control">
+        <label for="dashboard-widget-filter" class="dashboard-control-label">Cards</label>
+        <input type="search" id="dashboard-widget-filter" class="search-input dashboard-filter-input"
+               placeholder="Search card titles or content…" aria-label="Search dashboard cards" />
+      </div>
       <label for="dashboard-density" class="sr-only">Widget columns</label>
       <select id="dashboard-density" class="select select-sm dashboard-density-select" aria-label="Widget columns">
         <option value="">Auto layout</option>
@@ -60,12 +63,21 @@
         <option value="3">3 columns</option>
         <option value="4">4 columns</option>
       </select>
-      <label for="dashboard-data-filter" class="sr-only">Dashboard data filter</label>
-      <input type="search" id="dashboard-data-filter" class="search-input dashboard-filter-input"
-             placeholder="Filter data: column=value, …" aria-label="Filter dashboard data" />
-      <button type="button" class="btn btn-secondary btn-sm" id="apply-dashboard-filter-btn">Apply filter</button>
-      <button type="button" class="btn btn-secondary btn-sm" id="clear-dashboard-filter-btn">Clear</button>
+      <div class="dashboard-control dashboard-control--grow">
+        <label for="dashboard-data-filter" class="dashboard-control-label">Data filter</label>
+        <div class="dashboard-filter-form">
+          <input type="search" id="dashboard-data-filter" class="search-input dashboard-filter-input"
+                 placeholder="column=value, …" aria-label="Filter dashboard data"
+                 aria-describedby="dashboard-filter-scope" />
+          <button type="button" class="btn btn-secondary btn-sm" id="apply-dashboard-filter-btn">Apply filter</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="clear-dashboard-filter-btn">Clear</button>
+        </div>
+      </div>
       <div id="dashboard-active-filter" class="dashboard-active-filter hidden" aria-live="polite"></div>
+      <p id="dashboard-filter-scope" class="form-hint dashboard-filter-scope">
+        Applies to query-backed charts, tables and KPIs. Notes stay unchanged; cards missing a filter column say so.
+      </p>
+      <p id="dashboard-status" class="form-hint dashboard-status" role="status" aria-live="polite"></p>
     </div>
     <div id="dashboard-widgets"></div>
   </div>

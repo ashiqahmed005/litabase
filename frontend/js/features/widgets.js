@@ -24,6 +24,8 @@ const widgetFilter$ = signal({ text: '' });
 let _widgetGrid = null;
 let _allWidgets = [];
 let _widgetStateVersion = 0;
+let _refreshCycle = null;
+const _layoutRequests = new Map();
 
 const CHART_TYPE_LABELS = {
   table: 'Table',
@@ -72,6 +74,10 @@ function _widgetFormEl(queries, widget = null) {
     class: 'form-input', id: 'widget-y-label',
     placeholder: 'Uses selected column name',
     value: chartConfig.y_label || '',
+  });
+  const chartUnitInput = h('input', {
+    class: 'form-input', id: 'widget-chart-unit', maxlength: 16,
+    placeholder: 'e.g. USD or %', value: chartConfig.unit || '',
   });
   const numberFormatSelect = h('select', { class: 'select', id: 'widget-number-format' },
     h('option', { value: 'number' }, 'Number'),
@@ -139,9 +145,15 @@ function _widgetFormEl(queries, widget = null) {
           ),
         ),
       ),
-      h('div', { class: 'form-group' },
-        h('label', { for: 'widget-number-format' }, 'Value format'),
-        numberFormatSelect,
+      h('div', { class: 'form-row', id: 'widget-chart-format-settings' },
+        h('div', { class: 'form-group' },
+          h('label', { for: 'widget-chart-unit' }, 'Unit (optional)'),
+          chartUnitInput,
+        ),
+        h('div', { class: 'form-group' },
+          h('label', { for: 'widget-number-format' }, 'Value format'),
+          numberFormatSelect,
+        ),
       ),
     ),
     h('div', { id: 'widget-metric-settings', class: 'hidden' },
@@ -261,6 +273,7 @@ function _drilldownSql(baseSql, xCol, label, dialect = 'postgres', dashboardFilt
 
 async function _openWidgetDrilldown(widget, point, dashboardFilters = []) {
   const query = widget;
+  const canOpenSql = ['admin', 'editor'].includes(Store.getUser()?.role);
 
   const detail = h('div', { class: 'drilldown-detail' },
     h('div', { class: 'drilldown-row' }, h('strong', {}, 'Widget: '), widget.title || widget.query_name || 'Widget'),
@@ -271,10 +284,14 @@ async function _openWidgetDrilldown(widget, point, dashboardFilters = []) {
   const filterSql = _drilldownSql(query.sql_text, point.xCol, point.label, dialect, dashboardFilters);
   const wrap = h('div', { class: 'form' },
     detail,
-    h('p', { class: 'form-hint' }, 'Open this value in the SQL editor as a filtered query.'),
+    h('p', { class: 'form-hint' }, 'Inspect the generated filtered query before opening it in the SQL editor. Opening does not run it.'),
+    filterSql ? h('details', { class: 'drilldown-sql' },
+      h('summary', {}, 'Inspect filtered SQL'),
+      h('pre', {}, filterSql),
+    ) : null,
     h('div', { class: 'modal-footer' },
       h('button', { type: 'button', class: 'btn btn-secondary', 'data-dismiss': 'modal' }, 'Close'),
-      h('button', {
+      canOpenSql ? h('button', {
         type: 'button', class: 'btn btn-primary',
         ...(filterSql ? {} : { disabled: true }),
         onClick: async () => {
@@ -282,7 +299,7 @@ async function _openWidgetDrilldown(widget, point, dashboardFilters = []) {
           Modal.close();
           Events.emit('query:open-sql', { sql: filterSql, connectionId: query.connection_id });
         },
-      }, 'Open in Editor'),
+      }, 'Open in Editor') : null,
     ),
   );
   Modal.open('Widget Drill-down', wrap);
@@ -294,11 +311,13 @@ function _fillFooter(widget, result) {
   const meta = document.getElementById(`widget-meta-${widgetId}`);
   const stat = document.getElementById(`widget-stat-${widgetId}`);
   if (meta) {
-    const when = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const now = new Date();
+    const when = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const ms = result.executionMs != null ? `${result.executionMs}ms · ` : '';
     const capNotice = resultCapNotice(result.truncated);
     const skippedNotice = skippedFilterMessage(result);
-    meta.textContent = `${ms}${when}${capNotice ? ` · ${capNotice}` : ''}${skippedNotice ? ` · ${skippedNotice}` : ''}`;
+    meta.title = `Refreshed ${now.toLocaleString()}`;
+    meta.textContent = `${ms}Updated ${when}${capNotice ? ` · ${capNotice}` : ''}${skippedNotice ? ` · ${skippedNotice}` : ''}`;
   }
   if (!stat) return;
   if (widget.chart_type === 'metric') {
@@ -316,9 +335,69 @@ function _fillFooter(widget, result) {
 const enqueueWidget = createWidgetQueue();
 const latestLoad = new WeakMap();
 
-async function _loadWidgetData(widget, chartsMap) {
+function _announceStatus(message) {
+  const status = document.getElementById('dashboard-status');
+  if (status) status.textContent = message || '';
+}
+
+function _beginRefreshCycle(kind) {
+  const queryIds = widgets$.get()
+    .filter(widget => (widget.chart_type || 'table') !== 'text')
+    .map(widget => widget.id);
+  if (!queryIds.length) {
+    _refreshCycle = null;
+    _announceStatus(kind === 'filter'
+      ? 'No query-backed cards to filter.'
+      : 'No query-backed cards to refresh.');
+    return;
+  }
+  _refreshCycle = {
+    kind,
+    pending: new Set(queryIds),
+    total: queryIds.length,
+    failed: 0,
+    skipped: 0,
+  };
+  const noun = queryIds.length === 1 ? 'card' : 'cards';
+  _announceStatus(kind === 'filter'
+    ? `Applying data filter to ${queryIds.length} ${noun}…`
+    : `Refreshing ${queryIds.length} ${noun}…`);
+}
+
+function _completeRefreshCard(widgetId, outcome) {
+  const cycle = _refreshCycle;
+  if (!cycle || !cycle.pending.has(widgetId)) return;
+  cycle.pending.delete(widgetId);
+  if (outcome === 'failed') cycle.failed += 1;
+  else if (outcome === 'skipped') cycle.skipped += 1;
+  else if (outcome === 'removed') cycle.total -= 1;
+  if (cycle.total <= 0) {
+    _refreshCycle = null;
+    _announceStatus(cycle.kind === 'filter'
+      ? 'No query-backed cards to filter.'
+      : 'No query-backed cards to refresh.');
+    return;
+  }
+  if (cycle.pending.size) return;
+  _refreshCycle = null;
+  const noun = cycle.total === 1 ? 'card' : 'cards';
+  if (cycle.kind === 'filter') {
+    const applied = cycle.total - cycle.failed - cycle.skipped;
+    const parts = [`Data filter applied to ${applied} of ${cycle.total} query ${noun}.`];
+    if (cycle.skipped) parts.push(`${cycle.skipped} did not include every filter column.`);
+    if (cycle.failed) parts.push(`${cycle.failed} could not be refreshed.`);
+    _announceStatus(parts.join(' '));
+    return;
+  }
+  const updated = cycle.total - cycle.failed;
+  _announceStatus(cycle.failed
+    ? `Refreshed ${updated} of ${cycle.total} query ${noun}; ${cycle.failed} failed.`
+    : `Refreshed ${updated} query ${noun}.`);
+}
+
+async function _loadWidgetDataInner(widget, chartsMap) {
   const container = document.getElementById(`widget-content-${widget.id}`);
-  if (!container) return;
+  if (!container) return 'stale';
   const current = {};
   latestLoad.set(container, current);
   const stale = () => !container.isConnected || latestLoad.get(container) !== current;
@@ -350,12 +429,12 @@ async function _loadWidgetData(widget, chartsMap) {
     if (meta) meta.textContent = '';
     if (stat) stat.replaceChildren();
     applyHeight();
-    return;
+    return 'ok';
   }
   try {
     const dashboardFilters = normalizeDashboardFilters(Store.getDashboardFilters());
     const result = await enqueueWidget(() => stale() ? null : QueryService.runSaved(widget.query_id, widget.id, dashboardFilters));
-    if (stale() || !result) return;
+    if (stale() || !result) return 'stale';
     if (cardType === 'table') {
       container.className = 'widget-content widget-table-wrap';
       Charts.renderTable(container, result.columns, result.rows);
@@ -370,6 +449,7 @@ async function _loadWidgetData(widget, chartsMap) {
       const cfg = widget.chart_config || {};
       const xCol = cfg.x_column || result.columns[0];
       const yCol = cfg.y_column || result.columns[1];
+      const canDrillDown = ['admin', 'editor'].includes(Store.getUser()?.role);
       container.replaceChildren(h('div', { class: 'chart-canvas-host' }, canvas));
       try {
         await Charts.renderWidgetChart(
@@ -378,11 +458,12 @@ async function _loadWidgetData(widget, chartsMap) {
           {
             xLabel: cfg.x_label || xCol,
             yLabel: cfg.y_label || yCol,
+            unit: typeof cfg.unit === 'string' ? cfg.unit.trim() : '',
             numberFormat: cfg.number_format === 'compact' ? 'compact' : 'number',
-            ...(Store.getUser()?.role === 'viewer' ? {} : { onClick: (point) => _openWidgetDrilldown(widget, point, dashboardFilters) }),
+            ...(canDrillDown ? { onClick: (point) => _openWidgetDrilldown(widget, point, dashboardFilters) } : {}),
           },
         );
-        if (stale()) return;
+        if (stale()) return 'stale';
         if (typeof Charts.chartDataAlternative === 'function') {
           container.appendChild(Charts.chartDataAlternative(result.columns, result.rows, {
             summary: `View chart data for ${widget.title || 'this widget'}`,
@@ -390,7 +471,7 @@ async function _loadWidgetData(widget, chartsMap) {
           }));
         }
       } catch {
-        if (stale()) return;
+        if (stale()) return 'stale';
         container.className = 'widget-content widget-table-wrap';
         const fallbackHost = h('div', { class: 'widget-chart-fallback' },
           h('p', { class: 'form-hint' }, 'Chart unavailable; showing the data as a table.'),
@@ -402,14 +483,32 @@ async function _loadWidgetData(widget, chartsMap) {
     }
     applyHeight();
     _fillFooter(widget, result);
+    const skipped = result.filterStatus
+      && result.filterStatus.status !== 'applied'
+      && Array.isArray(result.filterStatus.skipped)
+      && result.filterStatus.skipped.length > 0;
+    return skipped ? 'skipped' : 'ok';
   } catch(err) {
-    if (stale()) return;
+    if (stale()) return 'stale';
     const stat = document.getElementById(`widget-stat-${widget.id}`);
     const meta = document.getElementById(`widget-meta-${widget.id}`);
     if (meta) meta.textContent = '';
     if (stat) stat.replaceChildren();
     const { errorStateEl } = await import('../ui/states.js');
     if (!stale()) container.replaceChildren(errorStateEl(err.message));
+    return 'failed';
+  }
+}
+
+async function _loadWidgetData(widget, chartsMap) {
+  let outcome = 'ok';
+  try {
+    outcome = await _loadWidgetDataInner(widget, chartsMap) || 'ok';
+  } catch {
+    outcome = 'failed';
+  } finally {
+    document.getElementById(`widget-content-${widget.id}`)?.removeAttribute('aria-busy');
+    if (outcome !== 'stale') _completeRefreshCard(widget.id, outcome);
   }
 }
 
@@ -425,6 +524,7 @@ function _delete(widgetId) {
         _allWidgets = _allWidgets.filter(w => w.id !== widgetId);
         _widgetGrid?.removeWidget(widgetId);
         widgets$.update(ws => ws.filter(w => w.id !== widgetId));
+        _completeRefreshCard(widgetId, 'removed');
       } catch(err) { Toast.error(err.message); }
     },
   });
@@ -448,6 +548,8 @@ async function _openWidgetModal(widget = null) {
   const chartTypeSelect = formEl.querySelector('#widget-chart-type');
   const colSelectors = formEl.querySelector('#widget-col-selectors');
   const axisLabelSettings = formEl.querySelector('#widget-axis-label-settings');
+  const chartFormatSettings = formEl.querySelector('#widget-chart-format-settings');
+  const chartUnitInput = formEl.querySelector('#widget-chart-unit');
   const metricSettings = formEl.querySelector('#widget-metric-settings');
   const textSettings = formEl.querySelector('#widget-text-settings');
   const xColSelect = formEl.querySelector('#widget-x-col');
@@ -545,6 +647,7 @@ async function _openWidgetModal(widget = null) {
     querySelect.disabled = isText;
     colSelectors.classList.toggle('hidden', !isChart);
     axisLabelSettings.classList.toggle('hidden', !isChart || chartType === 'pie');
+    chartFormatSettings?.classList.toggle('hidden', !isChart);
     metricSettings.classList.toggle('hidden', !isMetric);
     textSettings.classList.toggle('hidden', !isText);
     if (versionPanel) {
@@ -718,6 +821,7 @@ async function _openWidgetModal(widget = null) {
     const config = latestChart.chart_config || {};
     xLabelInput.value = config.x_label || '';
     yLabelInput.value = config.y_label || '';
+    chartUnitInput.value = config.unit || '';
     numberFormatSelect.value = config.number_format === 'compact' ? 'compact' : 'number';
     metricUnitInput.value = config.unit || '';
     metricFormatSelect.value = config.number_format === 'compact' ? 'compact' : 'number';
@@ -854,6 +958,7 @@ async function _openWidgetModal(widget = null) {
         y_column: yColSelect.value,
         x_label: xLabelInput.value.trim(),
         y_label: yLabelInput.value.trim(),
+        ...(chartUnitInput.value.trim() ? { unit: chartUnitInput.value.trim() } : {}),
         number_format: numberFormatSelect.value === 'compact' ? 'compact' : 'number',
       };
     } else if (!queryId) {
@@ -918,6 +1023,9 @@ export const WidgetsFeature = {
 
   reset() {
     _widgetStateVersion += 1;
+    _refreshCycle = null;
+    _layoutRequests.clear();
+    _announceStatus('');
     _widgetGrid?.destroy();
     _widgetGrid = null;
     _allWidgets = [];
@@ -935,7 +1043,8 @@ export const WidgetsFeature = {
     }
   },
 
-  refresh() {
+  refresh({ reason = 'manual' } = {}) {
+    if (reason === 'manual' || reason === 'filter') _beginRefreshCycle(reason);
     const current = widgets$.get();
     widgets$.set([...current]);
   },
@@ -952,7 +1061,7 @@ export const WidgetsFeature = {
   setDashboardFilters(filters) {
     const normalized = normalizeDashboardFilters(filters);
     Store.setDashboardFilters(normalized);
-    this.refresh();
+    this.refresh({ reason: 'filter' });
   },
 
   setDensity(d) {
@@ -960,13 +1069,19 @@ export const WidgetsFeature = {
     else localStorage.removeItem(DENSITY_KEY);
     const select = document.getElementById('dashboard-density');
     if (select) select.value = _getDensity();
-    this.refresh();
+    _refreshCycle = null;
+    this.refresh({ reason: 'layout' });
+    _announceStatus(d ? `Layout set to ${d} columns.` : 'Layout set to auto.');
   },
 
   async _resize(widgetId, patch = {}) {
     const dashboardId = Store.getDashboardId();
     const prev = _allWidgets.find(w => w.id === widgetId);
     if (!prev) return;
+    const request = (_layoutRequests.get(widgetId) || 0) + 1;
+    _layoutRequests.set(widgetId, request);
+    const isCurrent = () => Store.getDashboardId() === dashboardId
+      && _layoutRequests.get(widgetId) === request;
     const prevLayout = { ...(prev.layout || {}) };
     const nextLayout = { ...prevLayout, ...patch };
     if (patch.size) {
@@ -983,12 +1098,16 @@ export const WidgetsFeature = {
     _applyWidgetFilter();
     try {
       await DashboardService.updateWidget(dashboardId, widgetId, { position: nextLayout });
+      if (!isCurrent()) return;
+      _announceStatus('Card layout saved.');
     } catch (err) {
+      if (!isCurrent()) return;
       Toast.error(err.message);
       _allWidgets = _allWidgets.map(w => w.id === widgetId
         ? { ...w, layout: prevLayout, position: { ...(prev.position || {}) } }
         : w);
       _applyWidgetFilter();
+      _announceStatus('Card layout could not be saved; previous layout restored.');
     }
   },
 
@@ -1018,17 +1137,23 @@ export const WidgetsFeature = {
     try {
       await DashboardService.reorderWidgets(dashboardId,
         nextWidgets.map(w => ({ id: w.id, position: w.position })));
+      if (Store.getDashboardId() !== dashboardId || operationVersion !== _widgetStateVersion) return;
+      _announceStatus('Card order saved.');
     } catch (err) {
       if (Store.getDashboardId() !== dashboardId || operationVersion !== _widgetStateVersion) return;
       _allWidgets = previous;
       _applyWidgetFilter();
       Toast.error(err.message);
+      _announceStatus('Card order could not be saved; previous order restored.');
     }
   },
 
   // Called by DashboardFeature when a dashboard is opened.
   render(widgets) {
     _widgetStateVersion += 1;
+    _refreshCycle = null;
+    _layoutRequests.clear();
+    _announceStatus('');
     _allWidgets = Array.isArray(widgets) ? [...widgets].map(w => ({ ...w, layout: { ...(w.position || {}), size: _widgetSize(w) } })) : [];
     _widgetGrid?.destroy();
     _widgetGrid = new WidgetGrid({

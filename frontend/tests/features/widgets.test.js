@@ -85,7 +85,7 @@ const emitSpy = vi.spyOn(Events, 'emit');
 
 describe('WidgetsFeature', () => {
   beforeEach(() => {
-    document.body.innerHTML = '<div id="dashboard-widgets"></div>';
+    document.body.innerHTML = '<div id="dashboard-widgets"></div><p id="dashboard-status"></p>';
     Store.setDashboardId('dashboard-1');
     Store.setUser({ id: 'editor-1', role: 'editor' });
     Store.setDashboardFilters([]);
@@ -123,8 +123,41 @@ describe('WidgetsFeature', () => {
     expect(document.getElementById('widget-meta-widget-1').textContent).toMatch(/^42ms · .+/);
     expect(mocks.renderWidgetChart).toHaveBeenCalledWith(
       expect.any(HTMLCanvasElement), expect.any(Object), 'bar',
-      ['channel', 'rate_pct'], rows, 'channel', 'rate_pct', expect.any(Object),
+      ['channel', 'rate_pct'], rows, 'channel', 'rate_pct', expect.objectContaining({
+        xLabel: 'channel', yLabel: 'rate_pct', unit: '', numberFormat: 'number',
+      }),
     );
+  });
+
+  it('passes a configured chart unit to chart rendering', async () => {
+    WidgetsFeature.render([{
+      ...widget, chart_config: { x_column: 'region', y_column: 'revenue', unit: 'USD' },
+    }]);
+    await vi.waitFor(() => expect(mocks.renderWidgetChart).toHaveBeenCalled());
+    expect(mocks.renderWidgetChart.mock.calls.at(-1).at(-1)).toMatchObject({
+      unit: 'USD',
+    });
+  });
+
+  it('announces refresh and filtered-card results in the dashboard status region', async () => {
+    WidgetsFeature.render([widget]);
+    await vi.waitFor(() => expect(mocks.runSaved).toHaveBeenCalled());
+    const status = () => document.getElementById('dashboard-status').textContent;
+
+    WidgetsFeature.refresh({ reason: 'manual' });
+    expect(status()).toBe('Refreshing 1 card…');
+    await mocks.gridProps.onLoadData(widget, new Map());
+    expect(status()).toBe('Refreshed 1 query card.');
+
+    mocks.runSaved.mockResolvedValueOnce({
+      columns: ['region', 'revenue'], rows: [['001', 10]], rowCount: 1,
+      filterStatus: { status: 'partial', skipped: [{ column: 'year', reason: 'missing_column' }] },
+    });
+    WidgetsFeature.setDashboardFilters([{ column: 'year', op: 'eq', values: [2025] }]);
+    expect(status()).toBe('Applying data filter to 1 card…');
+    await mocks.gridProps.onLoadData(widget, new Map());
+    expect(status()).toContain('Data filter applied to 0 of 1 query card.');
+    expect(status()).toContain('1 did not include every filter column.');
   });
 
   it('reports zero rows for an empty line chart', async () => {
@@ -167,6 +200,8 @@ describe('WidgetsFeature', () => {
     const [title, content] = Modal.open.mock.calls.at(-1);
     expect(title).toBe('Widget Drill-down');
     expect(content.textContent).toContain('region = 001');
+    expect(content.querySelector('details.drilldown-sql summary').textContent).toBe('Inspect filtered SQL');
+    expect(content.querySelector('details.drilldown-sql pre').textContent).toContain('LIMIT 200;');
     [...content.querySelectorAll('button')].find(button => button.textContent.trim() === 'Open in Editor').click();
     await new Promise(resolve => requestAnimationFrame(resolve));
 
@@ -237,10 +272,12 @@ describe('WidgetsFeature', () => {
     await mocks.gridProps.onEdit(widget);
     const [, content] = Modal.open.mock.calls.at(-1);
     expect(content.querySelector('#widget-x-label').value).toBe('');
+    expect(content.querySelector('#widget-chart-unit').value).toBe('');
     expect(content.querySelector('#widget-number-format').value).toBe('number');
 
     content.querySelector('#widget-x-label').value = 'Sales region';
     content.querySelector('#widget-y-label').value = 'Gross revenue';
+    content.querySelector('#widget-chart-unit').value = 'USD';
     content.querySelector('#widget-number-format').value = 'compact';
     content.querySelector('#widget-save-btn').click();
 
@@ -248,7 +285,7 @@ describe('WidgetsFeature', () => {
       'dashboard-1', 'widget-1', expect.objectContaining({
         chart_config: expect.objectContaining({
           x_column: 'region', y_column: 'revenue', x_label: 'Sales region',
-          y_label: 'Gross revenue', number_format: 'compact',
+          y_label: 'Gross revenue', unit: 'USD', number_format: 'compact',
         }),
       }),
     ));
@@ -468,10 +505,13 @@ describe('WidgetsFeature', () => {
       position: expect.objectContaining({ size: 'md', cols: 8, h: 320 }),
     });
     expect(mocks.gridProps.widgets$.get()[0].layout).toMatchObject({ cols: 8, h: 320 });
+    expect(document.getElementById('dashboard-status').textContent).toBe('Card layout saved.');
 
     mocks.updateWidget.mockRejectedValue(new Error('resize failed'));
     await WidgetsFeature._resize('widget-1', { cols: 4 });
     expect(mocks.gridProps.widgets$.get()[0].layout).toMatchObject({ cols: 8, h: 320 });
+    expect(document.getElementById('dashboard-status').textContent)
+      .toBe('Card layout could not be saved; previous layout restored.');
   });
 
   it('reorders visible cards atomically and rolls back on failure', async () => {
@@ -489,10 +529,13 @@ describe('WidgetsFeature', () => {
       { id: 'w-b', position: expect.objectContaining({ order: 2 }) },
     ]);
     expect(mocks.gridProps.widgets$.get().map(w => w.id)).toEqual(['w-c', 'w-a', 'w-b']);
+    expect(document.getElementById('dashboard-status').textContent).toBe('Card order saved.');
 
     mocks.reorderWidgets.mockRejectedValue(new Error('reorder failed'));
     await WidgetsFeature._reorder('w-c', 2);
     expect(mocks.gridProps.widgets$.get().map(w => w.id)).toEqual(['w-c', 'w-a', 'w-b']);
+    expect(document.getElementById('dashboard-status').textContent)
+      .toBe('Card order could not be saved; previous order restored.');
   });
 
   it('does not restore a late reorder failure into a different dashboard', async () => {
@@ -608,7 +651,7 @@ describe('WidgetsFeature', () => {
       title: 'Latest revenue', chart_type: 'line', query_id: 'query-1',
       chart_config: {
         x_column: 'region', y_column: 'revenue', x_label: 'Region',
-        y_label: 'Revenue', number_format: 'compact',
+        y_label: 'Revenue', unit: 'USD', number_format: 'compact',
       },
     }] });
     WidgetsFeature.render([pinned]);
@@ -624,6 +667,7 @@ describe('WidgetsFeature', () => {
     await vi.waitFor(() => expect(content.querySelector('#widget-y-col').value).toBe('revenue'));
     expect(content.querySelector('#widget-chart-type').value).toBe('line');
     expect(content.querySelector('#widget-y-label').value).toBe('Revenue');
+    expect(content.querySelector('#widget-chart-unit').value).toBe('USD');
     expect(content.querySelector('#widget-number-format').value).toBe('compact');
     await vi.waitFor(() => expect(content.querySelector('#widget-chart-version-panel').textContent)
       .toContain('Save the widget, then save a page version'));
@@ -636,7 +680,7 @@ describe('WidgetsFeature', () => {
         query_id: 'query-1',
         chart_config: {
           x_column: 'region', y_column: 'revenue', x_label: 'Region',
-          y_label: 'Revenue', number_format: 'compact',
+          y_label: 'Revenue', unit: 'USD', number_format: 'compact',
         },
       },
     ));
