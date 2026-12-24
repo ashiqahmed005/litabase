@@ -47,6 +47,15 @@ describe('Modal.open()', () => {
     expect(document.getElementById('modal').showModal).toHaveBeenCalledOnce();
   });
 
+  it('applies the wide dialog class only when requested', () => {
+    Modal.open('Regular', document.createElement('div'));
+    expect(document.getElementById('modal').classList.contains('modal-wide')).toBe(false);
+    Modal.open('Wide', document.createElement('div'), { wide: true });
+    expect(document.getElementById('modal').classList.contains('modal-wide')).toBe(true);
+    Modal.open('Regular again', document.createElement('div'));
+    expect(document.getElementById('modal').classList.contains('modal-wide')).toBe(false);
+  });
+
   it('auto-wires [data-dismiss="modal"] buttons to close the modal', () => {
     const content = document.createElement('div');
     const btn = document.createElement('button');

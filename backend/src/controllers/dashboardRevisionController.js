@@ -5,6 +5,10 @@ async function list(req, res) {
   res.json(await revisionRepo.listRevisions(req.params.id, req.user));
 }
 
+async function charts(req, res) {
+  res.json(await revisionRepo.listReusableCharts(req.params.id, req.user));
+}
+
 async function preview(req, res) {
   res.json(await revisionRepo.previewRevision(req.params.id, req.params.revisionId, req.user));
 }
@@ -27,4 +31,4 @@ async function restore(req, res) {
   res.json(restored);
 }
 
-module.exports = { list, preview, save, restore };
+module.exports = { list, charts, preview, save, restore };

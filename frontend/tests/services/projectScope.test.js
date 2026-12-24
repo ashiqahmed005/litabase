@@ -152,4 +152,23 @@ describe('project-scoped frontend services', () => {
       table: 'orders', card: { kind: 'metric' },
     });
   });
+
+  it('uses dashboard chart and revision endpoints for version history and reuse', () => {
+    DashboardService.listCharts('dash-1');
+    DashboardService.listRevisions('dash-1');
+    DashboardService.getRevision('dash-1', 'rev-2');
+    DashboardService.saveRevision('dash-1', { expected_draft_version: 3, note: 'Q4' });
+    DashboardService.restoreRevision('dash-1', 'rev-2', { expected_draft_version: 4 });
+
+    expect(http.get).toHaveBeenCalledWith('/dashboards/dash-1/charts');
+    expect(http.get).toHaveBeenCalledWith('/dashboards/dash-1/revisions');
+    expect(http.get).toHaveBeenCalledWith('/dashboards/dash-1/revisions/rev-2');
+    expect(http.post).toHaveBeenCalledWith('/dashboards/dash-1/revisions', {
+      expected_draft_version: 3, note: 'Q4',
+    });
+    expect(http.post).toHaveBeenCalledWith('/dashboards/dash-1/revisions/rev-2/restore', {
+      expected_draft_version: 4,
+    });
+  });
+
 });

@@ -536,6 +536,64 @@ describe('restoreRevision()', () => {
   });
 });
 
+describe('listReusableCharts()', () => {
+  const chartRows = [
+    {
+      chart_id: 'ch2', chart_revision_id: 'cr2', chart_revision: '2', title: 'Orders',
+      chart_type: 'line', chart_config: { x_column: 'day' }, query_id: 'q2',
+      query_revision_id: 'qr2', connection_id: 'c1', created_at: 't2',
+    },
+    {
+      chart_id: 'ch1', chart_revision_id: 'cr1', chart_revision: '1', title: 'Revenue',
+      chart_type: 'bar', chart_config: { x_column: 'region' }, query_id: 'q1',
+      query_revision_id: 'qr1', connection_id: 'c1', created_at: 't1',
+    },
+  ];
+
+  function makeListClient(rows = chartRows, connections = []) {
+    return makeClient([
+      ...TX,
+      [/FROM dashboards WHERE id=\$1$/, { rows: [legacyDashboard] }],
+      [/SELECT DISTINCT ON \(cr\.chart_id\)/, { rows }],
+      [/AS candidate\(cid\) WHERE NOT EXISTS/, { rows: connections }],
+    ]);
+  }
+
+  it('returns the latest accessible chart version per chart without source metadata', async () => {
+    const client = makeListClient();
+    const result = await repo.listReusableCharts('d1', user);
+
+    expect(result).toEqual({
+      dashboard_id: 'd1',
+      charts: [
+        expect.objectContaining({
+          chart_id: 'ch2', chart_revision_id: 'cr2', chart_revision: 2,
+          title: 'Orders', query_revision_id: 'qr2',
+        }),
+        expect.objectContaining({
+          chart_id: 'ch1', chart_revision_id: 'cr1', chart_revision: 1,
+          title: 'Revenue', query_revision_id: 'qr1',
+        }),
+      ],
+    });
+    expect(result.charts[0]).not.toHaveProperty('connection_id');
+    const chartSql = client.query.mock.calls.find(([sql]) => sql.includes('DISTINCT ON'))[0];
+    expect(chartSql).toContain('cr.chart_type <> \'text\'');
+    expect(chartSql).not.toMatch(/sql_text|password/);
+  });
+
+  it('denies chart discovery for viewers and when source access is revoked', async () => {
+    const viewerClient = makeListClient();
+    await expect(repo.listReusableCharts('d1', { id: 'v1', role: 'viewer' }))
+      .rejects.toBeInstanceOf(ForbiddenError);
+    expect(viewerClient.query.mock.calls.some(([sql]) => sql === 'ROLLBACK')).toBe(true);
+
+    const deniedClient = makeListClient(chartRows, [{ forbidden: 1 }]);
+    await expect(repo.listReusableCharts('d1', user)).rejects.toBeInstanceOf(ForbiddenError);
+    expect(deniedClient.query.mock.calls.some(([sql]) => sql === 'ROLLBACK')).toBe(true);
+  });
+});
+
 describe('resolveChartRevisionForWidget()', () => {
   const chartRow = {
     chart_revision_id: 'cr1', chart_id: 'ch1', chart_revision: 1,

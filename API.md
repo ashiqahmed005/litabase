@@ -349,6 +349,7 @@ alongside affected cards because the card result is not narrowed by them.
 | PUT | `/api/dashboards/:id` | Admin/Editor | Update a dashboard you own if it has no dashboard/delivery grants or schedules (admins can manage any) |
 | DELETE | `/api/dashboards/:id` | Admin/Editor | Delete a dashboard you own if it has no dashboard/delivery grants or schedules (admins can manage any) |
 | POST | `/api/dashboards/:id/widgets` | Admin/Editor | Add a widget to an editable dashboard (admins can manage any) |
+| GET | `/api/dashboards/:id/charts` | Admin/Editor | List the latest accessible chart version per chart in the dashboard project for reuse; omits SQL, credentials, and connection metadata |
 | PUT | `/api/dashboards/:id/widgets/order` | Admin/Editor | Atomically replace widget positions for the full ordered widget list |
 | PUT | `/api/dashboards/:id/widgets/:widgetId` | Admin/Editor | Update a widget on an editable dashboard (admins can manage any) |
 | DELETE | `/api/dashboards/:id/widgets/:widgetId` | Admin/Editor | Remove a widget from an editable dashboard (admins can manage any) |
@@ -388,7 +389,7 @@ authoring roles; viewer and embed payloads omit both plus unpublished
 changes advance `draft_version`. Add a widget from an exact reusable chart
 version with `{"chart_revision_id":"<uuid>","position":{...}}` instead of
 mutable `query_id`/`title`/`chart_type`/`chart_config`; the chart must belong
-to the dashboard project and its source must remain accessible.
+to the dashboard project and its source must remain accessible. `GET /api/dashboards/:id/charts` lists one latest accessible chart revision per chart identity in that project so editors can place an existing chart version without rebuilding it; it excludes text cards and returns no SQL, credentials, or connection metadata.
 
 Page revisions are append-only. `POST /api/dashboards/:id/revisions` requires
 the current `draft_version` and writes one page snapshot plus one placement per

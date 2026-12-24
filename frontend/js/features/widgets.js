@@ -25,6 +25,16 @@ let _widgetGrid = null;
 let _allWidgets = [];
 let _widgetStateVersion = 0;
 
+const CHART_TYPE_LABELS = {
+  table: 'Table',
+  bar: 'Bar chart',
+  line: 'Line chart',
+  pie: 'Pie chart',
+  scatter: 'Scatter plot',
+  metric: 'KPI card',
+  text: 'Text card',
+};
+
 // ── Form factory ──────────────────────────────────────────────────────────────
 function _widgetFormEl(queries, widget = null) {
   const querySelect = h('select', { class: 'select', id: 'widget-query-id' });
@@ -96,7 +106,7 @@ function _widgetFormEl(queries, widget = null) {
     }, 'No saved queries yet. Create one from the SQL editor to use charts or KPI cards.'),
   );
 
-  return h('div', { class: 'form' },
+  const editableFields = h('div', { class: 'widget-editor-fields', id: 'widget-editor-fields' },
     queryGroup,
     h('div', { class: 'form-group' },
       h('label', { for: 'widget-title' }, 'Widget Title'),
@@ -158,6 +168,38 @@ function _widgetFormEl(queries, widget = null) {
         h('p', { class: 'form-hint' }, `Up to ${MAX_TEXT_LENGTH.toLocaleString()} characters. Line breaks are preserved.`),
       ),
     ),
+  );
+
+  const sourceGroup = widget ? null : h('div', { class: 'form-group', id: 'widget-source-group' },
+    h('label', { for: 'widget-source' }, 'Card source'),
+    h('select', { class: 'select', id: 'widget-source' },
+      h('option', { value: 'new' }, 'Create a new chart or card'),
+      h('option', { value: 'existing' }, 'Reuse an existing chart version'),
+    ),
+    h('p', { class: 'form-hint' }, 'Create a new card, or place a chart already saved in this project.'),
+  );
+
+  const reuseGroup = widget ? null : h('div', { class: 'form-group hidden', id: 'widget-reuse-group' },
+    h('label', { for: 'widget-reuse-select' }, 'Existing chart'),
+    h('select', { class: 'select', id: 'widget-reuse-select' }),
+    h('p', { class: 'form-hint' }, 'Places a copy pinned to this saved chart version. Other pages keep their own pinned versions.'),
+    h('div', { id: 'widget-reuse-preview', class: 'widget-reuse-preview hidden' }),
+    h('p', { id: 'widget-reuse-status', class: 'form-hint', role: 'status', 'aria-live': 'polite' }),
+    h('div', { id: 'widget-reuse-error', class: 'widget-reuse-error hidden', role: 'alert' }),
+    h('button', {
+      type: 'button', class: 'btn btn-secondary btn-sm hidden', id: 'widget-reuse-retry',
+    }, 'Retry'),
+  );
+
+  const versionPanel = widget
+    ? h('div', { id: 'widget-chart-version-panel', class: 'widget-chart-version hidden' })
+    : null;
+
+  return h('div', { class: 'form' },
+    sourceGroup,
+    reuseGroup,
+    versionPanel,
+    editableFields,
     h('div', { class: 'modal-footer' },
       h('button', { type: 'button', class: 'btn btn-secondary', 'data-dismiss': 'modal' }, 'Cancel'),
       h('button', { type: 'button', class: 'btn btn-primary', id: 'widget-save-btn' }, widget ? 'Save Changes' : 'Add Widget'),
@@ -397,30 +439,48 @@ async function _openWidgetModal(widget = null) {
   const dashboardId = Store.getDashboardId();
   const isEdit = Boolean(widget);
   const original = widget ? { ...widget, chart_config: { ...(widget.chart_config || {}) } } : null;
+  const formEl = _widgetFormEl(queries, widget);
 
-  Modal.open(isEdit ? 'Edit Widget' : 'Add Widget', _widgetFormEl(queries, widget));
+  Modal.open(isEdit ? 'Edit Widget' : 'Add Widget', formEl);
 
-  const queryGroup = document.getElementById('widget-query-group');
-  const querySelect = document.getElementById('widget-query-id');
-  const chartTypeSelect = document.getElementById('widget-chart-type');
-  const colSelectors = document.getElementById('widget-col-selectors');
-  const axisLabelSettings = document.getElementById('widget-axis-label-settings');
-  const metricSettings = document.getElementById('widget-metric-settings');
-  const textSettings = document.getElementById('widget-text-settings');
-  const xColSelect = document.getElementById('widget-x-col');
-  const yColSelect = document.getElementById('widget-y-col');
-  const xLabelInput = document.getElementById('widget-x-label');
-  const yLabelInput = document.getElementById('widget-y-label');
-  const numberFormatSelect = document.getElementById('widget-number-format');
-  const metricColumnSelect = document.getElementById('widget-metric-col');
-  const metricUnitInput = document.getElementById('widget-metric-unit');
-  const metricFormatSelect = document.getElementById('widget-metric-number-format');
-  const textContentInput = document.getElementById('widget-text-content');
+  const queryGroup = formEl.querySelector('#widget-query-group');
+  const querySelect = formEl.querySelector('#widget-query-id');
+  const chartTypeSelect = formEl.querySelector('#widget-chart-type');
+  const colSelectors = formEl.querySelector('#widget-col-selectors');
+  const axisLabelSettings = formEl.querySelector('#widget-axis-label-settings');
+  const metricSettings = formEl.querySelector('#widget-metric-settings');
+  const textSettings = formEl.querySelector('#widget-text-settings');
+  const xColSelect = formEl.querySelector('#widget-x-col');
+  const yColSelect = formEl.querySelector('#widget-y-col');
+  const xLabelInput = formEl.querySelector('#widget-x-label');
+  const yLabelInput = formEl.querySelector('#widget-y-label');
+  const numberFormatSelect = formEl.querySelector('#widget-number-format');
+  const metricColumnSelect = formEl.querySelector('#widget-metric-col');
+  const metricUnitInput = formEl.querySelector('#widget-metric-unit');
+  const metricFormatSelect = formEl.querySelector('#widget-metric-number-format');
+  const textContentInput = formEl.querySelector('#widget-text-content');
+  const titleInput = formEl.querySelector('#widget-title');
+  const saveButton = formEl.querySelector('#widget-save-btn');
+  const editableFields = formEl.querySelector('#widget-editor-fields');
+  const sourceSelect = formEl.querySelector('#widget-source');
+  const reuseGroup = formEl.querySelector('#widget-reuse-group');
+  const reuseSelect = formEl.querySelector('#widget-reuse-select');
+  const reusePreview = formEl.querySelector('#widget-reuse-preview');
+  const reuseStatus = formEl.querySelector('#widget-reuse-status');
+  const reuseError = formEl.querySelector('#widget-reuse-error');
+  const reuseRetry = formEl.querySelector('#widget-reuse-retry');
+  const versionPanel = formEl.querySelector('#widget-chart-version-panel');
   let columnsRequest = 0;
   let columnsLoading = false;
   let columnsError = '';
   let loadedQueryId = '';
   let loadedColumns = [];
+  let latestPreferredConfig = null;
+  let latestChart = null;
+  let reusableCharts = null;
+  let reuseLoadState = 'idle';
+  let reuseLoadError = '';
+  let reuseRequest = 0;
 
   function _resetColumns() {
     loadedQueryId = '';
@@ -487,17 +547,29 @@ async function _openWidgetModal(widget = null) {
     axisLabelSettings.classList.toggle('hidden', !isChart || chartType === 'pie');
     metricSettings.classList.toggle('hidden', !isMetric);
     textSettings.classList.toggle('hidden', !isText);
+    if (versionPanel) {
+      const chartBacked = Boolean(widget?.chart_id) && widget.chart_type !== 'text';
+      versionPanel.classList.toggle('hidden', !chartBacked || isText);
+    }
 
+    const preferredConfig = latestPreferredConfig;
+    latestPreferredConfig = null;
     if ((isChart || isMetric) && querySelect.value) {
       const sameQuery = String(original?.query_id || '') === querySelect.value;
       const preferredX = isChart
-        ? (sameQuery ? original?.chart_config?.x_column : xColSelect.value)
+        ? (preferredConfig
+          ? (preferredConfig.x_column || '')
+          : (sameQuery ? original?.chart_config?.x_column : xColSelect.value))
         : undefined;
       let preferredY;
       if (isMetric) {
-        preferredY = sameQuery ? (original?.chart_config?.y_column || '') : '';
+        preferredY = preferredConfig
+          ? (preferredConfig.y_column || '')
+          : (sameQuery ? (original?.chart_config?.y_column || '') : '');
       } else {
-        preferredY = sameQuery ? original?.chart_config?.y_column : yColSelect.value;
+        preferredY = preferredConfig
+          ? (preferredConfig.y_column || '')
+          : (sameQuery ? original?.chart_config?.y_column : yColSelect.value);
       }
       await _loadColumns(preferredX, preferredY);
     }
@@ -507,11 +579,242 @@ async function _openWidgetModal(widget = null) {
     return !columnsLoading && loadedQueryId === queryId && loadedColumns.length > 0;
   }
 
+  function _isExistingSource() {
+    return !isEdit && sourceSelect?.value === 'existing';
+  }
+
+  function _chartOptionLabel(chart) {
+    const typeLabel = CHART_TYPE_LABELS[chart.chart_type] || chart.chart_type;
+    return `${chart.title || 'Untitled chart'} · ${typeLabel} · v${chart.chart_revision}`;
+  }
+
+  function _renderReusePreview() {
+    if (!reusePreview) return;
+    const chart = (reusableCharts || [])
+      .find(item => item.chart_revision_id === reuseSelect.value);
+    if (!chart) {
+      reusePreview.replaceChildren();
+      reusePreview.classList.add('hidden');
+      return;
+    }
+    const queryName = queries.find(query => query.id === chart.query_id)?.name || '';
+    reusePreview.replaceChildren(
+      h('div', { class: 'widget-reuse-preview-head' },
+        h('strong', { class: 'widget-reuse-preview-title' }, chart.title || 'Untitled chart'),
+        h('span', { class: 'badge badge-info' },
+          CHART_TYPE_LABELS[chart.chart_type] || chart.chart_type),
+      ),
+      h('p', { class: 'form-hint' },
+        `Chart version ${chart.chart_revision}${queryName ? ` · ${queryName}` : ''}`),
+    );
+    reusePreview.classList.remove('hidden');
+  }
+
+  function _updateSaveAvailability() {
+    if (!saveButton) return;
+    if (!_isExistingSource()) {
+      if (!saveButton.dataset.busy) saveButton.disabled = false;
+      return;
+    }
+    const hasChart = reuseLoadState === 'ready'
+      && Boolean((reusableCharts || [])
+        .find(item => item.chart_revision_id === reuseSelect.value));
+    saveButton.disabled = !hasChart;
+  }
+
+  function _renderReuseUi() {
+    if (!reuseGroup) return;
+    reuseError.replaceChildren();
+    reuseError.classList.add('hidden');
+    reuseRetry.classList.add('hidden');
+    reuseSelect.disabled = reuseLoadState !== 'ready' || !(reusableCharts?.length);
+    if (reuseLoadState === 'idle' || reuseLoadState === 'loading') {
+      reuseStatus.textContent = 'Loading reusable charts…';
+      reuseSelect.replaceChildren(h('option', { value: '' }, 'Loading charts…'));
+      reusePreview.replaceChildren();
+      reusePreview.classList.add('hidden');
+    } else if (reuseLoadState === 'error') {
+      reuseStatus.textContent = '';
+      reuseError.textContent = `Could not load reusable charts. ${reuseLoadError}`.trim();
+      reuseError.classList.remove('hidden');
+      reuseRetry.classList.remove('hidden');
+      reuseSelect.replaceChildren(h('option', { value: '' }, 'Charts unavailable'));
+      reusePreview.replaceChildren();
+      reusePreview.classList.add('hidden');
+    } else if (!reusableCharts?.length) {
+      reuseStatus.textContent = 'No reusable charts in this project yet. Save a page version with a chart first, or create a new card.';
+      reuseSelect.replaceChildren(h('option', { value: '' }, 'No charts available'));
+      reusePreview.replaceChildren();
+      reusePreview.classList.add('hidden');
+    } else {
+      reuseStatus.textContent = '';
+      _renderReusePreview();
+    }
+    _updateSaveAvailability();
+  }
+
+  async function _loadReusableCharts() {
+    const request = ++reuseRequest;
+    const requestScope = Store.getActiveProjectId();
+    reuseLoadState = 'loading';
+    reuseLoadError = '';
+    _renderReuseUi();
+    try {
+      const data = await DashboardService.listCharts(dashboardId);
+      if (request !== reuseRequest || !Modal.owns(formEl)) return;
+      if (requestScope !== Store.getActiveProjectId()
+        || dashboardId !== Store.getDashboardId()) return;
+      reusableCharts = Array.isArray(data?.charts) ? data.charts : [];
+      reuseLoadState = 'ready';
+      populateSelect(reuseSelect, reusableCharts, chart => chart.chart_revision_id, _chartOptionLabel);
+      _renderReuseUi();
+    } catch (error) {
+      if (request !== reuseRequest || !Modal.owns(formEl)) return;
+      reusableCharts = null;
+      reuseLoadState = 'error';
+      reuseLoadError = error?.message || '';
+      _renderReuseUi();
+    }
+  }
+
+  function _syncSource() {
+    if (!sourceSelect || isEdit) return;
+    const existing = _isExistingSource();
+    reuseGroup.classList.toggle('hidden', !existing);
+    editableFields.classList.toggle('hidden', existing);
+    saveButton.textContent = existing ? 'Add Chart' : 'Add Widget';
+    if (existing) {
+      if (reuseLoadState === 'idle') _loadReusableCharts();
+      else _renderReuseUi();
+      return;
+    }
+    _updateSaveAvailability();
+  }
+
+  function _renderLatestVersionButton(chart) {
+    versionPanel.replaceChildren(
+      h('div', { class: 'widget-chart-version-copy' },
+        h('p', { class: 'form-hint' },
+          `Latest saved chart version is v${chart.chart_revision}. This card is pinned to an earlier version.`),
+        h('p', { class: 'form-hint' },
+          'Loading the latest version replaces these fields. Other pages stay on their pinned versions.'),
+      ),
+      h('button', {
+        type: 'button', class: 'btn btn-secondary btn-sm', id: 'widget-use-latest-chart',
+        onClick: () => _applyLatestChart(),
+      }, `Load latest version (v${chart.chart_revision})`),
+    );
+  }
+
+  async function _applyLatestChart() {
+    if (!latestChart || !Modal.owns(formEl)) return;
+    const queryId = String(latestChart.query_id || '');
+    if (queryId && ![...querySelect.options].some(option => option.value === queryId)) {
+      return Toast.error('The latest chart query is unavailable in this project.');
+    }
+    titleInput.value = latestChart.title || '';
+    chartTypeSelect.value = latestChart.chart_type || 'table';
+    if (queryId) querySelect.value = queryId;
+    const config = latestChart.chart_config || {};
+    xLabelInput.value = config.x_label || '';
+    yLabelInput.value = config.y_label || '';
+    numberFormatSelect.value = config.number_format === 'compact' ? 'compact' : 'number';
+    metricUnitInput.value = config.unit || '';
+    metricFormatSelect.value = config.number_format === 'compact' ? 'compact' : 'number';
+    textContentInput.value = config.content || '';
+    latestPreferredConfig = config;
+    await _syncColumnSelectors();
+    if (!Modal.owns(formEl)) return;
+    versionPanel.replaceChildren(h('p', { class: 'form-hint' },
+      `Latest chart version v${latestChart.chart_revision} is loaded above. Save the widget, then save a page version to record it on this page.`));
+  }
+
+  async function _loadLatestChartVersion() {
+    if (!versionPanel || !widget?.chart_id || widget.chart_type === 'text') return;
+    versionPanel.replaceChildren(h('p', { class: 'form-hint' }, 'Checking for newer chart versions…'));
+    const requestScope = Store.getActiveProjectId();
+    try {
+      const data = await DashboardService.listCharts(dashboardId);
+      if (!Modal.owns(formEl) || requestScope !== Store.getActiveProjectId()
+        || dashboardId !== Store.getDashboardId()) return;
+      const chart = (Array.isArray(data?.charts) ? data.charts : [])
+        .find(item => item.chart_id === widget.chart_id);
+      latestChart = chart || null;
+      if (!chart) {
+        versionPanel.replaceChildren(h('p', { class: 'form-hint' },
+          'No saved chart version is available for this card.'));
+        return;
+      }
+      if (chart.chart_revision_id === widget.chart_revision_id) {
+        versionPanel.replaceChildren(h('p', { class: 'form-hint' },
+          `Pinned to the latest chart version (v${chart.chart_revision}).`));
+        return;
+      }
+      _renderLatestVersionButton(chart);
+    } catch {
+      if (!Modal.owns(formEl)) return;
+      versionPanel.replaceChildren(
+        h('p', { class: 'form-hint' }, 'Could not check for newer chart versions.'),
+        h('button', {
+          type: 'button', class: 'btn btn-secondary btn-sm',
+          onClick: () => _loadLatestChartVersion(),
+        }, 'Retry'),
+      );
+    }
+  }
+
+  sourceSelect?.addEventListener('change', _syncSource);
+  reuseSelect?.addEventListener('change', () => {
+    _renderReusePreview();
+    _updateSaveAvailability();
+  });
+  reuseRetry?.addEventListener('click', () => _loadReusableCharts());
   querySelect.addEventListener('change', _syncColumnSelectors);
   chartTypeSelect.addEventListener('change', _syncColumnSelectors);
+  if (versionPanel && widget?.chart_id && widget.chart_type !== 'text') {
+    versionPanel.replaceChildren(h('p', { class: 'form-hint' }, 'Checking for newer chart versions…'));
+  }
+  _syncSource();
   await _syncColumnSelectors();
+  if (versionPanel && widget?.chart_id && widget.chart_type !== 'text') {
+    _loadLatestChartVersion();
+  }
 
-  document.getElementById('widget-save-btn').addEventListener('click', async () => {
+  async function _reloadWidgetsAfterModalSave() {
+    Modal.close();
+    const dash = await DashboardService.get(dashboardId);
+    _allWidgets = (dash.widgets || []).map(w => ({
+      ...w, layout: { ...(w.position || {}), size: _widgetSize(w) },
+    }));
+    widgets$.set(dash.widgets); // signal triggers WidgetGrid update
+  }
+
+  saveButton.addEventListener('click', async () => {
+    if (_isExistingSource()) {
+      const chart = reuseLoadState === 'ready'
+        ? (reusableCharts || []).find(item => item.chart_revision_id === reuseSelect.value)
+        : null;
+      if (!chart) return Toast.error('Select an existing chart');
+      saveButton.disabled = true;
+      try {
+        await DashboardService.addWidget(dashboardId, {
+          chart_revision_id: chart.chart_revision_id,
+          position: { order: _allWidgets.length },
+        });
+        Toast.success('Chart added!');
+        await _reloadWidgetsAfterModalSave();
+      } catch (error) {
+        Toast.error(error.message);
+      } finally {
+        if (Modal.owns(formEl)) {
+          saveButton.dataset.busy = '';
+          saveButton.disabled = false;
+          _updateSaveAvailability();
+        }
+      }
+      return;
+    }
+
     const chartType = chartTypeSelect.value;
     const queryId = querySelect.value;
     let chartConfig = {};
@@ -558,12 +861,13 @@ async function _openWidgetModal(widget = null) {
     }
 
     const payload = {
-      title: document.getElementById('widget-title').value.trim() || null,
+      title: titleInput.value.trim() || null,
       chart_type: chartType,
       chart_config: chartConfig,
     };
     if (chartType !== 'text') payload.query_id = queryId;
 
+    saveButton.disabled = true;
     try {
       if (isEdit) {
         await DashboardService.updateWidget(dashboardId, widget.id, payload);
@@ -572,14 +876,15 @@ async function _openWidgetModal(widget = null) {
         await DashboardService.addWidget(dashboardId, payload);
         Toast.success('Widget added!');
       }
-
-      Modal.close();
-      const dash = await DashboardService.get(dashboardId);
-      _allWidgets = (dash.widgets || []).map(w => ({
-        ...w, layout: { ...(w.position || {}), size: _widgetSize(w) },
-      }));
-      widgets$.set(dash.widgets); // signal triggers WidgetGrid update
-    } catch(err) { Toast.error(err.message); }
+      await _reloadWidgetsAfterModalSave();
+    } catch(err) {
+      Toast.error(err.message);
+    } finally {
+      if (Modal.owns(formEl)) {
+        saveButton.disabled = false;
+        _updateSaveAvailability();
+      }
+    }
   });
 }
 

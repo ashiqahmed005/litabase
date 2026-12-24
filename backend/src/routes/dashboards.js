@@ -24,6 +24,7 @@ router.post('/',                         requireRole('admin', 'editor'), validat
 router.put('/:id',                       requireRole('admin', 'editor'), dashboardOwner, validate(schemas.dashboardUpdate), asyncHandler(ctrl.update));
 router.delete('/:id',                    requireRole('admin', 'editor'), dashboardOwner, asyncHandler(ctrl.remove));
 const revisionPath = '/:id/revisions';
+router.get('/:id/charts',                requireRole('admin', 'editor'), asyncHandler(revisionCtrl.charts));
 router.get(revisionPath,                 requireRole('admin', 'editor'), asyncHandler(revisionCtrl.list));
 router.post(revisionPath,                requireRole('admin', 'editor'), dashboardOwner, validate(schemas.dashboardRevisionSave), asyncHandler(revisionCtrl.save));
 router.get(revisionPath + '/:revisionId', requireRole('admin', 'editor'), asyncHandler(revisionCtrl.preview));

@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   widgetRefresh: vi.fn(),
   widgetSetFilter: vi.fn(),
   widgetSetDashboardFilters: vi.fn(),
+  historyOpen: vi.fn(),
   modalOpen: vi.fn(),
   modalClose: vi.fn(),
   modalConfirm: vi.fn(),
@@ -40,6 +41,9 @@ vi.mock('../../js/features/widgets.js', () => ({ WidgetsFeature: {
   refresh: mocks.widgetRefresh,
   setFilter: mocks.widgetSetFilter,
   setDashboardFilters: mocks.widgetSetDashboardFilters,
+} }));
+vi.mock('../../js/features/dashboardHistory.js', () => ({ DashboardHistoryFeature: {
+  open: mocks.historyOpen,
 } }));
 vi.mock('../../js/ui/modal.js', () => ({ Modal: {
   open: mocks.modalOpen,
@@ -69,6 +73,7 @@ function buildDOM() {
       <span id="dashboards-project-sep" class="hidden">/</span>
       <button id="new-dashboard-btn"></button>
       <button id="refresh-dashboard-btn" class="hidden"></button>
+      <button id="dashboard-history-btn" class="hidden"></button>
       <button id="add-widget-btn" class="hidden"></button>
       <button id="delete-dashboard-btn" class="hidden"></button>
       <input id="dashboard-widget-filter">
@@ -138,6 +143,7 @@ beforeEach(() => {
   document.getElementById('dashboards-grid').replaceChildren();
   document.getElementById('apply-dashboard-filter-btn').textContent = '';
   document.getElementById('refresh-dashboard-btn').classList.add('hidden');
+  document.getElementById('dashboard-history-btn').classList.add('hidden');
   document.getElementById('add-widget-btn').classList.add('hidden');
   document.getElementById('delete-dashboard-btn').classList.add('hidden');
   history.replaceState(null, '', '/');
@@ -214,9 +220,55 @@ describe('DashboardFeature direct dashboard view', () => {
     const crumb = document.getElementById('dashboard-project-crumb');
     expect(crumb.textContent).toBe('Alpha');
     expect(crumb.classList.contains('hidden')).toBe(false);
+    expect(document.getElementById('dashboard-history-btn').classList.contains('hidden')).toBe(false);
     expect(document.getElementById('add-widget-btn').classList.contains('hidden')).toBe(false);
     expect(document.getElementById('delete-dashboard-btn').classList.contains('hidden')).toBe(false);
     expect(document.activeElement).toBe(document.getElementById('dashboard-title'));
+  });
+
+  it('hides authoring actions including history for non-owning editors and viewers', async () => {
+    Store.setUser({ id: 'editor-2', role: 'editor' });
+    Store.setActiveProjectId('p1');
+    mocks.get.mockImplementation(async id => ({
+      id, name: id === 'd2' ? 'Viewer dashboard' : 'Shared', project_id: 'p1',
+      created_by: 'editor-1', widgets: [],
+    }));
+    Router.navigate('dashboard-view', { id: 'd1', query: { project: 'p1' } });
+    await vi.waitFor(() => expect(document.getElementById('dashboard-title').textContent).toBe('Shared'));
+    expect(document.getElementById('refresh-dashboard-btn').classList.contains('hidden')).toBe(false);
+    expect(document.getElementById('dashboard-history-btn').classList.contains('hidden')).toBe(true);
+    expect(document.getElementById('add-widget-btn').classList.contains('hidden')).toBe(true);
+    expect(document.getElementById('delete-dashboard-btn').classList.contains('hidden')).toBe(true);
+
+    Store.setUser({ id: 'viewer-1', role: 'viewer' });
+    Router.navigate('dashboard-view', { id: 'd2', query: { project: 'p1' } });
+    await vi.waitFor(() => expect(document.getElementById('dashboard-title').textContent)
+      .toBe('Viewer dashboard'));
+    expect(document.getElementById('refresh-dashboard-btn').classList.contains('hidden')).toBe(false);
+    expect(document.getElementById('dashboard-history-btn').classList.contains('hidden')).toBe(true);
+    expect(document.getElementById('add-widget-btn').classList.contains('hidden')).toBe(true);
+    expect(document.getElementById('delete-dashboard-btn').classList.contains('hidden')).toBe(true);
+  });
+
+  it('opens page history for the dashboard and reloads it after a restore', async () => {
+    Store.setActiveProjectId('p1');
+    mocks.get
+      .mockResolvedValueOnce({
+        id: 'd1', name: 'Sales', project_id: 'p1', created_by: 'admin-1', widgets: [{ id: 'w1' }],
+      })
+      .mockResolvedValueOnce({
+        id: 'd1', name: 'Sales restored', project_id: 'p1', created_by: 'admin-1',
+        widgets: [{ id: 'w2' }],
+      });
+    Router.navigate('dashboard-view', { id: 'd1', query: { project: 'p1' } });
+    await vi.waitFor(() => expect(document.getElementById('dashboard-title').textContent).toBe('Sales'));
+
+    document.getElementById('dashboard-history-btn').click();
+    expect(mocks.historyOpen).toHaveBeenCalledWith('d1', { onChanged: expect.any(Function) });
+    const { onChanged } = mocks.historyOpen.mock.calls[0][1];
+    await onChanged();
+    expect(document.getElementById('dashboard-title').textContent).toBe('Sales restored');
+    expect(mocks.widgetRender).toHaveBeenCalledWith([{ id: 'w2' }]);
   });
 
   it('ignores a late dashboard response after another dashboard was opened', async () => {
@@ -284,6 +336,7 @@ describe('DashboardFeature creation and scope reset', () => {
     });
     DashboardFeature.openNewModal();
     expect(document.getElementById('modal-holder').textContent).toContain('Project: Alpha');
+    expect(document.getElementById('modal-holder').textContent).toContain('starts as a private draft');
     document.getElementById('new-dash-name').value = 'Pipeline';
     document.getElementById('new-dash-desc').value = 'Q4';
     document.getElementById('create-dash-btn').click();
