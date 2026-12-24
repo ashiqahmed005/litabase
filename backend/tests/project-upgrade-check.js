@@ -436,6 +436,14 @@ async function check() {
        VALUES ($1,$2,$3,'Orders','table'),($4,$5,$6,'Orders','table')`,
       [projectWidgetA, projectDashA, projectQueryA, projectWidgetB, projectDashB, projectQueryB]
     );
+    const rejectedDelivery = await request(app).put('/api/auth/grants')
+      .set('Authorization', 'Bearer ' + adminToken)
+      .send({ email: 'editor@example.org', resource: 'delivery', id: projectDashA, enabled: true })
+      .expect(400);
+    assert.equal(rejectedDelivery.body.error, 'Project dashboards cannot use report delivery');
+    assert.equal((await db.query(
+      'SELECT count(*) FROM delivery_grants WHERE dashboard_id=$1', [projectDashA]
+    )).rows[0].count, '0');
     const invalidNullChartDashboard = crypto.randomUUID();
     await db.query('INSERT INTO dashboards(id,name,created_by,project_id) VALUES($1,$2,$3,$4)',
       [invalidNullChartDashboard, 'Invalid null chart type', adminId, projectA]);

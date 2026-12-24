@@ -448,8 +448,9 @@ when they also hold explicit source access. Administrators manage projects,
 members, and sources, but still require explicit source access to use a
 project connection. Project publication is supported by the routes above.
 Embedding and delivery remain separate capabilities and do not follow from
-project membership or dashboard grants. The table and examples below describe
-the full project permission contract.
+project membership or dashboard grants. Report delivery grants apply only to
+legacy dashboards; project dashboards cannot use report delivery. The table
+and examples below describe the full project permission contract.
 
 ### Permissions
 

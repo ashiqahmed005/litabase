@@ -55,6 +55,13 @@ it('projects only overview fields and limits audit history', async () => {
   expect(statements).not.toMatch(/password_hash|digest|sql_text/);
   expect(statements).toContain('LIMIT 100');
 });
+it('includes project scope on dashboard resources for delivery eligibility', async () => {
+  db.query.mockResolvedValue({rows:[]});
+  await admin.overview();
+  const resourcesSql = db.query.mock.calls[2][0];
+  expect(resourcesSql).toContain('project_id FROM dashboards');
+  expect(resourcesSql).toContain('NULL::uuid FROM connections');
+});
 it('does not pick an arbitrary published revision when the widget is ambiguous', async () => {
   db.query.mockResolvedValue({rows:[{id:1},{id:2}]});
   expect(await publication.resolve('q',null,{id:'u',role:'viewer'})).toBeNull();

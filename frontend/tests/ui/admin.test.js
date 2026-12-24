@@ -108,6 +108,36 @@ it('lets an admin grant and revoke viewer dashboard access from member access', 
   }));
 });
 
+it('offers delivery access only for legacy dashboards', async () => {
+  Store.setUser({id:'one',role:'admin'});
+  vi.spyOn(Http,'get').mockImplementation(path => {
+    if (path === '/health/ready') return Promise.resolve({status:'ready'});
+    if (path === '/admin') return Promise.resolve({
+      accounts:[{id:'one',role:'admin',name:'Me',email:'self@example.org'},
+        {id:'two',role:'editor',name:'Editor',email:'editor@example.org'}],
+      invites:[],
+      resources:[
+        {id:'legacy-1',resource:'dashboard',name:'Legacy returns',created_by:'two'},
+        {id:'project-1',resource:'dashboard',name:'Project returns',created_by:'two',project_id:'project-1'},
+        {id:'conn-1',resource:'connection',name:'Source database'},
+      ],
+      grants:[],events:[],
+    });
+    return Promise.resolve({});
+  });
+  const modalBody = document.createElement('div');
+  document.body.append(modalBody);
+  vi.spyOn(Modal,'open').mockImplementation((_title, content) => modalBody.replaceChildren(content));
+
+  enter();
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Editor'));
+  [...document.querySelectorAll('.admin-row')].find(row => row.textContent.includes('Editor'))
+    .querySelectorAll('button')[1].click();
+  await vi.waitFor(() => expect(modalBody.textContent).toContain('Deliver reports · Legacy returns'));
+  expect(modalBody.textContent).not.toContain('Deliver reports · Project returns');
+  expect(modalBody.textContent).toContain('Source database');
+});
+
 it('shows project members and project publication separately from direct dashboard guests', async () => {
   Store.setUser({id:'one',role:'admin'});
   const get = vi.spyOn(Http,'get').mockImplementation(path => {

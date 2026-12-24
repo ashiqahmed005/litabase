@@ -71,7 +71,7 @@ function grants(user) {
   const kind = user.role === 'viewer' ? 'dashboard' : 'connection';
   const resources = snapshot.resources.filter(item => item.resource === kind);
   if (user.role === 'editor') {
-    for (const d of snapshot.resources.filter(r => r.resource === 'dashboard' && r.created_by === user.id)) {
+    for (const d of snapshot.resources.filter(r => r.resource === 'dashboard' && r.created_by === user.id && !r.project_id)) {
       resources.push({ ...d, resource:'delivery', name:'Deliver reports · ' + d.name });
     }
   }

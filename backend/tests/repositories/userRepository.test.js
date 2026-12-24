@@ -88,6 +88,14 @@ it('locks and validates a project dashboard before direct guest grant source rev
   expect(client.query.mock.calls[1][0]).toContain('INSERT INTO dashboard_grants');
 });
 
+it('rejects report delivery grants for project dashboards', async () => {
+  client.query.mockResolvedValueOnce({ rowCount: 1, rows: [{ id: 'd', project_id: 'p', share_snapshot: 'abc' }] });
+  await expect(users.grant('editor', 'delivery', 'dashboard', true, client, undefined, 'admin'))
+    .rejects.toMatchObject({ statusCode: 400, message: 'Project dashboards cannot use report delivery' });
+  expect(client.query).toHaveBeenCalledTimes(1);
+  expect(projectPublications.assertPublishable).not.toHaveBeenCalled();
+});
+
 it('requires a transaction client for an audited grant', async () => {
   await expect(users.grant('viewer','connection','source',true)).rejects.toThrow('transaction client');
 });
