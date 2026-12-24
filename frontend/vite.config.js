@@ -1,5 +1,5 @@
 import { defineConfig } from 'vite';
-import { readFileSync } from 'fs';
+import { copyFileSync, mkdirSync, readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import path from 'path';
 
@@ -24,8 +24,30 @@ function htmlPartials() {
   };
 }
 
+// Publish the standalone embedding SDK at a stable /sdk/ path in dev and builds.
+function embedSdkAsset() {
+  const source = path.resolve(__dirname, 'sdk/litabase-embed.js');
+  return {
+    name: 'embed-sdk-asset',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        if (req.url?.split('?')[0] !== '/sdk/litabase-embed.js') return next();
+        res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.end(readFileSync(source));
+      });
+    },
+    writeBundle(options) {
+      const outDir = options.dir || path.resolve(__dirname, 'dist');
+      const target = path.join(outDir, 'sdk', 'litabase-embed.js');
+      mkdirSync(path.dirname(target), { recursive: true });
+      copyFileSync(source, target);
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [htmlPartials()],
+  plugins: [htmlPartials(), embedSdkAsset()],
   server: {
     proxy: {
       '/api': {

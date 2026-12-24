@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="referrer" content="no-referrer" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; frame-src https: http://localhost:* http://127.0.0.1:*; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'" />
+  <title>Litabase embedding SDK sample</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">L</span>
+        <span>Host application sample</span>
+      </div>
+      <span class="topbar-tag">Embedding SDK</span>
+    </div>
+  </header>
+
+  <main id="embed-sample" class="shell">
+    <section class="intro" aria-labelledby="sample-title">
+      <p class="eyebrow">Signed dashboard embeds</p>
+      <h1 id="sample-title">Render an authorized dashboard inside your host app</h1>
+      <p class="intro-copy">
+        Paste a one-time signed embed link created in Litabase administration. The browser SDK mounts the
+        read-only dashboard frame using a least-privilege sandbox and checks the link before any request is made.
+      </p>
+    </section>
+
+    <section class="panel" aria-labelledby="embed-form-title">
+      <div class="panel-copy">
+        <h2 id="embed-form-title">Render a signed dashboard</h2>
+        <p>Only HTTPS parent origins configured in <code>EMBED_ALLOWED_ORIGINS</code> can frame the dashboard.</p>
+      </div>
+      <form id="embed-form" class="embed-form" novalidate>
+        <label for="embed-link">Signed embed link</label>
+        <div class="field-row">
+          <input
+            id="embed-link"
+            name="embed-link"
+            type="password"
+            placeholder="https://litabase.example.com/embed/...#..."
+            autocomplete="off"
+            spellcheck="false"
+            aria-describedby="embed-link-help"
+          />
+          <button id="render-embed-btn" type="submit" class="button-primary">Render dashboard</button>
+        </div>
+        <p id="embed-link-help" class="help-copy">
+          Pasted links stay hidden. The token is kept in page memory and placed only in the embed frame URL
+          fragment, never in query parameters or browser storage.
+        </p>
+        <p id="embed-error" class="form-error" role="alert"></p>
+      </form>
+    </section>
+
+    <section class="dashboard-card" aria-labelledby="dashboard-title">
+      <div class="dashboard-header">
+        <div>
+          <p class="eyebrow">Embedded view</p>
+          <h2 id="dashboard-title">Authorized dashboard</h2>
+        </div>
+        <span class="read-only-badge">Read-only capability</span>
+      </div>
+      <p id="embed-status" class="embed-status" role="status" aria-live="polite"></p>
+      <div id="embed-empty" class="empty-state">
+        <p><strong>No dashboard rendered yet.</strong></p>
+        <p>Paste a signed embed link above to mount the authorized Litabase dashboard here.</p>
+      </div>
+      <div id="embed-stage" class="embed-stage" hidden></div>
+    </section>
+  </main>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

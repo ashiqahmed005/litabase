@@ -444,6 +444,12 @@ ad-hoc SQL, or mutation endpoints. Normal application pages reject framing. A
 custom reverse proxy must apply the same per-grant `frame-ancestors` policy
 and deny framing for normal routes.
 
+Host applications can use the zero-dependency browser SDK at
+`/sdk/litabase-embed.js` (`mountDashboard`, `parseSignedEmbedLink`, and the
+`<litabase-dashboard>` custom element) to validate signed links and mount the
+read-only dashboard frame. See the [Embedding SDK](README.md#embedding-sdk)
+section and the [sample host application](examples/embed-sample).
+
 ### Health
 
 | Method | Path | Access | Purpose |
