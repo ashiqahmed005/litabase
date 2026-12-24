@@ -177,7 +177,7 @@ entry available to open a fresh sample project again later.
 | GET | `/api/queries/:id` | Admin/Editor | Read an authorized saved query |
 | POST | `/api/queries` | Admin/Editor | Save a query |
 | PUT | `/api/queries/:id` | Admin/Editor | Update a query you own (admins can manage queries on granted connections) |
-| DELETE | `/api/queries/:id` | Admin/Editor | Delete an owned query (admins can manage queries on granted connections) |
+| DELETE | `/api/queries/:id` | Admin/Editor | Delete an owned query (admins can manage queries on granted connections and force-delete dependent chart history) |
 | POST | `/api/queries/:id/run` | Any | Run an authorized saved query; viewers need a published dashboard widget |
 
 `GET /api/connections/:id/visibility` returns `hidden_tables`, `hidden_columns`,
@@ -400,9 +400,15 @@ history endpoints and restore require current authoring access and current
 access to the current and referenced historical sources. Restore updates the
 current dashboard draft, preserves revision history, increments
 `draft_version`, and never publishes; version changes made by other editors
-return `409`. Saving or restoring an actively shared or scheduled dashboard is
-blocked by the existing edit rules. Chart history retains its query revisions:
-deleting a query referenced by saved chart history returns `409`. Removing a
+return `409`. If the current draft differs from the latest saved revision,
+restore first appends an automatic "Before restoring revision N" revision in
+the same transaction and returns its `before_restore_revision_id` and
+`before_restore_revision`. Saving or restoring an actively shared or scheduled
+dashboard is blocked by the existing edit rules. Chart history retains its
+query revisions: a non-admin delete of a query referenced by dashboard widgets
+or saved chart history returns `409`. An administrator delete force-deletes
+the query in one transaction, cascading its widgets and discarding dependent
+saved chart history, placements, and orphan chart identities. Removing a
 dashboard cascades its page history and removes chart identities no longer
 referenced by another draft or page revision. Audit events record the actor,
 action, and version identifiers without SQL or result data.

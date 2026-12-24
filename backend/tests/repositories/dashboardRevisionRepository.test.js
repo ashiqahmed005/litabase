@@ -298,14 +298,38 @@ describe('restoreRevision()', () => {
       query_revision_id: null, title: null, chart_type: null,
       chart_config: null, connection_id: null },
   ];
+  const cleanDashboard = {
+    ...legacyDashboard, name: revision.title, description: revision.description,
+    draft_version: '5',
+  };
+  const cleanWidgets = [
+    {
+      id: 'w1', dashboard_id: 'd1', query_id: 'q1', revision_id: 'qr1',
+      chart_id: 'ch1', chart_revision_id: 'cr1', title: 'Revenue',
+      chart_type: 'bar', chart_config: { x_column: 'region' }, position: { order: 0 },
+    },
+    {
+      id: 'w2', dashboard_id: 'd1', query_id: null, revision_id: null,
+      chart_id: null, chart_revision_id: null, title: 'Note', chart_type: 'text',
+      chart_config: { content: 'Hello' }, position: { order: 1 },
+    },
+  ];
 
-  function handlers({ revokedHistorical = false, ownerRows = [{ rows: [{ dashboard_id: 'd1' }], rowCount: 1 }, { rows: [], rowCount: 0 }] } = {}) {
+  function handlers({
+    revokedHistorical = false,
+    ownerRows = [{ rows: [{ dashboard_id: 'd1' }], rowCount: 1 }, { rows: [], rowCount: 0 }],
+    dashboard = cleanDashboard,
+    latestRevision = revision,
+    currentWidgets = cleanWidgets,
+    autoRevision = false,
+  } = {}) {
     let ownerCall = 0;
     let widgetUpdateCall = 0;
     let connectionChecks = 0;
+    let draftBump = 0;
     return [
       ...TX,
-      [/FROM dashboards WHERE id=\$1 FOR UPDATE/, { rows: [{ ...legacyDashboard, draft_version: '5' }] }],
+      [/FROM dashboards WHERE id=\$1 FOR UPDATE/, { rows: [dashboard] }],
       [/SELECT DISTINCT r\.connection_id FROM widgets w/, { rows: [{ connection_id: 'c1' }] }],
       [/AS candidate\(cid\) WHERE NOT EXISTS/, () => {
         connectionChecks += 1;
@@ -313,7 +337,27 @@ describe('restoreRevision()', () => {
       }],
       [/SELECT \* FROM dashboard_revisions WHERE id=\$1 AND dashboard_id=\$2/, { rows: [revision], rowCount: 1 }],
       [/FROM dashboard_revision_placements p LEFT JOIN chart_revisions cr/, { rows: placements }],
-      [/UPDATE dashboards SET name=\$2/, { rows: [], rowCount: 1 }],      [/SELECT dashboard_id FROM widgets WHERE id=\$1 FOR UPDATE/, () => ownerRows[ownerCall++]],
+      [/SELECT \* FROM widgets WHERE dashboard_id=\$1/, { rows: currentWidgets, rowCount: currentWidgets.length }],
+      [/SELECT \* FROM dashboard_revisions WHERE dashboard_id=\$1 ORDER BY revision DESC LIMIT 1/, {
+        rows: [latestRevision], rowCount: 1,
+      }],
+      [/SELECT COALESCE\(MAX\(revision\), 0\) \+ 1 AS revision FROM dashboard_revisions/, {
+        rows: [{ revision: '2' }],
+      }],
+      [/INSERT INTO dashboard_revisions/, () => ({ rows: [{
+        id: 'dr-auto', dashboard_id: 'd1', revision: '2', title: dashboard.name,
+        description: dashboard.description, layout: dashboard.layout, filters: dashboard.filters,
+        note: 'Before restoring revision 1', created_by: 'u1',
+      }], rowCount: 1 })],
+      [/SELECT id, project_id FROM charts WHERE id=\$1 FOR UPDATE/, { rows: [{ id: 'ch1', project_id: null }] }],
+      [/SELECT \* FROM chart_revisions WHERE id=\$1 AND chart_id=\$2/, { rows: [{
+        id: 'cr1', chart_id: 'ch1', query_id: 'q1', query_revision_id: 'qr1',
+        title: 'Revenue', chart_type: 'bar', chart_config: { x_column: 'region' },
+      }] }],
+      [/UPDATE widgets SET chart_id=\$3, chart_revision_id=\$4/, { rows: [], rowCount: 1 }],
+      [/INSERT INTO dashboard_revision_placements/, { rows: [], rowCount: 1 }],
+      [/UPDATE dashboards SET name=\$2/, { rows: [], rowCount: 1 }],
+      [/SELECT dashboard_id FROM widgets WHERE id=\$1 FOR UPDATE/, () => ownerRows[ownerCall++]],
       [/UPDATE widgets SET query_id=\$3/, () => {
         widgetUpdateCall += 1;
         return { rows: [], rowCount: widgetUpdateCall === 1 ? 1 : 0 };
@@ -322,7 +366,10 @@ describe('restoreRevision()', () => {
       [/INSERT INTO widgets\(/, { rows: [], rowCount: 1 }],
       [/DELETE FROM widgets WHERE dashboard_id=\$1 AND NOT/, { rows: [], rowCount: 0 }],
       [/INSERT INTO admin_events/, { rows: [], rowCount: 1 }],
-      [/UPDATE dashboards SET draft_version=draft_version \+ 1/, { rows: [{ draft_version: '7' }] }],
+      [/UPDATE dashboards SET draft_version=draft_version \+ 1/, () => {
+        draftBump += 1;
+        return { rows: [{ draft_version: String(6 + draftBump) }] };
+      }],
     ];
   }
 
@@ -331,7 +378,8 @@ describe('restoreRevision()', () => {
     const restored = await repo.restoreRevision('d1', 'dr1', { expected_draft_version: 5 }, user, client);
 
     expect(restored).toEqual({
-      dashboard_id: 'd1', revision_id: 'dr1', revision: 1, draft_version: 7,
+      dashboard_id: 'd1', revision_id: 'dr1', revision: 1,
+      before_restore_revision_id: null, before_restore_revision: null, draft_version: 7,
     });
     const update = client.query.mock.calls.find(([sql]) => /UPDATE dashboards\s+SET name=\$2/.test(sql));
     expect(update[1]).toEqual([
@@ -354,6 +402,36 @@ describe('restoreRevision()', () => {
     expect(audit[1][3]).toContain('"revision_id":"dr1"');
     expect(client.query.mock.calls.some(([sql]) => sql.includes('INSERT INTO dashboard_revisions'))).toBe(false);
     expect(client.query.mock.calls.some(([sql]) => sql.includes('UPDATE dashboard_revisions'))).toBe(false);
+    expect(client.release).not.toHaveBeenCalled();
+  });
+
+  it('automatically snapshots unsaved draft changes before restoring older configuration', async () => {
+    const client = makeClient(handlers({
+      dashboard: { ...cleanDashboard, name: 'Unsaved draft title' },
+      currentWidgets: [],
+    }));
+    const restored = await repo.restoreRevision('d1', 'dr1', { expected_draft_version: 5 }, user, client);
+
+    expect(restored).toEqual({
+      dashboard_id: 'd1', revision_id: 'dr1', revision: 1,
+      before_restore_revision_id: 'dr-auto', before_restore_revision: 2, draft_version: 8,
+    });
+    const insertRevision = client.query.mock.calls.find(([sql]) => sql.includes('INSERT INTO dashboard_revisions'));
+    expect(insertRevision[1].slice(0, 7)).toEqual([
+      'd1', 2, 'Unsaved draft title', 'Old desc', JSON.stringify(cleanDashboard.layout),
+      JSON.stringify(cleanDashboard.filters), 'Before restoring revision 1',
+    ]);
+    const saveAudit = client.query.mock.calls.find(([sql, params]) =>
+      sql.includes('INSERT INTO admin_events') && params[1] === 'dashboard.revision.save');
+    expect(saveAudit[1][3]).toContain('"reason":"before_restore"');
+    expect(saveAudit[1][3]).toContain('"restored_revision_id":"dr1"');
+    const restoreAudit = client.query.mock.calls.find(([sql, params]) =>
+      sql.includes('INSERT INTO admin_events') && params[1] === 'dashboard.revision.restore');
+    expect(restoreAudit[1][3]).toContain('"before_restore_revision_id":"dr-auto"');
+    const insertCall = client.query.mock.calls.findIndex(([sql]) => sql.includes('INSERT INTO dashboard_revisions'));
+    const updateCall = client.query.mock.calls.findIndex(([sql]) => /UPDATE dashboards\s+SET name=\$2/.test(sql));
+    expect(insertCall).toBeGreaterThan(-1);
+    expect(insertCall).toBeLessThan(updateCall);
     expect(client.release).not.toHaveBeenCalled();
   });
 

@@ -297,21 +297,20 @@ async function snapshotChartForWidget(client, dashboard, widget, userId) {
   return { chartId: chart.id, chartRevisionId: revision.id };
 }
 
-async function saveRevision(dashboardId, { expected_draft_version: expected, note }, user, client) {
-  const dashboard = await assertAuthoringAccess(dashboardId, user, client, { forUpdate: true });
-  if (dashboard.draft_version !== expected) {
-    throw new ConflictError('Dashboard changed since it was last loaded. Refresh before saving a version.');
-  }
-  await assertConnectionsAccessible(
-    dashboard, await currentWidgetConnectionIds(client, dashboardId), user, client
-  );
-  const widgets = await client.query(
+async function loadCurrentWidgets(client, dashboardId) {
+  const { rows } = await client.query(
     `SELECT * FROM widgets WHERE dashboard_id=$1
      ORDER BY CASE WHEN jsonb_typeof(position->'order')='number'
        THEN (position->>'order')::numeric END NULLS LAST, created_at ASC, id ASC
      FOR UPDATE`,
     [dashboardId]
   );
+  return rows;
+}
+
+async function appendRevision(client, dashboardId, dashboard, widgets, {
+  note, user, auditExtra = {},
+} = {}) {
   const next = await client.query(
     `SELECT COALESCE(MAX(revision), 0) + 1 AS revision
      FROM dashboard_revisions WHERE dashboard_id=$1`, [dashboardId]
@@ -328,7 +327,7 @@ async function saveRevision(dashboardId, { expected_draft_version: expected, not
   );
   const savedRevision = inserted.rows[0];
   let placementCount = 0;
-  for (const widget of widgets.rows) {
+  for (const widget of widgets) {
     if ((widget.chart_type || 'table') === 'text') {
       const content = widget.chart_config && typeof widget.chart_config.content === 'string'
         ? widget.chart_config.content
@@ -371,6 +370,7 @@ async function saveRevision(dashboardId, { expected_draft_version: expected, not
         revision_id: savedRevision.id,
         revision: Number(savedRevision.revision),
         placement_count: placementCount,
+        ...auditExtra,
       }),
     ]
   );
@@ -384,6 +384,51 @@ async function saveRevision(dashboardId, { expected_draft_version: expected, not
     draft_version: Number(bumped.rows[0].draft_version),
     placement_count: placementCount,
   };
+}
+
+async function saveRevision(dashboardId, { expected_draft_version: expected, note }, user, client) {
+  const dashboard = await assertAuthoringAccess(dashboardId, user, client, { forUpdate: true });
+  if (dashboard.draft_version !== expected) {
+    throw new ConflictError('Dashboard changed since it was last loaded. Refresh before saving a version.');
+  }
+  await assertConnectionsAccessible(
+    dashboard, await currentWidgetConnectionIds(client, dashboardId), user, client
+  );
+  const widgets = await loadCurrentWidgets(client, dashboardId);
+  return appendRevision(client, dashboardId, dashboard, widgets, { note, user });
+}
+
+function draftMatchesRevision(dashboard, widgets, revision, placements) {
+  if ((dashboard.name ?? null) !== (revision.title ?? null)) return false;
+  if ((dashboard.description ?? null) !== (revision.description ?? null)) return false;
+  if (!isDeepStrictEqual(dashboard.layout ?? [], revision.layout ?? [])) return false;
+  if (!isDeepStrictEqual(dashboard.filters ?? [], revision.filters ?? [])) return false;
+  if (widgets.length !== placements.length) return false;
+  const byWidget = new Map(
+    placements.filter(placement => placement.widget_id)
+      .map(placement => [placement.widget_id, placement])
+  );
+  for (const widget of widgets) {
+    const placement = byWidget.get(widget.id);
+    if (!placement) return false;
+    if (!isDeepStrictEqual(placement.position ?? {}, widget.position ?? {})) return false;
+    if ((widget.chart_type || 'table') === 'text') {
+      if (placement.chart_revision_id) return false;
+      if ((placement.text_title ?? null) !== (widget.title ?? null)) return false;
+      const content = widget.chart_config && typeof widget.chart_config.content === 'string'
+        ? widget.chart_config.content
+        : '';
+      if ((placement.text_content ?? '') !== content) return false;
+      continue;
+    }
+    if (!placement.chart_revision_id) return false;
+    if (placement.query_id !== widget.query_id) return false;
+    if (placement.query_revision_id !== widget.revision_id) return false;
+    if ((placement.title ?? null) !== (widget.title ?? null)) return false;
+    if (placement.chart_type !== (widget.chart_type || 'table')) return false;
+    if (!isDeepStrictEqual(placement.chart_config ?? {}, widget.chart_config ?? {})) return false;
+  }
+  return true;
 }
 
 async function restoreRevision(
@@ -413,6 +458,23 @@ async function restoreRevision(
     placements.map(placement => placement.connection_id).filter(Boolean),
     user, client
   );
+  const currentWidgets = await loadCurrentWidgets(client, dashboardId);
+  const latestResult = await client.query(
+    'SELECT * FROM dashboard_revisions WHERE dashboard_id=$1 ORDER BY revision DESC LIMIT 1',
+    [dashboardId]
+  );
+  let beforeRestore = null;
+  if (latestResult.rowCount) {
+    const latest = latestResult.rows[0];
+    const latestPlacements = await loadRevisionPlacements(client, latest.id);
+    if (!draftMatchesRevision(dashboard, currentWidgets, latest, latestPlacements)) {
+      beforeRestore = await appendRevision(client, dashboardId, dashboard, currentWidgets, {
+        note: `Before restoring revision ${revision.revision}`,
+        user,
+        auditExtra: { reason: 'before_restore', restored_revision_id: revision.id },
+      });
+    }
+  }
   await client.query(
     `UPDATE dashboards
      SET name=$2, description=$3, layout=$4, filters=$5, updated_at=NOW()
@@ -496,6 +558,10 @@ async function restoreRevision(
         revision_id: revision.id,
         revision: Number(revision.revision),
         placement_count: placements.length,
+        ...(beforeRestore ? {
+          before_restore_revision_id: beforeRestore.id,
+          before_restore_revision: beforeRestore.revision,
+        } : {}),
       }),
     ]
   );
@@ -507,6 +573,8 @@ async function restoreRevision(
     dashboard_id: dashboardId,
     revision_id: revision.id,
     revision: Number(revision.revision),
+    before_restore_revision_id: beforeRestore?.id ?? null,
+    before_restore_revision: beforeRestore?.revision ?? null,
     draft_version: Number(bumped.rows[0].draft_version),
   };
 }

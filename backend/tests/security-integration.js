@@ -708,12 +708,31 @@ async function verify(port, password, cert) {
     assert.deepEqual(historyAfterRestore.revisions.map(r => r.revision), [3, 2, 1]);
     assert.equal(historyAfterRestore.current_saved_revision, 3);
     assert.equal(historyAfterRestore.draft_version, restored.draft_version);
+    await api('put', 'dashboards/' + projectDash.id, editor)
+      .send({ name: 'Unsaved before restore' }).expect(200);
+    const dirtyBeforeRestore = await draftOf(projectDash.id);
+    const dirtyRestore = (await api('post', previewPath + '/restore', editor)
+      .send({ expected_draft_version: dirtyBeforeRestore }).expect(200)).body;
+    assert.ok(dirtyRestore.before_restore_revision_id);
+    assert.equal(dirtyRestore.before_restore_revision, 4);
+    const historyAfterDirtyRestore = (await api('get', revisionPath, editor).expect(200)).body;
+    assert.deepEqual(historyAfterDirtyRestore.revisions.map(r => r.revision), [4, 3, 2, 1]);
+    assert.equal(historyAfterDirtyRestore.revisions[0].title, 'Unsaved before restore');
+    assert.equal(historyAfterDirtyRestore.revisions[0].note, 'Before restoring revision 1');
+    assert.equal(historyAfterDirtyRestore.current_saved_revision, 4);
+    const afterDirtyRestore = (await api('get', 'dashboards/' + projectDash.id, editor).expect(200)).body;
+    assert.equal(afterDirtyRestore.name, 'Sales');
+    assert.equal(afterDirtyRestore.widgets[0].chart_revision_id, chartRevisionId);
     const revisionEvents = (await db.query(
       `SELECT action, detail FROM admin_events
        WHERE action IN ('dashboard.revision.save','dashboard.revision.restore') ORDER BY id`
     )).rows;
+    assert.ok(revisionEvents.some(e => e.action === 'dashboard.revision.save'
+      && JSON.parse(e.detail).reason === 'before_restore'
+      && JSON.parse(e.detail).revision_id === dirtyRestore.before_restore_revision_id));
     assert.ok(revisionEvents.some(e => e.action === 'dashboard.revision.restore'
-      && JSON.parse(e.detail).revision_id === savedPage1.id));
+      && JSON.parse(e.detail).revision_id === savedPage1.id
+      && JSON.parse(e.detail).before_restore_revision_id === dirtyRestore.before_restore_revision_id));
     assert.equal(JSON.stringify(revisionEvents).includes('SELECT 1'), false);
 
     await api('delete', 'projects/' + projectA.id + '/sources/' + connection_id + '/grants/'
@@ -758,6 +777,38 @@ async function verify(port, password, cert) {
        WHERE qr.query_id=$1`, [tempQuery.id]
     )).rows[0].n, 0);
     assert.equal(tempRevision.dashboard_id, tempDash.id);
+
+    const purgeQuery = (await api('post', 'queries', editor).send({
+      connection_id, name: 'Purge query', sql_text: 'SELECT 3 AS n', project_id: projectA.id,
+    }).expect(201)).body;
+    const purgeDash = (await api('post', 'dashboards', editor)
+      .send({ name: 'Purge dashboard', project_id: projectA.id }).expect(201)).body;
+    const purgeWidget = (await api('post', 'dashboards/' + purgeDash.id + '/widgets', editor)
+      .send({ query_id: purgeQuery.id }).expect(201)).body;
+    await api('post', 'dashboards/' + purgeDash.id + '/revisions', editor)
+      .send({ expected_draft_version: await draftOf(purgeDash.id) }).expect(201);
+    const purgePointers = (await db.query(
+      'SELECT chart_id, chart_revision_id FROM widgets WHERE id=$1', [purgeWidget.id]
+    )).rows[0];
+    await api('delete', 'queries/' + purgeQuery.id, editor).expect(409);
+    await api('delete', 'queries/' + purgeQuery.id, admin).expect(200);
+    assert.equal((await db.query(
+      'SELECT COUNT(*)::int AS n FROM widgets WHERE dashboard_id=$1', [purgeDash.id]
+    )).rows[0].n, 0);
+    assert.equal((await db.query(
+      'SELECT COUNT(*)::int AS n FROM dashboard_revision_placements WHERE chart_revision_id=$1',
+      [purgePointers.chart_revision_id]
+    )).rows[0].n, 0);
+    assert.equal((await db.query(
+      'SELECT COUNT(*)::int AS n FROM chart_revisions WHERE query_id=$1', [purgeQuery.id]
+    )).rows[0].n, 0);
+    assert.equal((await db.query(
+      'SELECT COUNT(*)::int AS n FROM charts WHERE id=$1', [purgePointers.chart_id]
+    )).rows[0].n, 0);
+    assert.deepEqual(
+      (await api('get', 'dashboards/' + purgeDash.id, editor).expect(200)).body.widgets, []
+    );
+    await api('delete', 'dashboards/' + purgeDash.id, editor).expect(200);
     await api('delete', 'projects/' + projectA.id, admin).expect(409);
 
     await api('put', 'projects/' + projectA.id + '/members/' + editorUser.id, admin)

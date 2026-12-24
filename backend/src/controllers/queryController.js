@@ -123,7 +123,9 @@ async function remove(req, res) {
   const existing = await queryRepo.findById(req.params.id);
   if (!existing) throw new NotFoundError('Query not found');
   if (await queryRepo.remove(req.params.id, req.user?.role === 'admin') === false) {
-    throw new ConflictError('Remove dashboard widgets and saved chart history before deleting this query');
+    throw new ConflictError(
+      'Query is still used by dashboard widgets or saved chart history. Remove its dashboards, or ask an administrator to force-delete it and discard that history.'
+    );
   }
   res.json({ success: true });
 }
