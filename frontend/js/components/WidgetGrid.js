@@ -11,6 +11,7 @@
 import Sortable from 'sortablejs';
 import { Component } from '../framework/component.js';
 import { emptyStateEl } from '../ui/states.js';
+import { icon } from '../ui/icons.js';
 import { h } from '../core/dom.js';
 
 const SIZE_TO_COLS = { sm: 4, md: 6, lg: 12 };
@@ -109,7 +110,7 @@ export class WidgetGrid extends Component {
           this._root?.querySelectorAll('.widget-menu.open').forEach(m => m.classList.remove('open'));
           menuWrap.classList.toggle('open', !isOpen);
         },
-      }, '⋯'),
+      }, icon('more', { size: 16 })),
       h('div', { class: 'widget-menu-pop', role: 'menu' },
         h('div', { class: 'widget-menu-size' }, h('span', {}, 'Size'), sizeSelect),
         !isText && this.props.onRefresh ? item('Refresh', () => this.props.onRefresh(w.id)) : null,
@@ -202,7 +203,7 @@ export class WidgetGrid extends Component {
     if (density) grid.dataset.density = density;
 
     if (!widgets.length) {
-      const empty = emptyStateEl('⊕', 'No widgets yet. Add a widget to get started.');
+      const empty = emptyStateEl('connection', 'No widgets yet. Add a widget to get started.');
       empty.style.gridColumn = '1 / -1';
       grid.appendChild(empty);
       return grid;

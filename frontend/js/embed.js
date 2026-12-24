@@ -45,7 +45,14 @@ function renderWidget(widget, result, root) {
         yLabel: config.y_label || yColumn,
         numberFormat: config.number_format === 'compact' ? 'compact' : 'number',
       });
-    content.replaceChildren(canvas);
+    content.replaceChildren(
+      h('div', { class: 'chart-canvas-host' }, canvas),
+      ...(typeof Charts.chartDataAlternative === 'function'
+        ? [Charts.chartDataAlternative(result.columns, result.rows, {
+            summary: 'View chart data', columns: [xColumn, yColumn],
+          })]
+        : []),
+    );
   }
   if (result.truncated && type !== 'metric') content.append(h('p', { class: 'embed-widget-note', role: 'status' },
     'The source limited this result; only the returned rows are shown.'));

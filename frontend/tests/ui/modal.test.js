@@ -7,7 +7,7 @@ function setupModal() {
     <dialog id="modal">
       <div class="modal-header">
         <h2 id="modal-title"></h2>
-        <button id="modal-close-btn">×</button>
+        <button id="modal-close-btn" aria-label="Close dialog"></button>
       </div>
       <div id="modal-body"></div>
     </dialog>

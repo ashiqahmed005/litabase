@@ -25,7 +25,7 @@ function _render() {
   const root = document.getElementById('alerts-list');
   root.replaceChildren();
   if (!alerts?.length) {
-    root.appendChild(emptyStateEl('⚑', 'No threshold alerts yet.'));
+    root.appendChild(emptyStateEl('alert', 'No threshold alerts yet.'));
     return;
   }
 

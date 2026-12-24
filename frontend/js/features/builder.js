@@ -10,6 +10,7 @@ import { Toast } from '../ui/toast.js';
 import { ConnectionService } from '../services/connection.service.js';
 import { generateSelect, aggregateAliasList } from '../core/sqlBuilder.js';
 import { h } from '../core/dom.js';
+import { icon } from '../ui/icons.js';
 
 // ── State ─────────────────────────────────────────────────────────────────────
 let _connections = [];
@@ -443,7 +444,7 @@ function _filterRow(f, onRemove) {
 
   return h('div', { class: 'builder-row' },
     colSel, opSel, valInput,
-    h('button', { type: 'button', class: 'builder-row-remove', 'aria-label': 'Remove filter', onClick: onRemove }, '✕'),
+    h('button', { type: 'button', class: 'builder-row-remove', 'aria-label': 'Remove filter', onClick: onRemove }, icon('close', { size: 14 })),
   );
 }
 
@@ -550,7 +551,7 @@ function _renderGroupCard() {
           _retargetAggregateSortAliases(previousAliases);
           row.remove(); refreshHaving(); refreshMetricReferences(); _refreshSortRows(); _updatePreview();
         },
-      }, '✕'),
+      }, icon('close', { size: 14 })),
     );
     rowsBox.appendChild(row);
   };
@@ -608,7 +609,7 @@ function _renderGroupCard() {
       h('button', { type: 'button', class: 'builder-row-remove', 'aria-label': 'Remove HAVING filter', onClick: () => {
         _state.having = _state.having.filter(item => item !== filter);
         row.remove(); _updatePreview();
-      } }, '✕'));
+      } }, icon('close', { size: 14 })));
     havingRows.appendChild(row);
     _updatePreview();
   };
@@ -666,7 +667,7 @@ function _renderGroupCard() {
           _state.orderBy = _state.orderBy.filter(order => order.col !== metric.alias);
           row.remove(); _refreshSortRows(); _updatePreview();
         },
-      }, '✕'),
+      }, icon('close', { size: 14 })),
     );
     metricRows.appendChild(row);
   };
@@ -722,7 +723,7 @@ function _renderSortCard() {
       h('button', {
         type: 'button', class: 'builder-row-remove', 'aria-label': 'Remove sort',
         onClick: () => { _state.orderBy = _state.orderBy.filter(x => x !== order); row.remove(); _updatePreview(); },
-      }, '✕'),
+      }, icon('close', { size: 14 })),
     );
     rowsBox.appendChild(row);
   };

@@ -15,7 +15,7 @@ export class ScheduleList extends Component {
     const ul = h('ul', { class: 'list', role: 'list' });
 
     if (items === null) { ul.appendChild(loadingEl()); return ul; }
-    if (!items.length)  { ul.appendChild(emptyStateEl('◷', 'No scheduled reports yet.')); return ul; }
+    if (!items.length)  { ul.appendChild(emptyStateEl('schedule', 'No scheduled reports yet.')); return ul; }
 
     items.forEach(s => {
       const recipientsSub = `Dashboard: ${s.dashboard_name || ''} · Cron: ${s.cron_expression} · Recipients: ${s.recipients.join(', ')}`;

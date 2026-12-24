@@ -4,8 +4,20 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="description" content="Litabase — a lightweight SQL workbench for exploring and visualising database data." />
-  <meta name="theme-color" content="#1e1e2e" />
+  <meta name="theme-color" content="#f6f7f9" />
   <title>Litabase</title>
+  <script>
+    (() => {
+      try {
+        const saved = localStorage.getItem('litabase:theme');
+        const theme = saved === 'light' || saved === 'dark'
+          ? saved
+          : (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        document.documentElement.dataset.theme = theme;
+      } catch { document.documentElement.dataset.theme = 'light'; }
+    })();
+  </script>
+  <link rel="stylesheet" href="css/tokens.css" />
   <link rel="stylesheet" href="css/style.css" />
 </head>
 <body>
@@ -20,17 +32,27 @@
 
     <header id="header">
       <div class="header-brand">
-        <span class="header-logo">◈</span>
+        <span class="header-logo" data-icon="logo" aria-hidden="true"></span>
         <div>
           <div class="header-app-name">Litabase</div>
           <div class="header-tagline">SQL workbench &amp; data explorer</div>
         </div>
       </div>
+      <div id="project-context" class="header-project hidden">
+        <label for="project-switcher" class="sr-only">Project</label>
+        <select id="project-switcher" class="select select-sm header-project-select" aria-label="Active project"></select>
+        <button type="button" id="new-project-btn" class="btn btn-secondary btn-sm header-project-new hidden" aria-label="New project"><span aria-hidden="true">+</span><span class="header-project-new-label"> New project</span></button>
+      </div>
       <div class="header-right">
+        <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch theme" aria-pressed="false">
+          <span data-theme-icon aria-hidden="true"></span>
+        </button>
         <span id="user-name" class="user-name"></span>
         <button type="button" id="logout-btn" class="btn-link">Logout</button>
         <button type="button" id="sidebar-toggle" class="sidebar-toggle" aria-label="Toggle navigation"
-                aria-controls="sidebar" aria-expanded="false">☰</button>
+                aria-controls="sidebar" aria-expanded="false">
+          <span data-icon="menu" aria-hidden="true"></span>
+        </button>
       </div>
     </header>
 

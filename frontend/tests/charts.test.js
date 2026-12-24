@@ -13,9 +13,9 @@ vi.mock('chart.js/auto', () => ({
 describe('chart drill-down point values', () => {
   beforeEach(() => { mocks.config = null; });
 
-  it('preserves numeric and numeric-looking text labels in point callbacks', () => {
+  it('preserves numeric and numeric-looking text labels in point callbacks', async () => {
     const points = [];
-    Charts.renderChart(document.createElement('canvas'), 'bar', ['bucket', 'revenue'], [
+    await Charts.renderChart(document.createElement('canvas'), 'bar', ['bucket', 'revenue'], [
       [1, 10],
       ['001', 20],
     ], 'bucket', 'revenue', { onClick: point => points.push(point) });
@@ -26,21 +26,25 @@ describe('chart drill-down point values', () => {
     expect(points.map(point => point.label)).toEqual([1, '001']);
   });
 
-  it('renders configured axis labels and compact number formatting for chart ticks and tooltips', () => {
-    Charts.renderWidgetChart(document.createElement('canvas'), { instance: null }, 'bar',
+  it('renders configured axis labels, zero-based bars and compact number formatting', async () => {
+    const canvas = document.createElement('canvas');
+    await Charts.renderWidgetChart(canvas, { instance: null }, 'bar',
       ['region', 'revenue'], [['North', 1200]], 'region', 'revenue', {
         xLabel: 'Sales region', yLabel: 'Revenue', numberFormat: 'compact',
       });
 
     expect(mocks.config.options.scales.x.title).toMatchObject({ display: true, text: 'Sales region' });
     expect(mocks.config.options.scales.y.title).toMatchObject({ display: true, text: 'Revenue' });
+    expect(mocks.config.options.scales.y.beginAtZero).toBe(true);
     expect(mocks.config.options.scales.y.ticks.callback(1200)).toBe('1.2K');
     expect(mocks.config.options.plugins.tooltip.callbacks.label({ label: 'North', parsed: { y: 1200 } }))
       .toBe('North: 1.2K');
+    expect(canvas.getAttribute('role')).toBe('img');
+    expect(canvas.getAttribute('aria-label')).toContain('Bar chart showing Revenue by Sales region');
   });
 
-  it('keeps small values distinguishable and preserves both scatter coordinates in tooltips', () => {
-    Charts.renderWidgetChart(document.createElement('canvas'), { instance: null }, 'scatter',
+  it('keeps small values distinguishable and preserves both scatter coordinates in tooltips', async () => {
+    await Charts.renderWidgetChart(document.createElement('canvas'), { instance: null }, 'scatter',
       ['sample_size', 'conversion'], [[0.001, 0.004], [0, 0.005]], 'sample_size', 'conversion', {
         xLabel: 'Sample size', yLabel: 'Conversion', numberFormat: 'number',
       });
@@ -58,5 +62,18 @@ describe('chart drill-down point values', () => {
       label: 'Large total',
       parsed: { y: 1234567890123456 },
     })).toBe('Large total: 1,234,567,890,123,456');
+  });
+
+  it('builds a visible data table alternative for the plotted columns', () => {
+    const alt = Charts.chartDataAlternative(
+      ['region', 'revenue', 'notes'],
+      [['North', 1200, 'hidden'], ['South', 900, 'hidden']],
+      { summary: 'View chart data for Revenue', columns: ['region', 'revenue'] },
+    );
+    expect(alt.tagName).toBe('DETAILS');
+    expect(alt.querySelector('summary').textContent).toBe('View chart data for Revenue (2 rows)');
+    expect([...alt.querySelectorAll('thead th')].map(th => th.textContent)).toEqual(['region', 'revenue']);
+    expect(alt.textContent).toContain('North');
+    expect(alt.textContent).not.toContain('hidden');
   });
 });

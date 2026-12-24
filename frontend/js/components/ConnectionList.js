@@ -15,7 +15,7 @@ export class ConnectionList extends Component {
     const ul = h('ul', { class: 'list', role: 'list' });
 
     if (items === null) { ul.appendChild(loadingEl()); return ul; }
-    if (!items.length)  { ul.appendChild(emptyStateEl('⊕', 'No connections yet.')); return ul; }
+    if (!items.length)  { ul.appendChild(emptyStateEl('connection', 'No connections yet.')); return ul; }
 
     items.forEach(conn => {
       ul.appendChild(
