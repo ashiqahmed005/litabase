@@ -2,6 +2,7 @@ const crypto = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
 const db = require('../db');
 const projectRepo = require('./projectRepository');
+const chartRetention = require('./chartRetentionRepository');
 const {
   ForbiddenError, NotFoundError, ConflictError,
 } = require('../errors/AppError');
@@ -36,6 +37,22 @@ async function assertAuthoringAccess(dashboardId, user, client = db, { forUpdate
     throw new ForbiddenError();
   }
   return dashboard;
+}
+
+async function assertRevisionMutationAllowed(dashboardId, client) {
+  const { rowCount } = await client.query(
+    `SELECT 1 FROM project_dashboard_publications WHERE dashboard_id=$1
+     UNION ALL SELECT 1 FROM dashboard_grants WHERE dashboard_id=$1
+     UNION ALL SELECT 1 FROM schedules WHERE dashboard_id=$1
+     UNION ALL SELECT 1 FROM delivery_grants WHERE dashboard_id=$1
+     UNION ALL SELECT 1 FROM dashboard_embed_grants
+       WHERE dashboard_id=$1 AND revoked_at IS NULL AND expires_at>NOW()
+     LIMIT 1`,
+    [dashboardId]
+  );
+  if (rowCount) {
+    throw new ForbiddenError('Withdraw dashboard shares before changing this publication history.');
+  }
 }
 
 async function assertConnectionsAccessible(dashboard, connectionIds, user, client = db) {
@@ -204,6 +221,9 @@ async function previewRevision(dashboardId, revisionId, user) {
     if (!found.rowCount) throw new NotFoundError('Dashboard revision not found');
     const placements = await loadRevisionPlacements(client, revisionId);
     await assertConnectionsAccessible(
+      dashboard, await currentWidgetConnectionIds(client, dashboardId), user, client
+    );
+    await assertConnectionsAccessible(
       dashboard, await revisionConnectionIds(client, revisionId), user, client
     );
     await client.query('COMMIT');
@@ -251,7 +271,7 @@ async function createChartRevision(client, chart, {
   return inserted.rows[0];
 }
 
-async function snapshotChartForWidget(client, dashboard, widget, userId) {
+async function snapshotChartForWidget(client, dashboard, widget, userId, lockedCharts) {
   const queryId = widget.query_id;
   const queryRevisionId = widget.revision_id;
   if (!queryId || !queryRevisionId) {
@@ -261,7 +281,9 @@ async function snapshotChartForWidget(client, dashboard, widget, userId) {
   const chartConfig = widget.chart_config ?? {};
   let chart = null;
   if (widget.chart_id) {
-    chart = await lockChart(client, widget.chart_id);
+    chart = lockedCharts?.has(widget.chart_id)
+      ? lockedCharts.get(widget.chart_id)
+      : await lockChart(client, widget.chart_id);
   }
   if (widget.chart_id && widget.chart_revision_id && chart) {
     const existing = await client.query(
@@ -326,6 +348,7 @@ async function appendRevision(client, dashboardId, dashboard, widgets, {
     ]
   );
   const savedRevision = inserted.rows[0];
+  const lockedCharts = await chartRetention.lockCharts(client, widgets.map(widget => widget.chart_id));
   let placementCount = 0;
   for (const widget of widgets) {
     if ((widget.chart_type || 'table') === 'text') {
@@ -345,7 +368,7 @@ async function appendRevision(client, dashboardId, dashboard, widgets, {
       placementCount += 1;
       continue;
     }
-    const chart = await snapshotChartForWidget(client, dashboard, widget, user.id);
+    const chart = await snapshotChartForWidget(client, dashboard, widget, user.id, lockedCharts);
     await client.query(
       'UPDATE widgets SET chart_id=$3, chart_revision_id=$4 WHERE id=$1 AND dashboard_id=$2',
       [widget.id, dashboardId, chart.chartId, chart.chartRevisionId]
@@ -388,6 +411,7 @@ async function appendRevision(client, dashboardId, dashboard, widgets, {
 
 async function saveRevision(dashboardId, { expected_draft_version: expected, note }, user, client) {
   const dashboard = await assertAuthoringAccess(dashboardId, user, client, { forUpdate: true });
+  await assertRevisionMutationAllowed(dashboardId, client);
   if (dashboard.draft_version !== expected) {
     throw new ConflictError('Dashboard changed since it was last loaded. Refresh before saving a version.');
   }
@@ -435,6 +459,7 @@ async function restoreRevision(
   dashboardId, revisionId, { expected_draft_version: expected }, user, client
 ) {
   const dashboard = await assertAuthoringAccess(dashboardId, user, client, { forUpdate: true });
+  await assertRevisionMutationAllowed(dashboardId, client);
   if (dashboard.draft_version !== expected) {
     throw new ConflictError('Dashboard changed since it was last loaded. Refresh before restoring a version.');
   }
@@ -550,6 +575,9 @@ async function restoreRevision(
     'DELETE FROM widgets WHERE dashboard_id=$1 AND NOT (id = ANY($2::uuid[]))',
     [dashboardId, restoredIds]
   );
+  await chartRetention.removeOrphanCharts(
+    client, currentWidgets.map(widget => widget.chart_id)
+  );
   await client.query(
     'INSERT INTO admin_events(actor,action,target,detail) VALUES ($1,$2,$3,$4)',
     [
@@ -592,7 +620,8 @@ async function resolveChartRevisionForWidget(dashboardId, chartRevisionId, user,
      FROM chart_revisions cr
      JOIN charts c ON c.id=cr.chart_id
      JOIN query_revisions qr ON qr.id=cr.query_revision_id
-     WHERE cr.id=$1`,
+     WHERE cr.id=$1
+     FOR SHARE OF c`,
     [chartRevisionId]
   );
   const chart = rows[0];

@@ -152,8 +152,22 @@ describe('remove()', () => {
       'SELECT id FROM queries WHERE id=$1 FOR UPDATE', ['q1']
     );
     expect(client.query).toHaveBeenCalledWith(
+      expect.stringMatching(/SELECT id FROM dashboards[\s\S]*ORDER BY id FOR UPDATE/), ['q1']
+    );
+    expect(client.query).toHaveBeenCalledWith(
       expect.stringMatching(/DELETE FROM widgets w[\s\S]*w\.query_id=\$1[\s\S]*FROM chart_revisions cr/), ['q1']
     );
+    const dashboardLock = client.query.mock.calls.findIndex(([sql]) =>
+      sql.includes('SELECT id FROM dashboards'));
+    const widgetDelete = client.query.mock.calls.findIndex(([sql]) =>
+      sql.includes('DELETE FROM widgets w'));
+    const chartLock = client.query.mock.calls.findIndex(([sql]) =>
+      sql.includes('SELECT id, project_id FROM charts WHERE id = ANY'));
+    const revisionDelete = client.query.mock.calls.findIndex(([sql]) =>
+      sql === 'DELETE FROM chart_revisions WHERE query_id=$1');
+    expect(dashboardLock).toBeLessThan(widgetDelete);
+    expect(widgetDelete).toBeLessThan(chartLock);
+    expect(chartLock).toBeLessThan(revisionDelete);
     expect(client.query).toHaveBeenCalledWith(
       expect.stringMatching(/DELETE FROM dashboard_revision_placements p[\s\S]*USING chart_revisions cr/), ['q1']
     );
@@ -162,7 +176,7 @@ describe('remove()', () => {
     );
     expect(client.query).toHaveBeenCalledWith('DELETE FROM queries WHERE id=$1', ['q1']);
     expect(client.query).toHaveBeenCalledWith(
-      expect.stringMatching(/DELETE FROM charts c[\s\S]*NOT EXISTS \(SELECT 1 FROM chart_revisions cr/),
+      expect.stringMatching(/DELETE FROM charts c[\s\S]*NOT EXISTS \(\s*SELECT 1 FROM chart_revisions cr/),
       [['ch1']]
     );
     expect(client.query).toHaveBeenCalledWith('COMMIT');

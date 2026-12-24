@@ -14,6 +14,10 @@ async function history(dashboard, widget, userId) {
 }
 
 async function publish(dashboard, widget, revision, expected, client, userId) {
+  await client.query(
+    'SELECT id FROM dashboards WHERE id=$1 AND project_id IS NULL FOR UPDATE',
+    [dashboard]
+  );
   const { rows } = await client.query(
     `UPDATE widgets w SET revision_id=r.id
      FROM query_revisions r, dashboards d WHERE w.dashboard_id=$1 AND w.id=$2 AND r.id=$3

@@ -1,5 +1,6 @@
 const db = require('../db');
 const projectRepo = require('./projectRepository');
+const chartRetention = require('./chartRetentionRepository');
 
 function projectSource(projectExpr, connectionExpr, userExpr) {
   return projectRepo.sourceAccessSql(projectExpr, connectionExpr, userExpr);
@@ -146,6 +147,18 @@ async function remove(id, admin = false) {
     );
     const chartIds = chartRows.rows.map(row => row.chart_id);
     await client.query(
+      `SELECT id FROM dashboards
+       WHERE id IN (
+         SELECT w.dashboard_id FROM widgets w
+         WHERE w.query_id=$1
+            OR EXISTS (
+              SELECT 1 FROM chart_revisions cr
+              WHERE cr.id=w.chart_revision_id AND cr.query_id=$1
+            )
+       )
+       ORDER BY id FOR UPDATE`, [id]
+    );
+    await client.query(
       `DELETE FROM widgets w
        WHERE w.query_id=$1
           OR EXISTS (
@@ -153,6 +166,7 @@ async function remove(id, admin = false) {
             WHERE cr.id=w.chart_revision_id AND cr.query_id=$1
           )`, [id]
     );
+    if (chartIds.length) await chartRetention.lockCharts(client, chartIds);
     await client.query(
       `DELETE FROM dashboard_revision_placements p
        USING chart_revisions cr
@@ -160,15 +174,7 @@ async function remove(id, admin = false) {
     );
     await client.query('DELETE FROM chart_revisions WHERE query_id=$1', [id]);
     const result = await client.query('DELETE FROM queries WHERE id=$1', [id]);
-    if (chartIds.length) {
-      await client.query(
-        `DELETE FROM charts c
-         WHERE c.id = ANY($1::uuid[])
-           AND NOT EXISTS (SELECT 1 FROM widgets w WHERE w.chart_id = c.id)
-           AND NOT EXISTS (SELECT 1 FROM chart_revisions cr WHERE cr.chart_id = c.id)`,
-        [chartIds]
-      );
-    }
+    await chartRetention.removeOrphanCharts(client, chartIds, { locked: true });
     await client.query('COMMIT');
     return result.rowCount > 0;
   } catch (error) {

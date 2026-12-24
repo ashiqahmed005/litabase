@@ -130,6 +130,31 @@ describe('findWithWidgets()', () => {
     expect(result.widgets[0].chart_revision_id).toBeUndefined();
   });
 
+  it('hides authoring metadata from installation editors who only have publication access', async () => {
+    db.query.mockResolvedValueOnce({ rows: [{
+      ...dash, draft_version: '3', filters: [], can_author: false,
+    }] }).mockResolvedValueOnce({ rows: [{
+      ...widget, chart_id: 'ch1', chart_revision_id: 'cr1',
+    }] });
+
+    const result = await repo.findWithWidgets('d1', { id: 'editor-1', role: 'editor' });
+
+    expect(result.draft_version).toBeUndefined();
+    expect(result.filters).toBeUndefined();
+    expect(result).not.toHaveProperty('can_author');
+    expect(result.widgets[0].chart_id).toBeUndefined();
+    expect(result.widgets[0].chart_revision_id).toBeUndefined();
+  });
+
+  it('normalizes draft_version for authorized authors', async () => {
+    db.query.mockResolvedValueOnce({ rows: [{
+      ...dash, draft_version: '3', filters: [], can_author: true,
+    }] }).mockResolvedValueOnce({ rows: [widget] });
+
+    const result = await repo.findWithWidgets('d1', { id: 'editor-1', role: 'editor' });
+    expect(result.draft_version).toBe(3);
+  });
+
   it('gates SQL and connection metadata on live project source access for published readers', async () => {
     db.query.mockResolvedValueOnce({ rows: [{ id: 'd1', project_id: 'p1' }] })
       .mockResolvedValueOnce({ rows: [widget] });
@@ -148,6 +173,24 @@ describe('findWithWidgets()', () => {
     const result = await repo.findAll({ id: 'viewer-1', role: 'viewer' }, { legacy: true });
     expect(result[0].project_id).toBeNull();
     expect(db.query.mock.calls[0][0]).toContain('d.project_id IS NULL OR EXISTS (SELECT 1 FROM dashboard_grants');
+  });
+
+  it('hides authoring fields when an installation editor only has publication access', async () => {
+    db.query.mockResolvedValue({ rows: [{
+      ...dash, draft_version: '3', filters: [], can_author: false,
+    }] });
+    const result = await repo.findAll({ id: 'editor-1', role: 'editor' });
+    expect(result[0].draft_version).toBeUndefined();
+    expect(result[0].filters).toBeUndefined();
+    expect(result[0]).not.toHaveProperty('can_author');
+  });
+
+  it('normalizes draft_version when an editor authored the listed dashboard', async () => {
+    db.query.mockResolvedValue({ rows: [{
+      ...dash, draft_version: '3', filters: [], can_author: true,
+    }] });
+    const result = await repo.findAll({ id: 'editor-1', role: 'editor' });
+    expect(result[0].draft_version).toBe(3);
   });
 });
 
@@ -200,6 +243,12 @@ describe('create()', () => {
     );
     expect(result).toEqual(dash);
   });
+
+  it('returns draft_version as a number', async () => {
+    db.query.mockResolvedValue({ rows: [{ ...dash, draft_version: '2' }] });
+    const result = await repo.create({ name: 'Sales', createdBy: 'u1' });
+    expect(result.draft_version).toBe(2);
+  });
 });
 
 describe('update()', () => {
@@ -215,6 +264,16 @@ describe('update()', () => {
     expect(result.name).toBe('New Name');
   });
 
+  it('normalizes draft_version in update and no-field responses', async () => {
+    db.query.mockResolvedValueOnce({ rows: [{ ...dash, draft_version: '4' }] });
+    const updated = await repo.update('d1', { name: 'New Name' });
+    expect(updated.draft_version).toBe(4);
+
+    db.query.mockResolvedValueOnce({ rows: [{ ...dash, draft_version: '5' }] });
+    const fallback = await repo.update('d1', {});
+    expect(fallback.draft_version).toBe(5);
+  });
+
   it('returns null when id does not exist', async () => {
     db.query.mockResolvedValue({ rows: [] });
     expect(await repo.update('nope', { name: 'x', layout: [] })).toBeNull();
@@ -226,6 +285,22 @@ describe('remove()', () => {
     db.query.mockResolvedValue({});
     await repo.remove('d1');
     expect(db.query).toHaveBeenCalledWith(expect.stringContaining('DELETE FROM dashboards'), ['d1']);
+  });
+
+  it('locks candidate charts before deleting the dashboard and cleans them afterward', async () => {
+    const client = { query: jest.fn()
+      .mockResolvedValueOnce({ rows: [{ chart_id: 'ch1' }] })
+      .mockResolvedValueOnce({ rows: [{ id: 'ch1' }] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] }) };
+    await repo.remove('d1', client);
+
+    expect(client.query.mock.calls[0][0]).toContain('SELECT DISTINCT chart_id');
+    expect(client.query.mock.calls[1][0]).toBe(
+      'SELECT id, project_id FROM charts WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE'
+    );
+    expect(client.query.mock.calls[2][0]).toContain('DELETE FROM dashboards');
+    expect(client.query.mock.calls[3][0]).toContain('DELETE FROM charts c');
   });
 });
 
@@ -298,16 +373,25 @@ describe('updateWidget()', () => {
 
   it('clears query_id and revision_id when saving a text card', async () => {
     const text = { ...widget, chart_type: 'text', query_id: null, revision_id: null };
-    db.query.mockResolvedValue({ rows: [text] });
+    db.query
+      .mockResolvedValueOnce({ rows: [{ chart_id: 'ch1' }] })
+      .mockResolvedValueOnce({ rows: [text] })
+      .mockResolvedValueOnce({ rows: [{ id: 'ch1' }] })
+      .mockResolvedValueOnce({ rows: [] });
 
     const result = await repo.updateWidget('d1', 'w1', {
       query_id: 'ignored', chart_type: 'text', chart_config: { content: 'Note' },
     });
 
-    const [sql, params] = db.query.mock.calls[0];
+    expect(db.query.mock.calls[0][0]).toContain('SELECT chart_id FROM widgets');
+    const [sql, params] = db.query.mock.calls[1];
     expect(sql).toContain('query_id=NULL, revision_id=NULL');
     expect(sql).not.toContain('query_id=$');
     expect(params).toEqual(['text', '{"content":"Note"}', 'w1', 'd1']);
+    expect(db.query.mock.calls[2][0]).toBe(
+      'SELECT id, project_id FROM charts WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE'
+    );
+    expect(db.query.mock.calls[3][0]).toContain('DELETE FROM charts c');
     expect(result).toEqual(text);
   });
 
@@ -372,5 +456,22 @@ describe('removeWidget()', () => {
       expect.stringContaining('DELETE FROM widgets'),
       ['w1', 'd1']
     );
+  });
+
+  it('removes the previous chart when deleting its final reference', async () => {
+    db.query
+      .mockResolvedValueOnce({ rows: [{ chart_id: 'ch1' }] })
+      .mockResolvedValueOnce({ rowCount: 1 })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] });
+
+    await repo.removeWidget('d1', 'w1');
+
+    expect(db.query.mock.calls[0][0]).toContain('SELECT chart_id FROM widgets');
+    expect(db.query.mock.calls[1][0]).toContain('DELETE FROM widgets');
+    expect(db.query.mock.calls[2][0]).toBe(
+      'SELECT id, project_id FROM charts WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE'
+    );
+    expect(db.query.mock.calls[3][0]).toContain('DELETE FROM charts c');
   });
 });

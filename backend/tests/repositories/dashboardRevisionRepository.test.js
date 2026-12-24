@@ -47,12 +47,18 @@ const textWidget = {
 };
 
 describe('saveRevision()', () => {
-  function handlers({ draftVersion = '2', connections = [], widgets = [dataWidget, textWidget] } = {}) {
+  function handlers({
+    draftVersion = '2', connections = [], widgets = [dataWidget, textWidget],
+    published = false, chartRows = [{ id: 'ch1', project_id: null }],
+  } = {}) {
     let revisionCount = 0;
     let placementCount = 0;
     return [
       ...TX,
       [/FROM dashboards WHERE id=\$1 FOR UPDATE/, { rows: [{ ...legacyDashboard, draft_version: draftVersion }] }],
+      [/FROM project_dashboard_publications WHERE dashboard_id=\$1/, {
+        rows: published ? [{ one: 1 }] : [], rowCount: published ? 1 : 0,
+      }],
       [/SELECT DISTINCT r\.connection_id FROM widgets w/, { rows: [{ connection_id: 'c1' }] }],
       [/AS candidate\(cid\) WHERE NOT EXISTS/, { rows: connections }],
       [/SELECT \* FROM widgets WHERE dashboard_id=\$1/, { rows: widgets }],
@@ -65,7 +71,7 @@ describe('saveRevision()', () => {
           note: params[6], created_by: params[7],
         }] };
       }],
-      [/SELECT id, project_id FROM charts WHERE id=\$1 FOR UPDATE/, { rows: [{ id: 'ch1', project_id: null }] }],
+      [/FROM charts WHERE id = ANY/, { rows: chartRows, rowCount: chartRows.length }],
       [/SELECT \* FROM chart_revisions WHERE id=\$1 AND chart_id=\$2/, { rows: [{
         id: 'cr1', chart_id: 'ch1', query_id: 'q1', query_revision_id: 'qr1',
         title: 'Revenue', chart_type: 'bar', chart_config: { x_column: 'region' },
@@ -125,19 +131,62 @@ describe('saveRevision()', () => {
     expect(client.query.mock.calls.some(([sql]) => sql.includes('INSERT INTO dashboard_revisions'))).toBe(false);
   });
 
+  it('rejects revision saves while legacy delivery channels remain active', async () => {
+    const client = makeClient(handlers({ published: true }));
+    await expect(repo.saveRevision('d1', {
+      expected_draft_version: 2,
+    }, { id: 'admin-1', role: 'admin' }, client)).rejects.toBeInstanceOf(ForbiddenError);
+    expect(client.query.mock.calls.some(([sql]) => sql.includes('INSERT INTO dashboard_revisions'))).toBe(false);
+  });
+
+  it('locks shared charts in id order before processing widgets', async () => {
+    const first = { ...dataWidget, id: 'w1', chart_id: 'ch-b' };
+    const second = { ...dataWidget, id: 'w2', chart_id: 'ch-a', position: { order: 1 } };
+    const lockedIds = [];
+    const client = makeClient([
+      ...TX,
+      [/FROM dashboards WHERE id=\$1 FOR UPDATE/, { rows: [legacyDashboard] }],
+      [/FROM project_dashboard_publications WHERE dashboard_id=\$1/, { rows: [], rowCount: 0 }],
+      [/SELECT DISTINCT r\.connection_id FROM widgets w/, { rows: [{ connection_id: 'c1' }] }],
+      [/AS candidate\(cid\) WHERE NOT EXISTS/, { rows: [] }],
+      [/SELECT \* FROM widgets WHERE dashboard_id=\$1/, { rows: [first, second] }],
+      [/SELECT COALESCE\(MAX\(revision\), 0\) \+ 1 AS revision FROM dashboard_revisions/, { rows: [{ revision: '2' }] }],
+      [/INSERT INTO dashboard_revisions/, { rows: [{ id: 'dr2', revision: '2' }] }],
+      [/FROM charts WHERE id = ANY/, params => {
+        lockedIds.push(...params[0]);
+        return { rows: params[0].map(id => ({ id, project_id: null })), rowCount: params[0].length };
+      }],
+      [/SELECT \* FROM chart_revisions WHERE id=\$1 AND chart_id=\$2/, { rows: [] }],
+      [/SELECT COALESCE\(MAX\(revision\), 0\) \+ 1 AS revision FROM chart_revisions/, { rows: [{ revision: '2' }] }],
+      [/INSERT INTO chart_revisions/, { rows: [{ id: 'cr-new' }] }],
+      [/UPDATE widgets SET chart_id=\$3, chart_revision_id=\$4/, { rows: [], rowCount: 1 }],
+      [/INSERT INTO dashboard_revision_placements/, { rows: [], rowCount: 1 }],
+      [/INSERT INTO admin_events/, { rows: [], rowCount: 1 }],
+      [/UPDATE dashboards SET draft_version=draft_version \+ 1/, { rows: [{ draft_version: '3' }] }],
+    ]);
+
+    await repo.saveRevision('d1', { expected_draft_version: 2 }, user, client);
+
+    expect(lockedIds).toEqual(['ch-a', 'ch-b']);
+    const lockCall = client.query.mock.calls.findIndex(([sql]) => sql.includes('FROM charts WHERE id = ANY'));
+    const widgetCall = client.query.mock.calls.findIndex(([sql]) => sql.includes('UPDATE widgets SET chart_id'));
+    expect(lockCall).toBeLessThan(widgetCall);
+  });
+
   it('creates a new chart revision when the chart definition changed without mutating older ones', async () => {
     const changed = { ...dataWidget, title: 'Revenue renamed' };
     let placement = 0;
     const client = makeClient([
       ...TX,
       [/FROM dashboards WHERE id=\$1 FOR UPDATE/, { rows: [{ ...projectDashboard }] }],
+      [/FROM project_dashboard_publications WHERE dashboard_id=\$1/, { rows: [], rowCount: 0 }],
       [/FROM project_members pm JOIN users u/, { rowCount: 1, rows: [{}] }],
       [/SELECT DISTINCT r\.connection_id FROM widgets w/, { rows: [{ connection_id: 'c1' }] }],
       [/AS candidate\(cid\) WHERE NOT \(/, { rows: [] }],
       [/SELECT \* FROM widgets WHERE dashboard_id=\$1/, { rows: [changed] }],
       [/SELECT COALESCE\(MAX\(revision\), 0\) \+ 1 AS revision FROM dashboard_revisions/, { rows: [{ revision: '3' }] }],
       [/INSERT INTO dashboard_revisions/, { rows: [{ id: 'dr3', revision: '3' }] }],
-      [/SELECT id, project_id FROM charts WHERE id=\$1 FOR UPDATE/, { rows: [{ id: 'ch1', project_id: 'p1' }] }],
+      [/FROM charts WHERE id = ANY/, { rows: [{ id: 'ch1', project_id: 'p1' }], rowCount: 1 }],
       [/SELECT \* FROM chart_revisions WHERE id=\$1 AND chart_id=\$2/, { rows: [{
         id: 'cr1', chart_id: 'ch1', query_id: 'q1', query_revision_id: 'qr1',
         title: 'Revenue', chart_type: 'bar', chart_config: { x_column: 'region' },
@@ -232,7 +281,8 @@ describe('previewRevision()', () => {
       chart_config: null, connection_id: null },
   ];
 
-  function handlers(found = true, connections = []) {
+  function handlers(found = true, connections = [], currentConnections = connections) {
+    let candidateChecks = 0;
     return [
       ...TX,
       [/FROM dashboards WHERE id=\$1$/, { rows: [legacyDashboard] }],
@@ -242,10 +292,14 @@ describe('previewRevision()', () => {
         created_by: 'u1', created_by_name: 'Editor', created_at: 't0',
       }], rowCount: 1 } : { rows: [], rowCount: 0 }],
       [/FROM dashboard_revision_placements p LEFT JOIN chart_revisions cr/, { rows: placements }],
+      [/SELECT DISTINCT r\.connection_id FROM widgets w/, { rows: [{ connection_id: 'c1' }] }],
       [/SELECT DISTINCT qr\.connection_id FROM dashboard_revision_placements p JOIN chart_revisions cr/, {
         rows: [{ connection_id: 'c1' }],
       }],
-      [/AS candidate\(cid\) WHERE NOT EXISTS/, { rows: connections }],
+      [/AS candidate\(cid\) WHERE NOT EXISTS/, () => {
+        candidateChecks += 1;
+        return { rows: candidateChecks === 1 ? currentConnections : connections };
+      }],
     ];
   }
 
@@ -276,6 +330,14 @@ describe('previewRevision()', () => {
     await expect(repo.previewRevision('d1', 'dr1', user)).rejects.toBeInstanceOf(ForbiddenError);
     expect(deniedClient.query.mock.calls.some(([sql]) => sql === 'ROLLBACK')).toBe(true);
     expect(missingClient.query.mock.calls.some(([sql]) => sql === 'ROLLBACK')).toBe(true);
+  });
+
+  it('denies preview when a current draft source is revoked even if historical sources remain accessible', async () => {
+    const client = makeClient(handlers(true, [], [{ forbidden: 1 }]));
+    await expect(repo.previewRevision('d1', 'dr1', user)).rejects.toBeInstanceOf(ForbiddenError);
+    expect(client.query.mock.calls.filter(([sql]) =>
+      /AS candidate\(cid\)\s+WHERE NOT EXISTS/.test(sql)).length).toBe(1);
+    expect(client.query.mock.calls.some(([sql]) => sql === 'ROLLBACK')).toBe(true);
   });
 });
 
@@ -322,6 +384,7 @@ describe('restoreRevision()', () => {
     latestRevision = revision,
     currentWidgets = cleanWidgets,
     autoRevision = false,
+    published = false,
   } = {}) {
     let ownerCall = 0;
     let widgetUpdateCall = 0;
@@ -330,6 +393,9 @@ describe('restoreRevision()', () => {
     return [
       ...TX,
       [/FROM dashboards WHERE id=\$1 FOR UPDATE/, { rows: [dashboard] }],
+      [/FROM project_dashboard_publications WHERE dashboard_id=\$1/, {
+        rows: published ? [{ one: 1 }] : [], rowCount: published ? 1 : 0,
+      }],
       [/SELECT DISTINCT r\.connection_id FROM widgets w/, { rows: [{ connection_id: 'c1' }] }],
       [/AS candidate\(cid\) WHERE NOT EXISTS/, () => {
         connectionChecks += 1;
@@ -349,7 +415,7 @@ describe('restoreRevision()', () => {
         description: dashboard.description, layout: dashboard.layout, filters: dashboard.filters,
         note: 'Before restoring revision 1', created_by: 'u1',
       }], rowCount: 1 })],
-      [/SELECT id, project_id FROM charts WHERE id=\$1 FOR UPDATE/, { rows: [{ id: 'ch1', project_id: null }] }],
+      [/FROM charts WHERE id = ANY/, { rows: [{ id: 'ch1', project_id: null }], rowCount: 1 }],
       [/SELECT \* FROM chart_revisions WHERE id=\$1 AND chart_id=\$2/, { rows: [{
         id: 'cr1', chart_id: 'ch1', query_id: 'q1', query_revision_id: 'qr1',
         title: 'Revenue', chart_type: 'bar', chart_config: { x_column: 'region' },
@@ -365,6 +431,7 @@ describe('restoreRevision()', () => {
       [/UPDATE widgets SET query_id=NULL/, { rows: [], rowCount: 0 }],
       [/INSERT INTO widgets\(/, { rows: [], rowCount: 1 }],
       [/DELETE FROM widgets WHERE dashboard_id=\$1 AND NOT/, { rows: [], rowCount: 0 }],
+      [/DELETE FROM charts c/, { rows: [], rowCount: 0 }],
       [/INSERT INTO admin_events/, { rows: [], rowCount: 1 }],
       [/UPDATE dashboards SET draft_version=draft_version \+ 1/, () => {
         draftBump += 1;
@@ -397,6 +464,8 @@ describe('restoreRevision()', () => {
     ]);
     const deletion = client.query.mock.calls.find(([sql]) => /DELETE FROM widgets\s+WHERE dashboard_id=\$1 AND NOT/.test(sql));
     expect(deletion[1]).toEqual(['d1', ['w1', 'w2']]);
+    const cleanup = client.query.mock.calls.find(([sql]) => sql.includes('DELETE FROM charts c'));
+    expect(cleanup[1]).toEqual([['ch1']]);
     const audit = client.query.mock.calls.find(([sql]) => sql.includes('INSERT INTO admin_events'));
     expect(audit[1].slice(0, 3)).toEqual(['u1', 'dashboard.revision.restore', 'd1']);
     expect(audit[1][3]).toContain('"revision_id":"dr1"');
@@ -433,6 +502,14 @@ describe('restoreRevision()', () => {
     expect(insertCall).toBeGreaterThan(-1);
     expect(insertCall).toBeLessThan(updateCall);
     expect(client.release).not.toHaveBeenCalled();
+  });
+
+  it('rejects restoring while legacy delivery channels remain active', async () => {
+    const client = makeClient(handlers({ published: true }));
+    await expect(repo.restoreRevision('d1', 'dr1', {
+      expected_draft_version: 5,
+    }, { id: 'admin-1', role: 'admin' }, client)).rejects.toBeInstanceOf(ForbiddenError);
+    expect(client.query.mock.calls.some(([sql]) => /UPDATE dashboards\s+SET name/.test(sql))).toBe(false);
   });
 
   it('rejects stale restores and revoked historical sources before mutating the draft', async () => {
@@ -483,6 +560,7 @@ describe('resolveChartRevisionForWidget()', () => {
     }));
     expect(resolved).not.toHaveProperty('chart_project_id');
     expect(resolved).not.toHaveProperty('connection_id');
+    expect(client.query.mock.calls.some(([sql]) => sql.includes('FOR SHARE OF c'))).toBe(true);
   });
 
   it('denies cross-project, text, missing-source, missing-revision, and revoked source cases', async () => {
