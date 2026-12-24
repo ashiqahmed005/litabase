@@ -46,7 +46,7 @@ async function assertPublishable(projectId, dashboardId, adminId, client = db) {
        ON r.id=w.revision_id AND r.query_id=w.query_id
      WHERE w.dashboard_id=$1 AND (
        (w.chart_type='text' AND w.query_id IS NOT NULL)
-       OR (w.chart_type<>'text' AND (
+       OR (COALESCE(w.chart_type, 'table')<>'text' AND (
          r.id IS NULL OR NOT (${projectRepo.sourceAccessSql('$2', 'r.connection_id', '$3')})
        ))
      )

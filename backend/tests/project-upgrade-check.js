@@ -436,6 +436,22 @@ async function check() {
        VALUES ($1,$2,$3,'Orders','table'),($4,$5,$6,'Orders','table')`,
       [projectWidgetA, projectDashA, projectQueryA, projectWidgetB, projectDashB, projectQueryB]
     );
+    const invalidNullChartDashboard = crypto.randomUUID();
+    await db.query('INSERT INTO dashboards(id,name,created_by,project_id) VALUES($1,$2,$3,$4)',
+      [invalidNullChartDashboard, 'Invalid null chart type', adminId, projectA]);
+    await db.query('INSERT INTO widgets(dashboard_id,title,chart_type) VALUES($1,$2,NULL)',
+      [invalidNullChartDashboard, 'Missing data definition']);
+    const projectPublicationRepository = require('../src/repositories/projectPublicationRepository');
+    await assert.rejects(
+      projectPublicationRepository.assertPublishable(projectA, invalidNullChartDashboard, adminId, db),
+      { statusCode: 403 }
+    );
+    const invalidNullChartReview = await request(app).get('/api/dashboards/' + invalidNullChartDashboard)
+      .set('Authorization', 'Bearer ' + adminToken).expect(200);
+    await request(app).put(`/api/projects/${projectA}/publications/${invalidNullChartDashboard}`)
+      .set('Authorization', 'Bearer ' + adminToken)
+      .send({ dashboard_snapshot: invalidNullChartReview.body.share_snapshot }).expect(403);
+    await db.query('DELETE FROM dashboards WHERE id=$1', [invalidNullChartDashboard]);
     const token = id => jwt.sign({ id, role: 'viewer' }, process.env.JWT_SECRET);
     const readerToken = token(projectReaderId);
     const guestToken = token(directGuestId);

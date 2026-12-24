@@ -27,6 +27,7 @@ it('requires a valid pinned data revision and acting admin source access before 
   const client = { query: jest.fn().mockResolvedValue({ rowCount: 1, rows: [{ id: 'w1' }] }) };
   await expect(repo.assertPublishable('p1', 'd1', 'admin', client)).rejects.toMatchObject({ statusCode: 403 });
   expect(client.query.mock.calls[0][0]).toContain('project_source_grants');
+  expect(client.query.mock.calls[0][0]).toContain("COALESCE(w.chart_type, 'table')<>'text'");
   expect(client.query.mock.calls[0][1]).toEqual(['d1', 'p1', 'admin']);
 });
 
