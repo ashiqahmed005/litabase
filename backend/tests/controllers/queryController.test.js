@@ -215,6 +215,17 @@ describe('remove()', () => {
     await ctrl.remove({ params: { id: 'q1' } }, res);
     expect(res.json).toHaveBeenCalledWith({ success: true });
   });
+
+  it('explains that an administrator can force-delete a query with saved history', async () => {
+    queryRepo.findById.mockResolvedValue(q);
+    queryRepo.remove.mockResolvedValue(false);
+    await expect(ctrl.remove({ params: { id: 'q1' }, user }, makeRes()))
+      .rejects.toMatchObject({
+        statusCode: 409,
+        message: expect.stringContaining('administrator to force-delete it'),
+      });
+    expect(queryRepo.remove).toHaveBeenCalledWith('q1', false);
+  });
 });
 
 describe('runSaved()', () => {

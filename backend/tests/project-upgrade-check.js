@@ -28,6 +28,7 @@ const MIGRATIONS = [
   'migrations/017-dashboard-draft-key.sql',
   'migrations/018-dashboard-draft-fingerprint.sql',
   'migrations/019-project-dashboard-publications.sql',
+  'migrations/020-dashboard-chart-revisions.sql',
 ];
 const MIGRATION_012 = fs.readFileSync(
   path.join(__dirname, '../src/db/migrations/012-projects.sql'), 'utf8'
@@ -53,6 +54,9 @@ const MIGRATION_018 = fs.readFileSync(
 const MIGRATION_019 = fs.readFileSync(
   path.join(__dirname, '../src/db/migrations/019-project-dashboard-publications.sql'), 'utf8'
 ).replace(/\r\n/g, '\n');
+const MIGRATION_020 = fs.readFileSync(
+  path.join(__dirname, '../src/db/migrations/020-dashboard-chart-revisions.sql'), 'utf8'
+).replace(/\r\n/g, '\n');
 
 const adminId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const editorId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -68,6 +72,7 @@ const embedGrantId = '66666666-6666-4666-8666-666666666666';
 const embedExpiresAt = new Date('2030-01-01T00:00:00.000Z');
 const restoreDb = 'project_migration_restore';
 const backupDb = 'project_migration_backup';
+const retryDbName = 'project_migration_baseline_retry';
 const sourceDb = 'customer_source';
 
 const plain = value => JSON.parse(JSON.stringify(value));
@@ -275,6 +280,7 @@ async function check() {
 
     await admin.query(`CREATE DATABASE ${backupDb} TEMPLATE project_migration`);
     await admin.query(`CREATE DATABASE ${restoreDb} TEMPLATE ${backupDb}`);
+    await admin.query(`CREATE DATABASE ${retryDbName} TEMPLATE ${backupDb}`);
 
     // Interrupted migration: schema work happens, then the transaction fails.
     const interrupted = await connect(baseUrl);
@@ -293,9 +299,70 @@ async function check() {
     assert.deepEqual(await legacySnapshot(sql => interrupted.query(sql)), beforeLegacy);
     await interrupted.end();
 
+    // Interrupted v20 backfill leaves no partial baseline; retry creates exactly one.
+    const baselineRetry = await connect(databaseUrl(baseUrl, retryDbName));
+    try {
+      await baselineRetry.query('BEGIN');
+      for (let index = 11; index < 19; index++) {
+        const filename = MIGRATIONS[index];
+        const sql = fs.readFileSync(path.join(__dirname, '../src/db', filename), 'utf8')
+          .replace(/\r\n/g, '\n');
+        await baselineRetry.query(sql);
+        await baselineRetry.query(
+          'INSERT INTO litabase_migrations(version,filename,checksum) VALUES($1,$2,$3)',
+          [index + 1, filename, checksum(sql)]
+        );
+      }
+      await baselineRetry.query('COMMIT');
+      await baselineRetry.query('BEGIN');
+      await baselineRetry.query(MIGRATION_020);
+      await assert.rejects(baselineRetry.query('SELECT 1/0'), /division by zero/);
+      await baselineRetry.query('ROLLBACK');
+      assert.equal((await baselineRetry.query("SELECT to_regclass('charts') AS name")).rows[0].name, null);
+      assert.equal((await baselineRetry.query(
+        "SELECT to_regclass('dashboard_revisions') AS name"
+      )).rows[0].name, null);
+      assert.equal((await baselineRetry.query('SELECT count(*) FROM litabase_migrations')).rows[0].count, '19');
+      assert.deepEqual(await legacySnapshot(sql => baselineRetry.query(sql)), beforeLegacy);
+      await baselineRetry.query('BEGIN');
+      await baselineRetry.query(MIGRATION_020);
+      await baselineRetry.query(
+        'INSERT INTO litabase_migrations(version,filename,checksum) VALUES(20,$1,$2)',
+        [MIGRATIONS[19], checksum(MIGRATION_020)]
+      );
+      await baselineRetry.query('COMMIT');
+      assert.equal((await baselineRetry.query(
+        'SELECT count(*) FROM dashboard_revisions'
+      )).rows[0].count, '2');
+      assert.equal((await baselineRetry.query(
+        'SELECT count(*) FROM dashboard_revisions WHERE revision=1'
+      )).rows[0].count, '2');
+      assert.equal((await baselineRetry.query(
+        'SELECT count(*) FROM chart_revisions'
+      )).rows[0].count, '1');
+      assert.equal((await baselineRetry.query(
+        `SELECT cr.query_revision_id FROM widgets w
+         JOIN chart_revisions cr ON cr.id=w.chart_revision_id
+         WHERE w.id=$1`, [widgetId]
+      )).rows[0].query_revision_id, pinnedRevision);
+      assert.equal((await baselineRetry.query(
+        `SELECT count(*) FROM dashboard_revision_placements p
+         JOIN dashboard_revisions dr ON dr.id=p.dashboard_revision_id
+         JOIN chart_revisions cr ON cr.id=p.chart_revision_id
+         WHERE dr.dashboard_id=$1 AND p.widget_id=$2 AND cr.query_revision_id=$3`,
+        [dash1Id, widgetId, pinnedRevision]
+      )).rows[0].count, '1');
+      assert.equal((await baselineRetry.query(
+        'SELECT count(*) FROM dashboards WHERE draft_version<>0 OR filters<>\'[]\'::jsonb'
+      )).rows[0].count, '0');
+    } finally {
+      await baselineRetry.end().catch(() => {});
+      await admin.query(`DROP DATABASE IF EXISTS ${retryDbName}`).catch(() => {});
+    }
+
     db = require('../src/db');
     await db.migrate();
-    assert.equal((await db.query('SELECT count(*) FROM litabase_migrations')).rows[0].count, '19');
+    assert.equal((await db.query('SELECT count(*) FROM litabase_migrations')).rows[0].count, '20');
     const ledger12 = (await db.query('SELECT filename,checksum FROM litabase_migrations WHERE version=12')).rows[0];
     assert.equal(ledger12.filename, 'migrations/012-projects.sql');
     assert.equal(ledger12.checksum, checksum(MIGRATION_012));
@@ -320,7 +387,29 @@ async function check() {
     const ledger19 = (await db.query('SELECT filename,checksum FROM litabase_migrations WHERE version=19')).rows[0];
     assert.equal(ledger19.filename, 'migrations/019-project-dashboard-publications.sql');
     assert.equal(ledger19.checksum, checksum(MIGRATION_019));
+    const ledger20 = (await db.query('SELECT filename,checksum FROM litabase_migrations WHERE version=20')).rows[0];
+    assert.equal(ledger20.filename, 'migrations/020-dashboard-chart-revisions.sql');
+    assert.equal(ledger20.checksum, checksum(MIGRATION_020));
     assert.deepEqual(await legacySnapshot(sql => db.query(sql)), beforeLegacy);
+    assert.equal((await db.query('SELECT count(*) FROM dashboard_revisions')).rows[0].count, '2');
+    assert.equal((await db.query('SELECT count(*) FROM chart_revisions')).rows[0].count, '1');
+    const baselineWidget = (await db.query(
+      `SELECT w.id,w.revision_id,w.chart_id,w.chart_revision_id,cr.query_id,cr.query_revision_id
+       FROM widgets w JOIN chart_revisions cr ON cr.id=w.chart_revision_id
+       WHERE w.id=$1`, [widgetId]
+    )).rows[0];
+    assert.equal(baselineWidget.revision_id, pinnedRevision);
+    assert.equal(baselineWidget.query_revision_id, pinnedRevision);
+    assert.equal(baselineWidget.query_id, queryId);
+    assert.equal((await db.query(
+      `SELECT count(*) FROM dashboard_revision_placements p
+       JOIN dashboard_revisions dr ON dr.id=p.dashboard_revision_id
+       WHERE dr.dashboard_id=$1 AND p.widget_id=$2 AND p.chart_revision_id=$3`,
+      [dash1Id, widgetId, baselineWidget.chart_revision_id]
+    )).rows[0].count, '1');
+    assert.equal((await db.query(
+      `SELECT count(*) FROM dashboards WHERE draft_version<>0 OR filters<>'[]'::jsonb`
+    )).rows[0].count, '0');
     assert.equal((await db.query('SELECT count(*) FROM projects')).rows[0].count, '0');
     assert.equal((await db.query('SELECT count(*) FROM project_members')).rows[0].count, '0');
     assert.equal((await db.query('SELECT count(*) FROM project_sources')).rows[0].count, '0');

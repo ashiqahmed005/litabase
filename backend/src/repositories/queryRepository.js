@@ -115,9 +115,69 @@ async function update(id, { name, description, sql_text, connection_id }) {
 }
 
 async function remove(id, admin = false) {
-  const guard = admin ? '' : 'AND NOT EXISTS (SELECT 1 FROM widgets WHERE query_id=$1)';
-  const result = await db.query(`DELETE FROM queries WHERE id = $1 ${guard}`, [id]);
-  return result.rowCount > 0;
+  if (!admin) {
+    try {
+      const result = await db.query(
+        `DELETE FROM queries
+         WHERE id = $1
+           AND NOT EXISTS (SELECT 1 FROM widgets WHERE query_id=$1)
+           AND NOT EXISTS (
+             SELECT 1 FROM chart_revisions cr
+             JOIN query_revisions qr ON qr.id = cr.query_revision_id
+             WHERE qr.query_id = $1
+           )`, [id]
+      );
+      return result.rowCount > 0;
+    } catch (error) {
+      if (error.code === '23503') return false;
+      throw error;
+    }
+  }
+  const client = await db.pool.connect();
+  try {
+    await client.query('BEGIN');
+    const found = await client.query('SELECT id FROM queries WHERE id=$1 FOR UPDATE', [id]);
+    if (!found.rowCount) {
+      await client.query('ROLLBACK');
+      return false;
+    }
+    const chartRows = await client.query(
+      'SELECT DISTINCT chart_id FROM chart_revisions WHERE query_id=$1', [id]
+    );
+    const chartIds = chartRows.rows.map(row => row.chart_id);
+    await client.query(
+      `DELETE FROM widgets w
+       WHERE w.query_id=$1
+          OR EXISTS (
+            SELECT 1 FROM chart_revisions cr
+            WHERE cr.id=w.chart_revision_id AND cr.query_id=$1
+          )`, [id]
+    );
+    await client.query(
+      `DELETE FROM dashboard_revision_placements p
+       USING chart_revisions cr
+       WHERE p.chart_revision_id = cr.id AND cr.query_id = $1`, [id]
+    );
+    await client.query('DELETE FROM chart_revisions WHERE query_id=$1', [id]);
+    const result = await client.query('DELETE FROM queries WHERE id=$1', [id]);
+    if (chartIds.length) {
+      await client.query(
+        `DELETE FROM charts c
+         WHERE c.id = ANY($1::uuid[])
+           AND NOT EXISTS (SELECT 1 FROM widgets w WHERE w.chart_id = c.id)
+           AND NOT EXISTS (SELECT 1 FROM chart_revisions cr WHERE cr.chart_id = c.id)`,
+        [chartIds]
+      );
+    }
+    await client.query('COMMIT');
+    return result.rowCount > 0;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    if (error.code === '23503') return false;
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 module.exports = { findAll, findById, findWithConnection, create, update, remove };

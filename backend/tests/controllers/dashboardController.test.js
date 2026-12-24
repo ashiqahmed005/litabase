@@ -1,6 +1,8 @@
 jest.mock('../../src/repositories/dashboardRepository');
+jest.mock('../../src/repositories/dashboardRevisionRepository');
 
 const dashRepo = require('../../src/repositories/dashboardRepository');
+const revisionRepo = require('../../src/repositories/dashboardRevisionRepository');
 const ctrl     = require('../../src/controllers/dashboardController');
 const { ValidationError, NotFoundError } = require('../../src/errors/AppError');
 
@@ -78,6 +80,17 @@ describe('update()', () => {
     await ctrl.update({ params: { id: 'd1' }, body: { name: 'Updated' } }, res);
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ name: 'Updated' }));
   });
+
+  it('passes persisted dashboard filters to the repository', async () => {
+    const filters = [{ column: 'region', op: 'eq', values: ['North'] }];
+    dashRepo.update.mockResolvedValue({ ...dash, filters });
+    const res = makeRes();
+    await ctrl.update({ params: { id: 'd1' }, body: { filters } }, res);
+    expect(dashRepo.update).toHaveBeenCalledWith(
+      'd1', { name: undefined, description: undefined, layout: undefined, filters }, undefined
+    );
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ filters }));
+  });
 });
 
 describe('remove()', () => {
@@ -134,6 +147,35 @@ describe('addWidget()', () => {
     await ctrl.addWidget({ params: { id: 'd1' }, body: { query_id: 'q1' } }, res);
     expect(res.status).toHaveBeenCalledWith(201);
     expect(res.json).toHaveBeenCalledWith(widget);
+  });
+
+  it('adds a widget from an exact reusable chart revision without accepting overrides', async () => {
+    const chart = {
+      chart_revision_id: 'cr1', chart_id: 'ch1', query_id: 'q1',
+      query_revision_id: 'qr1', title: 'Revenue', chart_type: 'bar',
+      chart_config: { x_column: 'region' },
+    };
+    revisionRepo.resolveChartRevisionForWidget.mockResolvedValue(chart);
+    dashRepo.addWidget.mockResolvedValue({ ...widget, chart_revision_id: 'cr1' });
+    const res = makeRes();
+    await ctrl.addWidget({
+      params: { id: 'd1' },
+      user,
+      body: { chart_revision_id: 'cr1', position: { order: 2 } },
+    }, res);
+
+    expect(revisionRepo.resolveChartRevisionForWidget).toHaveBeenCalledWith('d1', 'cr1', user, undefined);
+    expect(dashRepo.addWidget).toHaveBeenCalledWith('d1', {
+      query_id: 'q1',
+      revision_id: 'qr1',
+      chart_id: 'ch1',
+      chart_revision_id: 'cr1',
+      title: 'Revenue',
+      chart_type: 'bar',
+      chart_config: { x_column: 'region' },
+      position: { order: 2 },
+    }, undefined);
+    expect(res.status).toHaveBeenCalledWith(201);
   });
 });
 

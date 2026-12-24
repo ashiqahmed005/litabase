@@ -114,13 +114,20 @@ describe('findWithWidgets()', () => {
   });
 
   it('does not expose drill-down SQL or connection metadata to viewers', async () => {
-    db.query.mockResolvedValueOnce({ rows: [dash] }).mockResolvedValueOnce({ rows: [widget] });
+    db.query.mockResolvedValueOnce({ rows: [{ ...dash, draft_version: '3', filters: [] }] })
+      .mockResolvedValueOnce({ rows: [{
+        ...widget, chart_id: 'ch1', chart_revision_id: 'cr1',
+      }] });
 
-    await repo.findWithWidgets('d1', { id: 'viewer-1', role: 'viewer' });
+    const result = await repo.findWithWidgets('d1', { id: 'viewer-1', role: 'viewer' });
 
     expect(db.query.mock.calls[1][0]).not.toContain(', q.sql_text');
     expect(db.query.mock.calls[1][0]).not.toContain('c.type AS connection_type');
     expect(db.query.mock.calls[1][1]).toEqual(['d1', 'viewer-1']);
+    expect(result.draft_version).toBeUndefined();
+    expect(result.filters).toBeUndefined();
+    expect(result.widgets[0].chart_id).toBeUndefined();
+    expect(result.widgets[0].chart_revision_id).toBeUndefined();
   });
 
   it('gates SQL and connection metadata on live project source access for published readers', async () => {
@@ -154,6 +161,8 @@ describe('findEmbeddedDashboard()', () => {
     expect(widgetSql).toContain('r.id=w.revision_id AND r.query_id=w.query_id');
     expect(widgetSql).toContain("jsonb_typeof(w.position->'order')='number'");
     expect(widgetSql).toContain('NULLS LAST');
+    expect(widgetSql).not.toContain('draft_version');
+    expect(widgetSql).not.toContain('chart_revision_id');
     expect(result).toEqual({ ...dash, widgets: [widget] });
   });
 
@@ -244,7 +253,18 @@ describe('addWidget()', () => {
   it('stores a null query_id for a text card', async () => {
     db.query.mockResolvedValue({ rows: [widget] });
     await repo.addWidget('d1', { chart_type: 'text', chart_config: { content: 'Note' }, title: 'Note' });
-    expect(db.query.mock.calls[0][1].slice(0, 4)).toEqual(['d1', null, 'Note', 'text']);
+    expect(db.query.mock.calls[0][1].slice(0, 7)).toEqual(['d1', null, null, null, null, 'Note', 'text']);
+  });
+
+  it('stores exact chart pointers for a reused chart', async () => {
+    db.query.mockResolvedValue({ rows: [widget] });
+    await repo.addWidget('d1', {
+      query_id: 'q1', revision_id: 'r1', chart_id: 'c1', chart_revision_id: 'cr1',
+      title: 'Revenue', chart_type: 'bar', chart_config: {}, position: {},
+    });
+    expect(db.query.mock.calls[0][1].slice(0, 7)).toEqual(
+      ['d1', 'q1', 'r1', 'c1', 'cr1', 'Revenue', 'bar']
+    );
   });
 });
 

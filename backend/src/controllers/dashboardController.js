@@ -1,4 +1,5 @@
 const dashRepo = require('../repositories/dashboardRepository');
+const revisionRepo = require('../repositories/dashboardRevisionRepository');
 const projectRepo = require('../repositories/projectRepository');
 const { ValidationError, NotFoundError } = require('../errors/AppError');
 
@@ -53,9 +54,9 @@ async function create(req, res) {
 }
 
 async function update(req, res) {
-  const { name, description, layout } = req.body;
+  const { name, description, layout, filters } = req.body;
   const dashboard = await dashRepo.editDashboard(req.params.id, req.user,
-    client => dashRepo.update(req.params.id, { name, description, layout }, client));
+    client => dashRepo.update(req.params.id, { name, description, layout, filters }, client));
   if (!dashboard) throw new NotFoundError('Dashboard not found');
   res.json(dashboard);
 }
@@ -68,6 +69,25 @@ async function remove(req, res) {
 }
 
 async function addWidget(req, res) {
+  if (req.body.chart_revision_id) {
+    const widget = await dashRepo.editDashboard(req.params.id, req.user, async client => {
+      const chart = await revisionRepo.resolveChartRevisionForWidget(
+        req.params.id, req.body.chart_revision_id, req.user, client
+      );
+      return dashRepo.addWidget(req.params.id, {
+        query_id: chart.query_id,
+        revision_id: chart.query_revision_id,
+        chart_id: chart.chart_id,
+        chart_revision_id: chart.chart_revision_id,
+        title: chart.title,
+        chart_type: chart.chart_type,
+        chart_config: chart.chart_config,
+        position: req.body.position,
+      }, client);
+    });
+    res.status(201).json(widget);
+    return;
+  }
   validateWidgetDefinition(req.body);
   const widget = await dashRepo.editDashboard(req.params.id, req.user, async client => {
     if (req.body.query_id) {

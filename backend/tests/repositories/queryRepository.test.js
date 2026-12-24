@@ -1,4 +1,4 @@
-jest.mock('../../src/db');
+jest.mock('../../src/db', () => ({ query: jest.fn(), pool: { connect: jest.fn() } }));
 const db   = require('../../src/db');
 const repo = require('../../src/repositories/queryRepository');
 
@@ -115,5 +115,89 @@ describe('remove()', () => {
       expect.stringContaining('DELETE FROM queries'),
       ['q1']
     );
+  });
+
+  it('preserves saved chart history for non-admin deletes and maps FK races to a conflict result', async () => {
+    db.query.mockResolvedValue({ rowCount: 0 });
+    expect(await repo.remove('q1')).toBe(false);
+    const [sql] = db.query.mock.calls[0];
+    expect(sql).toContain('chart_revisions');
+    expect(sql).toContain('query_revisions');
+
+    db.query.mockRejectedValueOnce(Object.assign(new Error('fk'), { code: '23503' }));
+    expect(await repo.remove('q1')).toBe(false);
+  });
+
+  it('lets an admin force-delete a query and discard its saved chart history atomically', async () => {
+    const client = {
+      query: jest.fn(async sql => {
+        if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') {
+          return { rows: [], rowCount: 0 };
+        }
+        if (sql.includes('SELECT id FROM queries')) return { rows: [{ id: 'q1' }], rowCount: 1 };
+        if (sql.includes('SELECT DISTINCT chart_id FROM chart_revisions')) {
+          return { rows: [{ chart_id: 'ch1' }], rowCount: 1 };
+        }
+        if (sql.includes('DELETE FROM queries')) return { rows: [], rowCount: 1 };
+        return { rows: [], rowCount: 1 };
+      }),
+      release: jest.fn(),
+    };
+    db.pool.connect.mockResolvedValue(client);
+
+    expect(await repo.remove('q1', true)).toBe(true);
+    expect(db.query).not.toHaveBeenCalled();
+    expect(client.query).toHaveBeenCalledWith('BEGIN');
+    expect(client.query).toHaveBeenCalledWith(
+      'SELECT id FROM queries WHERE id=$1 FOR UPDATE', ['q1']
+    );
+    expect(client.query).toHaveBeenCalledWith(
+      expect.stringMatching(/DELETE FROM widgets w[\s\S]*w\.query_id=\$1[\s\S]*FROM chart_revisions cr/), ['q1']
+    );
+    expect(client.query).toHaveBeenCalledWith(
+      expect.stringMatching(/DELETE FROM dashboard_revision_placements p[\s\S]*USING chart_revisions cr/), ['q1']
+    );
+    expect(client.query).toHaveBeenCalledWith(
+      'DELETE FROM chart_revisions WHERE query_id=$1', ['q1']
+    );
+    expect(client.query).toHaveBeenCalledWith('DELETE FROM queries WHERE id=$1', ['q1']);
+    expect(client.query).toHaveBeenCalledWith(
+      expect.stringMatching(/DELETE FROM charts c[\s\S]*NOT EXISTS \(SELECT 1 FROM chart_revisions cr/),
+      [['ch1']]
+    );
+    expect(client.query).toHaveBeenCalledWith('COMMIT');
+    expect(client.release).toHaveBeenCalled();
+  });
+
+  it('rolls back admin force-delete when the query is missing or a dependent FK race occurs', async () => {
+    const missing = {
+      query: jest.fn(async sql => {
+        if (sql.includes('SELECT id FROM queries')) return { rows: [], rowCount: 0 };
+        return { rows: [], rowCount: 0 };
+      }),
+      release: jest.fn(),
+    };
+    db.pool.connect.mockResolvedValueOnce(missing);
+    expect(await repo.remove('missing', true)).toBe(false);
+    expect(missing.query).toHaveBeenCalledWith('ROLLBACK');
+    expect(missing.release).toHaveBeenCalled();
+
+    const raced = {
+      query: jest.fn(async sql => {
+        if (sql.includes('SELECT id FROM queries')) return { rows: [{ id: 'q1' }], rowCount: 1 };
+        if (sql.includes('SELECT DISTINCT chart_id FROM chart_revisions')) {
+          return { rows: [], rowCount: 0 };
+        }
+        if (sql.includes('DELETE FROM queries')) {
+          throw Object.assign(new Error('fk race'), { code: '23503' });
+        }
+        return { rows: [], rowCount: 1 };
+      }),
+      release: jest.fn(),
+    };
+    db.pool.connect.mockResolvedValueOnce(raced);
+    expect(await repo.remove('q1', true)).toBe(false);
+    expect(raced.query).toHaveBeenCalledWith('ROLLBACK');
+    expect(raced.release).toHaveBeenCalled();
   });
 });

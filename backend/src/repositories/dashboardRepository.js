@@ -142,7 +142,16 @@ async function findAll(user, { projectId, legacy } = {}) {
      ${where}
      ORDER BY d.updated_at DESC`, params
   );
-  return rows.map(({ access_project_id: project_id, ...row }) => ({ ...row, project_id }));
+  const isViewer = user?.role === 'viewer' || !user?.id;
+  return rows.map(({ access_project_id: project_id, ...row }) => {
+    if (isViewer) {
+      delete row.draft_version;
+      delete row.filters;
+    } else if (row.draft_version !== undefined) {
+      row.draft_version = Number(row.draft_version);
+    }
+    return { ...row, project_id };
+  });
 }
 
 async function findById(id) {
@@ -226,6 +235,18 @@ async function findWithWidgets(id, user) {
 
   if (!dashResult.rows[0]) return null;
   const { access_project_id: project_id, ...dashboard } = dashResult.rows[0];
+  const isViewer = user?.role === 'viewer' || !user?.id;
+  if (dashboard.draft_version !== undefined) {
+    dashboard.draft_version = Number(dashboard.draft_version);
+  }
+  if (isViewer) {
+    delete dashboard.draft_version;
+    delete dashboard.filters;
+    for (const widget of widgetResult.rows) {
+      delete widget.chart_id;
+      delete widget.chart_revision_id;
+    }
+  }
   return { ...dashboard, project_id, widgets: widgetResult.rows };
 }
 
@@ -335,25 +356,73 @@ async function assertWidgetQuery(dashboardId, queryId, user, client = db) {
   }
 }
 
-async function update(id, { name, description, layout }, client = db) {
+async function update(id, data = {}, client = db) {
+  const jsonFields = new Set(['layout', 'filters']);
+  const sets = [];
+  const values = [];
+  let idx = 1;
+  for (const key of ['name', 'description', 'layout', 'filters']) {
+    if (data[key] === undefined) continue;
+    const value = jsonFields.has(key)
+      ? JSON.stringify(data[key] ?? [])
+      : data[key];
+    sets.push(`${key}=$${idx++}`);
+    values.push(value);
+  }
+  if (!sets.length) {
+    const { rows } = await client.query('SELECT * FROM dashboards WHERE id=$1', [id]);
+    return rows[0] ?? null;
+  }
+  sets.push('updated_at=NOW()');
+  values.push(id);
   const { rows } = await client.query(
-    `UPDATE dashboards SET name=$1, description=$2, layout=$3, updated_at=NOW()
-     WHERE id=$4 RETURNING *`,
-    [name, description, JSON.stringify(layout ?? []), id]
+    `UPDATE dashboards SET ${sets.join(', ')} WHERE id=$${idx} RETURNING *`,
+    values
   );
   return rows[0] ?? null;
 }
 
 async function remove(id, client = db) {
+  const candidates = await client.query(
+    `SELECT DISTINCT chart_id FROM (
+       SELECT w.chart_id FROM widgets w
+       WHERE w.dashboard_id=$1 AND w.chart_id IS NOT NULL
+       UNION
+       SELECT cr.chart_id
+       FROM dashboard_revision_placements p
+       JOIN dashboard_revisions dr ON dr.id=p.dashboard_revision_id
+       JOIN chart_revisions cr ON cr.id=p.chart_revision_id
+       WHERE dr.dashboard_id=$1
+     ) candidate`, [id]
+  );
+  const chartIds = (candidates.rows || []).map(row => row.chart_id);
   await client.query('DELETE FROM dashboards WHERE id = $1', [id]);
+  if (!chartIds.length) return;
+  await client.query(
+    `DELETE FROM charts c
+     WHERE c.id = ANY($1::uuid[])
+       AND NOT EXISTS (SELECT 1 FROM widgets w WHERE w.chart_id = c.id)
+       AND NOT EXISTS (
+         SELECT 1 FROM chart_revisions cr
+         JOIN dashboard_revision_placements p ON p.chart_revision_id = cr.id
+         WHERE cr.chart_id = c.id
+       )`, [chartIds]
+  );
 }
 
-async function addWidget(dashboardId, { query_id, title, chart_type, chart_config, position }, client = db) {
+async function addWidget(dashboardId, {
+  query_id, revision_id, chart_id, chart_revision_id,
+  title, chart_type, chart_config, position,
+}, client = db) {
   const { rows } = await client.query(
-    `INSERT INTO widgets (dashboard_id, query_id, title, chart_type, chart_config, position)
-     VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-    [dashboardId, query_id ?? null, title ?? null, chart_type ?? 'table',
-     JSON.stringify(chart_config ?? {}), JSON.stringify(position ?? {})]
+    `INSERT INTO widgets (
+       dashboard_id, query_id, revision_id, chart_id, chart_revision_id,
+       title, chart_type, chart_config, position
+     )
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+    [dashboardId, query_id ?? null, revision_id ?? null, chart_id ?? null,
+      chart_revision_id ?? null, title ?? null, chart_type ?? 'table',
+      JSON.stringify(chart_config ?? {}), JSON.stringify(position ?? {})]
   );
   return rows[0];
 }
@@ -377,7 +446,7 @@ async function updateWidget(dashboardId, widgetId, data, client = db) {
     }
   }
   if (textCard) {
-    sets.push('query_id=NULL', 'revision_id=NULL');
+    sets.push('query_id=NULL', 'revision_id=NULL', 'chart_id=NULL', 'chart_revision_id=NULL');
   }
 
   if (sets.length === 0) {
