@@ -375,15 +375,23 @@ alongside affected cards because the card result is not narrowed by them.
 
 Widget definitions accept `table`, `bar`, `line`, `pie`, `scatter`, `metric`,
 `text`, `area`, `area_stacked`, `area_percent_stacked`, `bar_grouped`,
-`bar_stacked`, `bar_horizontal`, and `combo` card types. Chart, table and
+`bar_stacked`, `bar_horizontal`, `combo`, `histogram`, `waterfall`, `bubble`,
+`radar`, `heatmap`, `cohort_heatmap`, `funnel`, `treemap`, `sankey`, `boxplot`,
+and `gauge` card types. Chart, table and
 `metric` cards require a `query_id`. Chart cards keep the legacy
 `x_column`/`y_column` config and also accept optional `y_columns` (ordered,
 unique value columns for multi-series charts), `x_label`, `y_label`,
-`number_format` (`number` or `compact`), `show_legend`, `legend_position`
-(`top`, `bottom`, `left`, or `right`), `show_grid`, and `combo_line_columns`
-(combo line series); unknown legacy keys are preserved. `metric` cards require
+`number_format` (`number`, `compact`, `currency`, `currency_compact`,
+`percent`, or `date`), `currency_code` (ISO 4217, e.g. `USD`),
+`show_legend`, `legend_position` (`top`, `bottom`, `left`, or `right`),
+`show_grid`, and `combo_line_columns` (combo line series). Matrix and flow
+charts add `row_column`, `value_column`, `source_column`, and `target_column`;
+bubble charts add `size_column`. Optional analysis settings include
+`histogram_bins` (1–100), `reference_value`/`reference_label`,
+`min_value`/`max_value` for gauges, and null values for clearing optional
+numbers; unknown legacy keys are preserved. `metric` cards require
 `chart_config.y_column` plus optional `unit` (up to 16 characters) and
-`number_format` (`number` or `compact`). `text` cards require trimmed
+`number_format` (same values as chart cards). `text` cards require trimmed
 `chart_config.content` (1–10,000 characters) and must not supply a `query_id`;
 saving a text card clears `query_id` and `revision_id`. Published text cards
 appear in dashboard reads and embeds without a query run endpoint.

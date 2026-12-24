@@ -207,7 +207,10 @@ const CHART_TYPES = [
   'table', 'bar', 'line', 'pie', 'scatter', 'metric', 'text',
   'area', 'area_stacked', 'area_percent_stacked',
   'bar_grouped', 'bar_stacked', 'bar_horizontal', 'combo',
+  'histogram', 'waterfall', 'bubble', 'radar',
+  'heatmap', 'cohort_heatmap', 'funnel', 'treemap', 'sankey', 'boxplot', 'gauge',
 ];
+const CHART_NUMBER_FORMATS = ['number', 'compact', 'currency', 'currency_compact', 'percent', 'date'];
 const WIDGET_SIZES = ['sm', 'md', 'lg'];
 const widgetTitle = Joi.string().trim().allow('', null).max(120);
 const textCardConfig = Joi.object({
@@ -225,7 +228,18 @@ const chartCardConfig = Joi.object({
   y_columns: Joi.array().items(chartColumn).max(100).unique(),
   x_label: Joi.string().trim().allow('').max(200),
   y_label: Joi.string().trim().allow('').max(200),
-  number_format: Joi.string().valid('number', 'compact'),
+  number_format: Joi.string().valid(...CHART_NUMBER_FORMATS),
+  currency_code: Joi.string().trim().uppercase().pattern(/^[A-Z]{3}$/),
+  row_column: Joi.string().trim().allow('').max(200),
+  value_column: Joi.string().trim().allow('').max(200),
+  source_column: Joi.string().trim().allow('').max(200),
+  target_column: Joi.string().trim().allow('').max(200),
+  size_column: Joi.string().trim().allow('').max(200),
+  histogram_bins: Joi.number().integer().min(1).max(100),
+  reference_value: Joi.number().allow(null),
+  reference_label: Joi.string().trim().allow('').max(200),
+  min_value: Joi.number().allow(null),
+  max_value: Joi.number().allow(null),
   show_legend: Joi.boolean(),
   legend_position: Joi.string().valid('top', 'bottom', 'left', 'right'),
   show_grid: Joi.boolean(),

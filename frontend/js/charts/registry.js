@@ -14,6 +14,7 @@ const definitions = {
     multiSeries: false,
     legend: 'hidden',
     grid: true,
+    zoomable: true,
   },
   line: {
     label: 'Line chart',
@@ -23,6 +24,7 @@ const definitions = {
     multiSeries: false,
     legend: 'hidden',
     grid: true,
+    zoomable: true,
   },
   pie: {
     label: 'Pie chart',
@@ -51,6 +53,7 @@ const definitions = {
     multiSeries: true,
     legend: 'multi',
     grid: true,
+    zoomable: true,
   },
   area_stacked: {
     label: 'Stacked area chart',
@@ -60,6 +63,7 @@ const definitions = {
     multiSeries: true,
     legend: 'multi',
     grid: true,
+    zoomable: true,
     stacked: true,
   },
   area_percent_stacked: {
@@ -70,6 +74,7 @@ const definitions = {
     multiSeries: true,
     legend: 'multi',
     grid: true,
+    zoomable: true,
     stacked: true,
     percentStacked: true,
   },
@@ -81,6 +86,7 @@ const definitions = {
     multiSeries: true,
     legend: 'multi',
     grid: true,
+    zoomable: true,
   },
   bar_stacked: {
     label: 'Stacked bar chart',
@@ -90,6 +96,7 @@ const definitions = {
     multiSeries: true,
     legend: 'multi',
     grid: true,
+    zoomable: true,
     stacked: true,
   },
   bar_horizontal: {
@@ -100,6 +107,7 @@ const definitions = {
     multiSeries: true,
     legend: 'multi',
     grid: true,
+    zoomable: true,
     horizontal: true,
   },
   combo: {
@@ -111,6 +119,109 @@ const definitions = {
     legend: 'multi',
     grid: true,
     combo: true,
+    zoomable: true,
+  },
+  histogram: {
+    label: 'Histogram',
+    kind: 'chart',
+    builder: 'histogram',
+    family: 'bar',
+    multiSeries: false,
+    legend: 'hidden',
+    grid: true,
+  },
+  waterfall: {
+    label: 'Waterfall chart',
+    kind: 'chart',
+    builder: 'waterfall',
+    family: 'bar',
+    multiSeries: false,
+    legend: 'hidden',
+    grid: true,
+  },
+  bubble: {
+    label: 'Bubble chart',
+    kind: 'chart',
+    builder: 'bubble',
+    family: 'scatter',
+    multiSeries: false,
+    legend: 'hidden',
+    grid: true,
+  },
+  radar: {
+    label: 'Radar chart',
+    kind: 'chart',
+    builder: 'radar',
+    family: 'radar',
+    multiSeries: true,
+    legend: 'multi',
+    grid: false,
+  },
+  heatmap: {
+    label: 'Heatmap',
+    kind: 'chart',
+    renderer: 'svg',
+    family: 'heatmap',
+    multiSeries: false,
+    legend: 'hidden',
+    grid: false,
+    matrix: true,
+  },
+  cohort_heatmap: {
+    label: 'Cohort heatmap',
+    kind: 'chart',
+    renderer: 'svg',
+    family: 'heatmap',
+    multiSeries: false,
+    legend: 'hidden',
+    grid: false,
+    matrix: true,
+  },
+  funnel: {
+    label: 'Funnel chart',
+    kind: 'chart',
+    renderer: 'svg',
+    family: 'funnel',
+    multiSeries: false,
+    legend: 'hidden',
+    grid: false,
+  },
+  treemap: {
+    label: 'Treemap',
+    kind: 'chart',
+    renderer: 'svg',
+    family: 'treemap',
+    multiSeries: false,
+    legend: 'hidden',
+    grid: false,
+  },
+  sankey: {
+    label: 'Sankey diagram',
+    kind: 'chart',
+    renderer: 'svg',
+    family: 'sankey',
+    multiSeries: false,
+    legend: 'hidden',
+    grid: false,
+    flow: true,
+  },
+  boxplot: {
+    label: 'Box plot',
+    kind: 'chart',
+    renderer: 'svg',
+    family: 'boxplot',
+    multiSeries: false,
+    legend: 'hidden',
+    grid: false,
+  },
+  gauge: {
+    label: 'Gauge',
+    kind: 'chart',
+    renderer: 'svg',
+    family: 'gauge',
+    multiSeries: false,
+    legend: 'hidden',
+    grid: false,
   },
   metric: {
     label: 'KPI card',
@@ -153,7 +264,17 @@ export function chartTypeLabel(type) {
 
 export function supportsLegend(type) {
   const definition = getChartDefinition(type);
-  return Boolean(definition) && definition.kind === 'chart' && definition.family !== 'scatter';
+  if (!definition || definition.kind !== 'chart') return false;
+  if (definition.renderer === 'svg') return false;
+  return definition.family !== 'scatter';
+}
+
+export function supportsZoom(type) {
+  return Boolean(getChartDefinition(type)?.zoomable);
+}
+
+export function isSvgChartType(type) {
+  return getChartDefinition(type)?.renderer === 'svg';
 }
 
 export function supportsGrid(type) {

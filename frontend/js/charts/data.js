@@ -53,3 +53,124 @@ export function percentStackSeries(series) {
     }),
   }));
 }
+
+export function histogramBins(values, binCount = 10) {
+  const count = Math.max(1, Math.min(100, Math.floor(Number(binCount) || 10)));
+  const numbers = (Array.isArray(values) ? values : [])
+    .map(toNumericValue)
+    .filter(value => value != null);
+  if (!numbers.length) return { bins: [], min: null, max: null };
+  const min = Math.min(...numbers);
+  const max = Math.max(...numbers);
+  const width = max > min ? (max - min) / count : 1;
+  const bins = Array.from({ length: count }, (_, index) => ({
+    min: min + width * index,
+    max: index === count - 1 ? max : min + width * (index + 1),
+    count: 0,
+  }));
+  for (const value of numbers) {
+    const rawIndex = max > min ? Math.floor((value - min) / width) : 0;
+    const index = Math.max(0, Math.min(count - 1, rawIndex));
+    bins[index].count += 1;
+  }
+  return { bins, min, max };
+}
+
+export function waterfallSeries(values) {
+  const deltas = (Array.isArray(values) ? values : []).map(toNumericValue);
+  let running = 0;
+  const bases = [];
+  const bars = [];
+  const totals = [];
+  for (const delta of deltas) {
+    if (delta == null) {
+      bases.push(null);
+      bars.push(null);
+      totals.push(null);
+      continue;
+    }
+    const previous = running;
+    running += delta;
+    bases.push(delta >= 0 ? previous : running);
+    bars.push(Math.abs(delta));
+    totals.push(running);
+  }
+  return { bases, bars, deltas, totals, finalTotal: running };
+}
+
+export function matrixSeries(columns, rows, xColumn, rowColumn, valueColumn) {
+  const safeColumns = Array.isArray(columns) ? columns : [];
+  const safeRows = Array.isArray(rows) ? rows : [];
+  const xIndex = safeColumns.indexOf(xColumn);
+  const rowIndex = safeColumns.indexOf(rowColumn);
+  const valueIndex = safeColumns.indexOf(valueColumn);
+  if (xIndex === -1 || rowIndex === -1 || valueIndex === -1) return null;
+  const xLabels = [];
+  const rowLabels = [];
+  const cells = [];
+  for (const row of safeRows) {
+    if (!Array.isArray(row)) continue;
+    const x = String(row[xIndex] ?? '');
+    const y = String(row[rowIndex] ?? '');
+    if (!xLabels.includes(x)) xLabels.push(x);
+    if (!rowLabels.includes(y)) rowLabels.push(y);
+    cells.push({ x, y, value: toNumericValue(row[valueIndex]) });
+  }
+  return { xLabels, rowLabels, cells };
+}
+
+export function boxSeries(rows, xIndex, yIndex) {
+  const safeRows = Array.isArray(rows) ? rows : [];
+  const groups = new Map();
+  for (const row of safeRows) {
+    if (!Array.isArray(row)) continue;
+    const label = String(row[xIndex] ?? '');
+    const value = toNumericValue(row[yIndex]);
+    if (value == null) continue;
+    if (!groups.has(label)) groups.set(label, []);
+    groups.get(label).push(value);
+  }
+  const quantile = (sorted, q) => {
+    if (!sorted.length) return null;
+    const pos = (sorted.length - 1) * q;
+    const lower = Math.floor(pos);
+    const upper = Math.ceil(pos);
+    if (lower === upper) return sorted[lower];
+    return sorted[lower] + (sorted[upper] - sorted[lower]) * (pos - lower);
+  };
+  return [...groups.entries()].map(([label, values]) => {
+    const sorted = [...values].sort((a, b) => a - b);
+    return {
+      label,
+      min: sorted[0],
+      q1: quantile(sorted, 0.25),
+      median: quantile(sorted, 0.5),
+      q3: quantile(sorted, 0.75),
+      max: sorted[sorted.length - 1],
+      count: sorted.length,
+    };
+  });
+}
+
+export function sankeySeries(columns, rows, sourceColumn, targetColumn, valueColumn) {
+  const safeColumns = Array.isArray(columns) ? columns : [];
+  const safeRows = Array.isArray(rows) ? rows : [];
+  const sourceIndex = safeColumns.indexOf(sourceColumn);
+  const targetIndex = safeColumns.indexOf(targetColumn);
+  const valueIndex = safeColumns.indexOf(valueColumn);
+  if (sourceIndex === -1 || targetIndex === -1 || valueIndex === -1) return null;
+  const links = [];
+  for (const row of safeRows) {
+    if (!Array.isArray(row)) continue;
+    const value = toNumericValue(row[valueIndex]);
+    if (value == null || value <= 0) continue;
+    links.push({
+      source: String(row[sourceIndex] ?? ''),
+      target: String(row[targetIndex] ?? ''),
+      value,
+    });
+  }
+  const sources = [...new Set(links.map(link => link.source))];
+  const targets = [...new Set(links.map(link => link.target))];
+  return { links, sources, targets };
+}

@@ -2,15 +2,20 @@
 // Renders Chart.js charts and data tables. No knowledge of features or services.
 import { h } from '../core/dom.js';
 import { icon } from '../ui/icons.js';
-import { getChartDefinition } from './registry.js';
+import { getChartDefinition, isSvgChartType, supportsZoom } from './registry.js';
 import { normalizeChartConfig } from './config.js';
-import { extractChartData, percentStackSeries } from './data.js';
+import {
+  extractChartData, percentStackSeries, histogramBins, waterfallSeries, toNumericValue,
+} from './data.js';
+import { formatNumber } from './format.js';
+import { renderSvgVisual } from './visuals.js';
 
 const FALLBACK_COLORS = ['#0072b2', '#d55e00', '#009e73', '#cc79a7', '#56b4e9', '#e69f00', '#5c6bc0', '#6b7280'];
 let _ChartCtor = null;
 const _liveCharts = new Map();
 let _editorChart = null;
 let _editorCanvas = null;
+let _editorVisual = null;
 let _editorToken = 0;
 
 async function _getChart() {
@@ -38,21 +43,23 @@ function _theme() {
     tooltipBorder: _token(styles, '--chart-tooltip-border', '#3a4a66'),
     surface: _token(styles, '--chart-surface', '#151b28'),
     lineFill: _token(styles, '--chart-line-fill', 'rgba(86,180,233,0.18)'),
+    sequential: [1, 2, 3, 4, 5].map(index =>
+      _token(styles, `--chart-sequential-${index}`, FALLBACK_COLORS[index - 1])),
+    diverging: {
+      negative: _token(styles, '--chart-diverging-negative', '#b2182b'),
+      neutral: _token(styles, '--chart-diverging-neutral', '#f2f4f7'),
+      positive: _token(styles, '--chart-diverging-positive', '#2166ac'),
+    },
+    success: _token(styles, '--success', '#16a36a'),
+    warning: _token(styles, '--warning', '#d97706'),
+    danger: _token(styles, '--danger', '#dc2626'),
   };
 }
 
 // ── Config helpers ──────────────────────────────────────────────────────────
 
-function _formatNumber(value, numberFormat = 'number') {
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric)) return String(value ?? '');
-  if (numberFormat === 'compact') {
-    return new Intl.NumberFormat(undefined, { notation: 'compact', maximumSignificantDigits: 3 }).format(numeric);
-  }
-  const options = Number.isSafeInteger(numeric)
-    ? { maximumFractionDigits: 0 }
-    : { maximumSignificantDigits: 15 };
-  return new Intl.NumberFormat(undefined, options).format(numeric);
+function _formatNumber(value, numberFormat = 'number', currencyCode = 'USD') {
+  return formatNumber(value, numberFormat, currencyCode);
 }
 
 function _formatPercent(value) {
@@ -88,7 +95,7 @@ function _legendOptions(config, theme, extra = {}) {
 }
 
 function _commonOptions(onClick, config, theme) {
-  const { numberFormat, xLabel, yLabel, horizontal, multiSeries, percentStacked, combo } = config;
+  const { numberFormat, currencyCode, xLabel, yLabel, horizontal, multiSeries, percentStacked, combo } = config;
   return {
     responsive: true,
     maintainAspectRatio: false,
@@ -103,19 +110,22 @@ function _commonOptions(onClick, config, theme) {
         displayColors: multiSeries, titleFont: { weight: '600' },
         callbacks: {
           label: context => {
-            if (context.chart?.config?.type === 'scatter') {
-              const x = _formatNumber(context.parsed.x, numberFormat);
-              const y = _formatNumber(context.parsed.y, numberFormat);
-              return `${xLabel || 'X'}: ${x}; ${yLabel || 'Y'}: ${y}`;
+            const chartType = context.chart?.config?.type;
+            if (chartType === 'scatter' || chartType === 'bubble') {
+              const x = _formatNumber(context.parsed.x, numberFormat, currencyCode);
+              const y = _formatNumber(context.parsed.y, numberFormat, currencyCode);
+              const r = chartType === 'bubble' && context.parsed.r != null
+                ? `; Size: ${_formatNumber(context.parsed.r, numberFormat, currencyCode)}` : '';
+              return `${xLabel || 'X'}: ${x}; ${yLabel || 'Y'}: ${y}${r}`;
             }
             const parsed = context.parsed;
             let raw;
             if (typeof parsed === 'object' && parsed !== null) {
-              raw = horizontal && !combo ? parsed.x : parsed.y;
+              raw = chartType === 'radar' ? (parsed.r ?? parsed.y) : (horizontal && !combo ? parsed.x : parsed.y);
             } else {
               raw = parsed;
             }
-            const formatted = percentStacked ? _formatPercent(raw) : _formatNumber(raw, numberFormat);
+            const formatted = percentStacked ? _formatPercent(raw) : _formatNumber(raw, numberFormat, currencyCode);
             if (multiSeries && context.dataset?.label) {
               return `${context.dataset.label}: ${formatted}`;
             }
@@ -147,7 +157,7 @@ function _valueAxis(title, config, theme, { beginAtZero = false } = {}) {
     title: { display: Boolean(title), text: title, color: theme.subtext, font: { size: 11, weight: '500' } },
     ticks: {
       color: theme.subtext, maxTicksLimit: 5, font: { size: 11 }, padding: 8,
-      callback: value => percentStacked ? `${Math.round(value)}%` : _formatNumber(value, numberFormat),
+      callback: value => percentStacked ? `${Math.round(value)}%` : _formatNumber(value, numberFormat, config.currencyCode),
     },
     grid: { display: showGrid, color: theme.grid },
     border: { display: false },
@@ -177,7 +187,7 @@ function _scatterScales(config, theme) {
       },
       ticks: {
         color: theme.subtext, maxTicksLimit: 8, font: { size: 11 },
-        callback: value => _formatNumber(value, config.numberFormat),
+        callback: value => _formatNumber(value, config.numberFormat, config.currencyCode),
       },
       grid: { display: config.showGrid, color: theme.grid },
       border: { display: false },
@@ -365,6 +375,205 @@ function _comboBuilder({ data, config, onClick, theme }) {
   };
 }
 
+function _referencePlugin(config, theme) {
+  return {
+    id: 'litabaseReferenceLine',
+    afterDatasetsDraw(chart) {
+      if (config.referenceValue == null) return;
+      const { ctx, chartArea } = chart;
+      if (!ctx || !chartArea) return;
+      const horizontal = chart.options?.indexAxis === 'y';
+      const scale = horizontal ? chart.scales?.x : chart.scales?.y;
+      if (!scale?.getPixelForValue) return;
+      const pixel = scale.getPixelForValue(config.referenceValue);
+      if (!Number.isFinite(pixel)) return;
+      ctx.save();
+      ctx.strokeStyle = theme.subtext;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([6, 5]);
+      ctx.beginPath();
+      if (horizontal) {
+        ctx.moveTo(pixel, chartArea.top);
+        ctx.lineTo(pixel, chartArea.bottom);
+      } else {
+        ctx.moveTo(chartArea.left, pixel);
+        ctx.lineTo(chartArea.right, pixel);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (config.referenceLabel) {
+        const label = config.referenceLabel;
+        ctx.font = '600 11px sans-serif';
+        const textWidth = ctx.measureText(label).width;
+        const textX = horizontal ? pixel + 6 : chartArea.right - 4 - textWidth;
+        const textY = horizontal ? chartArea.top + 12 : Math.max(chartArea.top + 12, pixel - 6);
+        const padX = 3;
+        const padY = 3;
+        ctx.fillStyle = theme.surface;
+        ctx.fillRect(
+          textX - padX,
+          textY - 10 - padY,
+          textWidth + padX * 2,
+          14 + padY * 2,
+        );
+        ctx.fillStyle = theme.subtext;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillText(label, textX, textY);
+      }
+      ctx.restore();
+    },
+  };
+}
+
+function _histogramBuilder({ data, config, onClick, theme }) {
+  const { bins } = histogramBins(data.values, config.histogramBins);
+  const binLabel = value => {
+    const rounded = Number.isFinite(value) ? Number(value.toFixed(2)) : value;
+    return _formatNumber(rounded, config.numberFormat, config.currencyCode);
+  };
+  const labels = bins.map(bin => `${binLabel(bin.min)}–${binLabel(bin.max)}`);
+  const counts = bins.map(bin => bin.count);
+  const resolved = { ...config, multiSeries: false, stacked: false, horizontal: false };
+  const base = _commonOptions(onClick, resolved, theme);
+  return {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [{
+        label: 'Count', data: counts, backgroundColor: theme.colors[0],
+        hoverBackgroundColor: _withAlpha(theme.colors[0], 0.85),
+        borderRadius: 5, borderSkipped: false, maxBarThickness: 40,
+      }],
+    },
+    options: {
+      ...base,
+      scales: {
+        x: _categoryAxis(config.xLabel || config.yColumn || 'Bin', theme),
+        y: _valueAxis(config.yLabel || 'Count', { ...resolved, yLabel: config.yLabel || 'Count' }, theme, { beginAtZero: true }),
+      },
+    },
+  };
+}
+
+function _waterfallBuilder({ data, config, onClick, theme }) {
+  const flow = waterfallSeries(data.values);
+  const resolved = { ...config, multiSeries: false, stacked: true, horizontal: false };
+  const base = _commonOptions(onClick, resolved, theme);
+  const deltaColors = flow.deltas.map(delta =>
+    delta == null ? theme.grid : delta >= 0 ? theme.colors[2] : theme.diverging.negative);
+  return {
+    type: 'bar',
+    data: {
+      labels: data.labels,
+      datasets: [
+        {
+          label: 'Base', data: flow.bases, backgroundColor: 'transparent',
+          hoverBackgroundColor: 'transparent', borderSkipped: false, stack: 'waterfall',
+          maxBarThickness: 30, categoryPercentage: 0.72, barPercentage: 0.9,
+        },
+        {
+          label: config.yLabel || 'Change', data: flow.bars, deltas: flow.deltas, totals: flow.totals,
+          backgroundColor: deltaColors, hoverBackgroundColor: deltaColors.map(color => _withAlpha(color, 0.85)),
+          borderRadius: 4, borderSkipped: false, stack: 'waterfall',
+          maxBarThickness: 30, categoryPercentage: 0.72, barPercentage: 0.9,
+        },
+      ],
+    },
+    options: {
+      ...base,
+      plugins: {
+        ...base.plugins,
+        tooltip: {
+          ...base.plugins.tooltip,
+          filter: item => item.datasetIndex === 1,
+          callbacks: {
+            ...base.plugins.tooltip.callbacks,
+            label: context => {
+              const index = context.dataIndex;
+              const delta = flow.deltas[index];
+              const total = flow.totals[index];
+              const deltaText = delta == null ? 'no data' : _formatNumber(delta, config.numberFormat, config.currencyCode);
+              const totalText = total == null ? '' : ` (running total ${_formatNumber(total, config.numberFormat, config.currencyCode)})`;
+              return `${deltaText}${totalText}`;
+            },
+          },
+        },
+      },
+      scales: {
+        x: _categoryAxis(config.xLabel, theme, { stacked: true }),
+        y: _valueAxis(config.yLabel, resolved, theme),
+      },
+    },
+  };
+}
+
+function _bubbleBuilder({ data, config, onClick, theme, columns = [], rows = [] }) {
+  const sizeIndex = columns.indexOf(config.sizeColumn);
+  const sizeValues = rows.map(row => sizeIndex >= 0 && Array.isArray(row) ? toNumericValue(row[sizeIndex]) : null);
+  const maxSize = Math.max(...sizeValues.filter(value => value != null && value > 0), 1);
+  const points = data.labels.map((label, index) => {
+    const rawX = data.rawLabels?.[index];
+    const x = toNumericValue(rawX) ?? Number.parseFloat(label) ?? index;
+    const size = sizeValues[index];
+    return {
+      x: Number.isFinite(x) ? x : index,
+      y: data.values[index],
+      r: size != null && size > 0 ? 4 + Math.sqrt(size / maxSize) * 16 : 0,
+      rawSize: size,
+    };
+  });
+  const base = _commonOptions(onClick, config, theme);
+  return {
+    type: 'bubble',
+    data: {
+      datasets: [{
+        label: config.yLabel || config.yColumn || 'Series',
+        data: points,
+        backgroundColor: _withAlpha(theme.colors[0], 0.55),
+        borderColor: theme.colors[0], borderWidth: 1.5, hoverBorderWidth: 2,
+      }],
+    },
+    options: {
+      ...base,
+      scales: _scatterScales(config, theme),
+    },
+  };
+}
+
+function _radarBuilder({ data, config, onClick, theme }) {
+  const base = _commonOptions(onClick, config, theme);
+  const datasets = data.series.map((series, index) => {
+    const color = _seriesColor(theme, index);
+    return {
+      label: _seriesLabel(series, config, index),
+      data: series.values,
+      borderColor: color, backgroundColor: _withAlpha(color, 0.18),
+      borderWidth: 2, pointRadius: 3, pointHoverRadius: 5,
+      pointBackgroundColor: color, pointBorderColor: theme.surface,
+    };
+  });
+  return {
+    type: 'radar',
+    data: { labels: data.labels, datasets },
+    options: {
+      ...base,
+      scales: {
+        r: {
+          beginAtZero: true,
+          angleLines: { display: config.showGrid, color: theme.grid },
+          grid: { display: config.showGrid, color: theme.grid },
+          pointLabels: { color: theme.text, font: { size: 11 } },
+          ticks: {
+            color: theme.subtext, backdropColor: 'transparent', font: { size: 10 },
+            callback: value => _formatNumber(value, config.numberFormat, config.currencyCode),
+          },
+        },
+      },
+    },
+  };
+}
+
 const _BUILDERS = {
   pie: _pieBuilder,
   scatter: _scatterBuilder,
@@ -377,12 +586,23 @@ const _BUILDERS = {
   bar_stacked: context => _barBuilder(context, { stacked: true }),
   bar_horizontal: context => _barBuilder(context, { horizontal: true }),
   combo: _comboBuilder,
+  histogram: _histogramBuilder,
+  waterfall: _waterfallBuilder,
+  bubble: _bubbleBuilder,
+  radar: _radarBuilder,
 };
 
-function _buildConfig(type, data, config, onClick) {
+function _buildConfig(type, data, config, onClick, context = {}) {
   const builderKey = getChartDefinition(type)?.builder;
   const builder = _BUILDERS[builderKey] || _BUILDERS.bar;
-  return builder({ data, config, onClick, theme: _theme() });
+  const theme = _theme();
+  const chartConfig = builder({
+    data, config, onClick, theme, columns: context.columns || [], rows: context.rows || [],
+  });
+  if (config.referenceValue != null) {
+    chartConfig.plugins = [...(chartConfig.plugins || []), _referencePlugin(config, theme)];
+  }
+  return chartConfig;
 }
 
 function _resolveConfig(type, xCol, yCol, options, columns) {
@@ -416,6 +636,41 @@ function _decorateCanvas(canvas, type, data, config) {
     `${readableType} showing ${subject} with ${data.labels.length} data points. A data table is available below.`);
 }
 
+function _svgAriaLabel(type, config, columns, rows) {
+  const definition = getChartDefinition(type);
+  const readableType = definition?.label || 'Chart';
+  const count = Array.isArray(rows) ? rows.length : 0;
+  const subject = config.flow
+    ? `${config.sourceColumn || 'source'} to ${config.targetColumn || 'target'} by ${config.valueColumn || 'value'}`
+    : config.matrix
+      ? `${config.rowColumn || 'rows'} by ${config.xColumn || 'columns'} (${config.valueColumn || 'value'})`
+      : `${config.yLabel || config.yColumn || config.valueColumn || 'values'} by ${config.xLabel || 'category'}`;
+  return `${readableType} showing ${subject} with ${count} data points. A data table is available below.`;
+}
+
+function _mountSvgVisual(canvas, chartRef, type, columns, rows, chartConfig, data, onClick, isEditor) {
+  const definition = getChartDefinition(type);
+  const theme = _theme();
+  const visual = renderSvgVisual({
+    type, columns, rows, config: chartConfig,
+    data: data || { labels: [], rawLabels: [], series: [], values: [] },
+    theme, onPoint: onClick,
+    label: `${definition?.label || 'Chart'}`,
+  });
+  const label = _svgAriaLabel(type, chartConfig, columns, rows);
+  visual.setAttribute('aria-label', label);
+  visual.querySelector('svg')?.setAttribute('aria-label', label);
+  const host = canvas.parentElement;
+  if (!host) return null;
+  host.querySelectorAll(':scope > .chart-visual').forEach(node => node.remove());
+  canvas.hidden = true;
+  canvas.setAttribute('aria-hidden', 'true');
+  host.appendChild(visual);
+  chartRef._visual = visual;
+  if (isEditor) _editorVisual = visual;
+  return visual;
+}
+
 function _registerLive(canvas, rebuild) {
   _liveCharts.set(canvas, rebuild);
 }
@@ -424,6 +679,8 @@ export function unregisterWidgetChart(chartRef) {
   if (!chartRef) return;
   if (chartRef._canvas) _liveCharts.delete(chartRef._canvas);
   if (chartRef.instance?.canvas) _liveCharts.delete(chartRef.instance.canvas);
+  chartRef._visual?.remove();
+  chartRef._visual = null;
   chartRef._canvas = null;
 }
 
@@ -444,7 +701,13 @@ if (typeof window !== 'undefined') {
 // The editor owns one chart instance; re-running destroys the previous one.
 function _destroyEditorChart() {
   if (_editorChart) { _editorChart.destroy(); _editorChart = null; }
-  if (_editorCanvas) { _liveCharts.delete(_editorCanvas); _editorCanvas = null; }
+  if (_editorCanvas) {
+    _liveCharts.delete(_editorCanvas);
+    _editorCanvas.hidden = false;
+    _editorCanvas.removeAttribute('aria-hidden');
+    _editorCanvas = null;
+  }
+  if (_editorVisual) { _editorVisual.remove(); _editorVisual = null; }
 }
 
 export function clearEditorChart() {
@@ -640,15 +903,48 @@ export async function renderChart(canvas, type, columns, rows, xCol, yCol, optio
   _destroyEditorChart();
   const chartConfig = _resolveConfig(type, xCol, yCol, options, columns);
   const data = extractChartData(columns, rows, chartConfig.xColumn, chartConfig.yColumns, chartConfig.yLabel);
-  if (!data) return;
-  const onClick = _pointHandler(data, chartConfig, options);
+  const svg = isSvgChartType(type);
+  if (!svg && !data) return;
+  const onClick = svg ? options.onClick : _pointHandler(data, chartConfig, options);
+  if (svg) {
+    const visual = _mountSvgVisual(canvas, {}, type, columns, rows, chartConfig, data, onClick, true);
+    if (!visual) return;
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', _svgAriaLabel(type, chartConfig, columns, rows));
+    _editorCanvas = canvas;
+    _registerLive(canvas, () => renderChart(canvas, type, columns, rows, xCol, yCol, options));
+    return;
+  }
   const Chart = await _getChart();
   if (token !== _editorToken) return;
-  const config = _buildConfig(type, data, chartConfig, onClick);
+  let chartInstance = null;
+  const userClick = options.onClick ? _pointHandler(data, chartConfig, options) : undefined;
+  const wrappedClick = userClick
+    ? (evt, elements) => {
+        if (elements?.length && chartInstance?.setActiveElements) {
+          chartInstance.setActiveElements(elements, 0);
+          chartInstance.update('none');
+        }
+        userClick(evt, elements);
+      }
+    : undefined;
+  const config = _buildConfig(type, data, chartConfig, wrappedClick, { columns, rows });
   _decorateCanvas(canvas, type, data, chartConfig);
-  _editorChart = new Chart(canvas, config);
+  chartInstance = new Chart(canvas, config);
+  _editorChart = chartInstance;
   _editorCanvas = canvas;
   _registerLive(canvas, () => renderChart(canvas, type, columns, rows, xCol, yCol, options));
+}
+
+function _clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function _windowRows(rows, window) {
+  if (!Array.isArray(rows) || rows.length <= 2 || !window) return rows;
+  const start = Math.floor(_clamp(window.start, 0, 1) * rows.length);
+  const end = Math.max(start + 2, Math.ceil(_clamp(window.end, 0, 1) * rows.length));
+  return rows.slice(start, Math.min(rows.length, end));
 }
 
 // Each widget gets its own chartRef = { instance: null } so widget charts
@@ -661,20 +957,102 @@ export async function renderWidgetChart(canvas, chartRef, type, columns, rows, x
     chartRef._canvas = null;
   }
   if (chartRef.instance) { chartRef.instance.destroy(); chartRef.instance = null; }
+  chartRef._visual?.remove();
+  chartRef._visual = null;
+  if (!options.__preserveView) {
+    chartRef._view = { canvas, type, columns, rows, xCol, yCol, options };
+    chartRef._window = null;
+  }
   const chartConfig = _resolveConfig(type, xCol, yCol, options, columns);
-  const data = extractChartData(columns, rows, chartConfig.xColumn, chartConfig.yColumns, chartConfig.yLabel);
-  if (!data) return;
-  const onClick = _pointHandler(data, chartConfig, options);
+  const svg = isSvgChartType(type);
+  const effectiveRows = supportsZoom(type) && chartRef._window ? _windowRows(rows, chartRef._window) : rows;
+  const data = extractChartData(columns, effectiveRows, chartConfig.xColumn, chartConfig.yColumns, chartConfig.yLabel);
+  if (!svg && !data) return;
+  const onClick = svg ? options.onClick : _pointHandler(data, chartConfig, options);
+  if (svg) {
+    const visual = _mountSvgVisual(canvas, chartRef, type, columns, rows, chartConfig, data, onClick, false);
+    if (!visual) return;
+    _decorateCanvas(canvas, type, data || { series: [], labels: rows }, chartConfig);
+    chartRef._canvas = canvas;
+    _registerLive(canvas, () => renderWidgetChart(canvas, chartRef, type, columns, rows, xCol, yCol,
+      { ...options, __preserveView: true }));
+    return;
+  }
   const Chart = await _getChart();
   if (chartRef._renderToken !== token) return;
-  const config = _buildConfig(type, data, chartConfig, onClick);
+  let chartInstance = null;
+  const userClick = options.onClick ? _pointHandler(data, chartConfig, options) : undefined;
+  const wrappedClick = userClick
+    ? (evt, elements) => {
+        if (elements?.length && chartInstance?.setActiveElements) {
+          chartInstance.setActiveElements(elements, 0);
+          chartInstance.update('none');
+        }
+        userClick(evt, elements);
+      }
+    : undefined;
+  const config = _buildConfig(type, data, chartConfig, wrappedClick, { columns, rows: effectiveRows });
   _decorateCanvas(canvas, type, data, chartConfig);
-  chartRef.instance = new Chart(canvas, config);
+  chartInstance = new Chart(canvas, config);
+  chartRef.instance = chartInstance;
   chartRef._canvas = canvas;
-  _registerLive(canvas, () => renderWidgetChart(canvas, chartRef, type, columns, rows, xCol, yCol, options));
+  _registerLive(canvas, () => renderWidgetChart(canvas, chartRef, type, columns, rows, xCol, yCol,
+    { ...options, __preserveView: true }));
+}
+
+export function getWidgetWindow(chartRef) {
+  return chartRef?._window || { start: 0, end: 1 };
+}
+
+export function setWidgetWindow(chartRef, start, end) {
+  const view = chartRef?._view;
+  if (!view || !supportsZoom(view.type)) return Promise.resolve();
+  let from = _clamp(Number(start), 0, 1);
+  let to = _clamp(Number(end), 0, 1);
+  if (!Number.isFinite(from) || !Number.isFinite(to)) return Promise.resolve();
+  if (to < from) [from, to] = [to, from];
+  const minSpan = 0.02;
+  if (to - from < minSpan) {
+    if (from + minSpan <= 1) to = from + minSpan;
+    else { to = 1; from = 1 - minSpan; }
+  }
+  chartRef._window = { start: from, end: to };
+  return renderWidgetChart(view.canvas, chartRef, view.type, view.columns, view.rows,
+    view.xCol, view.yCol, { ...view.options, __preserveView: true });
+}
+
+export function zoomWidgetChart(chartRef, factor) {
+  const view = chartRef?._view;
+  if (!view || !supportsZoom(view.type)) return Promise.resolve();
+  const current = getWidgetWindow(chartRef);
+  const span = current.end - current.start;
+  const nextSpan = _clamp(span * Number(factor || 1), 0.05, 1);
+  const center = (current.start + current.end) / 2;
+  const start = _clamp(center - nextSpan / 2, 0, 1 - nextSpan);
+  return setWidgetWindow(chartRef, start, start + nextSpan);
+}
+
+export function panWidgetChart(chartRef, direction) {
+  const view = chartRef?._view;
+  if (!view || !supportsZoom(view.type)) return Promise.resolve();
+  const current = getWidgetWindow(chartRef);
+  const span = current.end - current.start;
+  if (span >= 0.999) return Promise.resolve();
+  const shift = span * 0.3 * (Number(direction) < 0 ? -1 : 1);
+  const start = _clamp(current.start + shift, 0, 1 - span);
+  return setWidgetWindow(chartRef, start, start + span);
+}
+
+export function resetWidgetView(chartRef) {
+  const view = chartRef?._view;
+  if (!view || !supportsZoom(view.type)) return Promise.resolve();
+  chartRef._window = null;
+  return renderWidgetChart(view.canvas, chartRef, view.type, view.columns, view.rows,
+    view.xCol, view.yCol, { ...view.options, __preserveView: true });
 }
 
 export const Charts = {
   renderTable, renderChart, renderWidgetChart, clearEditorChart, chartDataAlternative,
-  unregisterWidgetChart,
+  unregisterWidgetChart, supportsZoom, getWidgetWindow, setWidgetWindow,
+  zoomWidgetChart, panWidgetChart, resetWidgetView,
 };
