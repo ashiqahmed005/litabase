@@ -71,3 +71,13 @@ it('binds publication to the dashboard, widget and reviewed prior revision', asy
   expect(await publication.publish('d','w','next','prior',client,'u')).toBeUndefined();
   expect(client.query).toHaveBeenCalledWith(expect.stringContaining('w.revision_id=$4'),['d','w','next','prior','u']);
 });
+it('locks the legacy dashboard before updating its published widget', async () => {
+  const calls = [];
+  const lockClient = { query: jest.fn(async sql => {
+    calls.push(sql);
+    return { rows: [], rowCount: 1 };
+  }) };
+  await publication.publish('d','w','next','prior',lockClient,'u');
+  expect(calls[0]).toContain('FROM dashboards WHERE id=$1 AND project_id IS NULL FOR UPDATE');
+  expect(calls[1]).toContain('UPDATE widgets w SET revision_id=r.id');
+});

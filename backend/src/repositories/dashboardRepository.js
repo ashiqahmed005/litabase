@@ -3,7 +3,15 @@ const { ForbiddenError, ConflictError } = require('../errors/AppError');
 const shareSnapshotExpression = require('./dashboardSnapshot');
 const projectRepo = require('./projectRepository');
 const projectPublications = require('./projectPublicationRepository');
+const chartRetention = require('./chartRetentionRepository');
 const projectSource = (projectExpr, connectionExpr, userExpr) => projectRepo.sourceAccessSql(projectExpr, connectionExpr, userExpr);
+
+function normalizeDashboard(row) {
+  if (row && row.draft_version !== undefined) {
+    row.draft_version = Number(row.draft_version);
+  }
+  return row;
+}
 
 function memberSql(projectExpr, userExpr) {
   return `EXISTS (SELECT 1 FROM project_members pm JOIN users pu ON pu.id=pm.user_id
@@ -77,6 +85,30 @@ async function editDashboard(id, user, write) {
   } finally { client.release(); }
 }
 
+function authoringScope(user, param) {
+  if (user?.role !== 'editor') return null;
+  return `(
+    (d.project_id IS NULL AND d.created_by=${param} AND NOT EXISTS (
+      SELECT 1 FROM widgets w JOIN query_revisions q ON w.revision_id=q.id
+      WHERE w.dashboard_id=d.id AND NOT EXISTS (
+        SELECT 1 FROM connection_grants WHERE user_id=${param} AND connection_id=q.connection_id
+      )
+    ))
+    OR (
+      d.project_id IS NOT NULL AND d.created_by=${param}
+      AND EXISTS (
+        SELECT 1 FROM project_members pm JOIN users pu ON pu.id=pm.user_id
+        WHERE pm.project_id=d.project_id AND pm.user_id=${param}
+          AND pm.role='author' AND pu.role='editor' AND NOT pu.suspended
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM widgets w JOIN query_revisions q ON w.revision_id=q.id
+        WHERE w.dashboard_id=d.id AND NOT (${projectSource('d.project_id', 'q.connection_id', param)})
+      )
+    )
+  )`;
+}
+
 function scope(user, param) {
   if (user?.role === 'viewer') {
     return `(${hasDirectGrant('d.id', param)}
@@ -84,24 +116,7 @@ function scope(user, param) {
   }
   if (user?.role === 'editor') {
     return `(
-      (d.project_id IS NULL AND d.created_by=${param} AND NOT EXISTS (
-        SELECT 1 FROM widgets w JOIN query_revisions q ON w.revision_id=q.id
-        WHERE w.dashboard_id=d.id AND NOT EXISTS (
-          SELECT 1 FROM connection_grants WHERE user_id=${param} AND connection_id=q.connection_id
-        )
-      ))
-      OR (
-        d.project_id IS NOT NULL AND d.created_by=${param}
-        AND EXISTS (
-          SELECT 1 FROM project_members pm JOIN users pu ON pu.id=pm.user_id
-          WHERE pm.project_id=d.project_id AND pm.user_id=${param}
-            AND pm.role='author' AND pu.role='editor' AND NOT pu.suspended
-        )
-        AND NOT EXISTS (
-          SELECT 1 FROM widgets w JOIN query_revisions q ON w.revision_id=q.id
-          WHERE w.dashboard_id=d.id AND NOT (${projectSource('d.project_id', 'q.connection_id', param)})
-        )
-      )
+      ${authoringScope(user, param)}
       OR ${projectPublications.memberPublicationAccessSql('d', param)}
     )`;
   }
@@ -134,21 +149,25 @@ async function findAll(user, { projectId, legacy } = {}) {
     ? `CASE WHEN d.project_id IS NULL OR ${memberSql('d.project_id', '$1')}
         THEN d.project_id ELSE NULL::uuid END AS access_project_id`
     : 'd.project_id AS access_project_id';
+  let canAuthorSql = 'FALSE AS can_author';
+  if (user?.id && user.role === 'admin') canAuthorSql = 'TRUE AS can_author';
+  else if (user?.id && user.role === 'editor') canAuthorSql = `(${authoringScope(user, '$1')}) AS can_author`;
   const { rows } = await db.query(
-    `SELECT d.*, ${visibleProject}, u.name AS created_by_name,
+    `SELECT d.*, ${visibleProject}, ${canAuthorSql}, u.name AS created_by_name,
        (SELECT COUNT(*) FROM widgets w WHERE w.dashboard_id = d.id) AS widget_count
      FROM dashboards d
      LEFT JOIN users u ON u.id = d.created_by
      ${where}
      ORDER BY d.updated_at DESC`, params
   );
-  const isViewer = user?.role === 'viewer' || !user?.id;
-  return rows.map(({ access_project_id: project_id, ...row }) => {
-    if (isViewer) {
+  return rows.map(({ access_project_id: project_id, can_author, ...row }) => {
+    const canAuthor = user?.role === 'admin'
+      || (user?.id && user.role === 'editor' && can_author === true);
+    if (!canAuthor) {
       delete row.draft_version;
       delete row.filters;
-    } else if (row.draft_version !== undefined) {
-      row.draft_version = Number(row.draft_version);
+    } else {
+      normalizeDashboard(row);
     }
     return { ...row, project_id };
   });
@@ -213,9 +232,12 @@ async function findWithWidgets(id, user) {
     ? `CASE WHEN d.project_id IS NULL OR ${memberSql('d.project_id', '$2')}
         THEN d.project_id ELSE NULL::uuid END AS access_project_id`
     : 'd.project_id AS access_project_id';
+  let canAuthorSql = 'FALSE AS can_author';
+  if (user?.id && user.role === 'admin') canAuthorSql = 'TRUE AS can_author';
+  else if (user?.id && user.role === 'editor') canAuthorSql = `(${authoringScope(user, '$2')}) AS can_author`;
   const [dashResult, widgetResult] = await Promise.all([
     db.query(`SELECT d.*,
-       ${visibleProject},
+       ${visibleProject}, ${canAuthorSql},
        ${shareSnapshotExpression()} AS share_snapshot
        FROM dashboards d WHERE d.id = $1 ${access ? 'AND ' + access : ''}`, dashArgs),
     db.query(
@@ -234,12 +256,11 @@ async function findWithWidgets(id, user) {
   ]);
 
   if (!dashResult.rows[0]) return null;
-  const { access_project_id: project_id, ...dashboard } = dashResult.rows[0];
-  const isViewer = user?.role === 'viewer' || !user?.id;
-  if (dashboard.draft_version !== undefined) {
-    dashboard.draft_version = Number(dashboard.draft_version);
-  }
-  if (isViewer) {
+  const { access_project_id: project_id, can_author, ...dashboard } = dashResult.rows[0];
+  const canAuthor = user?.role === 'admin'
+    || (user?.id && user.role === 'editor' && can_author === true);
+  normalizeDashboard(dashboard);
+  if (!canAuthor) {
     delete dashboard.draft_version;
     delete dashboard.filters;
     for (const widget of widgetResult.rows) {
@@ -260,7 +281,7 @@ async function create({ name, description, createdBy, projectId }) {
       `INSERT INTO dashboards (name, description, created_by) VALUES ($1, $2, $3) RETURNING *`,
       [name, description ?? null, createdBy]
     );
-  return rows[0];
+  return normalizeDashboard(rows[0]);
 }
 
 async function createDraft({
@@ -283,7 +304,7 @@ async function createDraft({
         'SELECT * FROM dashboards WHERE created_by=$1 AND create_key=$2',
         [createdBy, createKey]
       );
-      const dashboard = existing.rows[0];
+      const dashboard = normalizeDashboard(existing.rows[0]);
       if (!dashboard) throw new ConflictError('Dashboard draft could not be saved. Retry.');
       if (dashboard.project_id !== projectId) {
         throw new ConflictError('This draft key was already used for another project. Start a new draft.');
@@ -302,7 +323,7 @@ async function createDraft({
       await client.query('COMMIT');
       return { dashboard, widgets: existingWidgets.rows, reused: true };
     }
-    const dashboard = inserted.rows[0];
+    const dashboard = normalizeDashboard(inserted.rows[0]);
     const savedWidgets = [];
     for (const widget of widgets) {
       const query = await client.query(
@@ -371,7 +392,7 @@ async function update(id, data = {}, client = db) {
   }
   if (!sets.length) {
     const { rows } = await client.query('SELECT * FROM dashboards WHERE id=$1', [id]);
-    return rows[0] ?? null;
+    return normalizeDashboard(rows[0]) ?? null;
   }
   sets.push('updated_at=NOW()');
   values.push(id);
@@ -379,7 +400,7 @@ async function update(id, data = {}, client = db) {
     `UPDATE dashboards SET ${sets.join(', ')} WHERE id=$${idx} RETURNING *`,
     values
   );
-  return rows[0] ?? null;
+  return normalizeDashboard(rows[0]) ?? null;
 }
 
 async function remove(id, client = db) {
@@ -396,18 +417,9 @@ async function remove(id, client = db) {
      ) candidate`, [id]
   );
   const chartIds = (candidates.rows || []).map(row => row.chart_id);
+  if (chartIds.length) await chartRetention.lockCharts(client, chartIds);
   await client.query('DELETE FROM dashboards WHERE id = $1', [id]);
-  if (!chartIds.length) return;
-  await client.query(
-    `DELETE FROM charts c
-     WHERE c.id = ANY($1::uuid[])
-       AND NOT EXISTS (SELECT 1 FROM widgets w WHERE w.chart_id = c.id)
-       AND NOT EXISTS (
-         SELECT 1 FROM chart_revisions cr
-         JOIN dashboard_revision_placements p ON p.chart_revision_id = cr.id
-         WHERE cr.chart_id = c.id
-       )`, [chartIds]
-  );
+  await chartRetention.removeOrphanCharts(client, chartIds, { locked: true });
 }
 
 async function addWidget(dashboardId, {
@@ -449,6 +461,15 @@ async function updateWidget(dashboardId, widgetId, data, client = db) {
     sets.push('query_id=NULL', 'revision_id=NULL', 'chart_id=NULL', 'chart_revision_id=NULL');
   }
 
+  let previousChartId = null;
+  if (textCard) {
+    const previous = await client.query(
+      'SELECT chart_id FROM widgets WHERE id=$1 AND dashboard_id=$2 FOR UPDATE',
+      [widgetId, dashboardId]
+    );
+    previousChartId = previous.rows?.[0]?.chart_id ?? null;
+  }
+
   if (sets.length === 0) {
     const { rows } = await client.query(
       'SELECT * FROM widgets WHERE id = $1 AND dashboard_id = $2',
@@ -462,6 +483,9 @@ async function updateWidget(dashboardId, widgetId, data, client = db) {
     `UPDATE widgets SET ${sets.join(', ')} WHERE id=$${idx++} AND dashboard_id=$${idx} RETURNING *`,
     values
   );
+  if (rows[0] && previousChartId) {
+    await chartRetention.removeOrphanCharts(client, [previousChartId]);
+  }
   return rows[0] ?? null;
 }
 
@@ -483,7 +507,17 @@ async function reorderWidgets(dashboardId, items, client = db) {
 }
 
 async function removeWidget(dashboardId, widgetId, client = db) {
-  await client.query('DELETE FROM widgets WHERE id = $1 AND dashboard_id = $2', [widgetId, dashboardId]);
+  const previous = await client.query(
+    'SELECT chart_id FROM widgets WHERE id=$1 AND dashboard_id=$2 FOR UPDATE',
+    [widgetId, dashboardId]
+  );
+  const deleted = await client.query(
+    'DELETE FROM widgets WHERE id = $1 AND dashboard_id = $2', [widgetId, dashboardId]
+  );
+  const previousChartId = previous.rows?.[0]?.chart_id;
+  if (deleted.rowCount && previousChartId) {
+    await chartRetention.removeOrphanCharts(client, [previousChartId]);
+  }
 }
 
 module.exports = {
