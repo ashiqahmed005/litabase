@@ -653,6 +653,7 @@ function _renderPreviewResult(state, ctrl, card, result) {
           yColumns,
           xLabel: normalized.xLabel,
           yLabel: normalized.yLabel,
+          unit: normalized.unit,
           numberFormat: normalized.numberFormat,
         },
       );

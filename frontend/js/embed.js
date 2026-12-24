@@ -54,6 +54,7 @@ function renderWidget(widget, result, root) {
         yColumns,
         xLabel: normalized.xLabel,
         yLabel: normalized.yLabel,
+        unit: normalized.unit,
         numberFormat: normalized.numberFormat,
       });
     content.replaceChildren(

@@ -97,6 +97,7 @@ export function normalizeChartConfig(type, config = {}, { columns = [] } = {}) {
   const yLabel = rawYLabel || (yColumns.length > 1 ? '' : (matrix || flow ? valueColumn : yColumn));
   const numberFormat = NUMBER_FORMATS.includes(raw.number_format) ? raw.number_format : 'number';
   const currencyCode = normalizeCurrencyCode(raw.currency_code);
+  const unit = _text(raw.unit);
 
   const defaults = chartTypeDefaults(type, yColumns.length);
   const legendSupported = supportsLegend(type);
@@ -134,6 +135,7 @@ export function normalizeChartConfig(type, config = {}, { columns = [] } = {}) {
     sizeColumn,
     numberFormat,
     currencyCode,
+    unit,
     histogramBins,
     referenceValue: _number(raw.reference_value),
     referenceLabel: _text(raw.reference_label),
@@ -143,7 +145,7 @@ export function normalizeChartConfig(type, config = {}, { columns = [] } = {}) {
     legendPosition,
     showGrid,
     comboLineColumns,
-    multiSeries: Boolean(definition.multiSeries),
+    multiSeries: Boolean(definition.multiSeries) && yColumns.length > 1,
     matrix,
     flow,
     stacked: Boolean(definition.stacked),

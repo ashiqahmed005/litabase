@@ -49,6 +49,31 @@ describe('chart drill-down point values', () => {
     expect(canvas.getAttribute('aria-label')).toContain('Bar chart showing Revenue by Sales region');
   });
 
+  it('adds a configured unit to chart axis titles, tooltips and pie legends', async () => {
+    await Charts.renderWidgetChart(document.createElement('canvas'), { instance: null }, 'bar',
+      ['month', 'revenue'], [['Jan', 1200]], 'month', 'revenue', {
+        xLabel: 'Month', yLabel: 'Revenue', unit: 'USD', numberFormat: 'compact',
+      });
+
+    expect(mocks.config.options.scales.y.title).toMatchObject({ display: true, text: 'Revenue (USD)' });
+    expect(mocks.config.options.plugins.tooltip.callbacks.label({ label: 'Jan', parsed: { y: 1200 } }))
+      .toBe('Jan: 1.2K USD');
+
+    await Charts.renderWidgetChart(document.createElement('canvas'), { instance: null }, 'pie',
+      ['category', 'share'], [['Direct', 25], ['Partner', 75]], 'category', 'share', {
+        xLabel: 'Channel', yLabel: 'Share', unit: '%',
+      });
+    const chart = {
+      data: mocks.config.data,
+      getDataVisibility: () => true,
+      getDatasetMeta: () => ({
+        controller: { getStyle: index => ({ backgroundColor: `fill-${index}`, borderColor: `stroke-${index}` }) },
+      }),
+    };
+    const items = mocks.config.options.plugins.legend.labels.generateLabels(chart);
+    expect(items.map(item => item.text)).toEqual(['Direct (25%)', 'Partner (75%)']);
+  });
+
   it('keeps small values distinguishable and preserves both scatter coordinates in tooltips', async () => {
     await Charts.renderWidgetChart(document.createElement('canvas'), { instance: null }, 'scatter',
       ['sample_size', 'conversion'], [[0.001, 0.004], [0, 0.005]], 'sample_size', 'conversion', {

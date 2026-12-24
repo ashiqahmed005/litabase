@@ -64,6 +64,32 @@ describe('WidgetGrid cards', () => {
     grid.destroy();
   });
 
+  it('supports keyboard menu navigation and returns focus to the menu button', () => {
+    const { grid } = mountGrid([widget()]);
+    const menu = document.querySelector('[data-widget-id="w1"] .widget-menu');
+    const button = menu.querySelector('.widget-menu-btn');
+    button.focus();
+
+    button.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    expect(menu.classList.contains('open')).toBe(true);
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    const items = [...menu.querySelectorAll('[role="menuitem"]')];
+    expect(document.activeElement).toBe(items[0]);
+
+    items[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(items[1]);
+    items[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(menu.classList.contains('open')).toBe(false);
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(button);
+
+    button.click();
+    expect(menu.classList.contains('open')).toBe(true);
+    document.body.click();
+    expect(menu.classList.contains('open')).toBe(false);
+    grid.destroy();
+  });
+
   it('shows only refresh for viewers on query cards and no controls for text cards', () => {
     const { grid } = mountGrid([
       widget({ id: 'a', chart_type: 'text', chart_config: { content: 'A' } }),

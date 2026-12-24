@@ -23,7 +23,7 @@ function truncate(text, max = 18) {
 }
 
 function formatted(value, config) {
-  return formatNumber(value, config.numberFormat, config.currencyCode);
+  return formatNumber(value, config.numberFormat, config.currencyCode, config.unit);
 }
 
 function hexLuminance(color) {

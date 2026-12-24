@@ -369,6 +369,19 @@ const alertCreate = Joi.object({
 });
 const alertUpdate = Joi.object(alertFields).min(1);
 
+// ── Connected agents (MCP) ───────────────────────────────────────────────────
+const agentGrantCreate = Joi.object({
+  name: name.required(),
+  project_id: uuid.required(),
+  tools: Joi.array().items(Joi.string().trim().min(1).max(64)).min(1).max(8).unique().required(),
+}).required();
+const agentGrantEnable = Joi.object({
+  reviewed: Joi.boolean().valid(true).required(),
+  ttl_seconds: Joi.number().integer()
+    .valid(3600, 86400, 604800, 2592000)
+    .default(3600),
+}).required();
+
 module.exports = {
   register, login, invite, grant,
   projectCreate, projectUpdate, projectMember, projectPublication,
@@ -379,4 +392,5 @@ module.exports = {
   dashboardCreate, dashboardUpdate, dashboardRevisionSave, dashboardRevisionRestore,
   widgetAdd, widgetUpdate, widgetReorder,
   scheduleCreate, scheduleUpdate, alertCreate, alertUpdate,
+  agentGrantCreate, agentGrantEnable,
 };

@@ -85,7 +85,7 @@ function _syncActiveFilterPill() {
   const pill = document.getElementById('dashboard-active-filter');
   if (!pill) return;
   const desc = describeDashboardFilters(Store.getDashboardFilters());
-  pill.textContent = desc ? `Filtering: ${desc}` : '';
+  pill.textContent = desc ? `Data filter: ${desc}` : '';
   pill.classList.toggle('hidden', !desc);
 }
 
@@ -424,8 +424,7 @@ export const DashboardFeature = {
     });
     document.getElementById('delete-dashboard-btn').addEventListener('click', _deleteCurrent);
     document.getElementById('refresh-dashboard-btn').addEventListener('click', () => {
-      WidgetsFeature.refresh();
-      Toast.info('Refreshing dashboard widgets...');
+      WidgetsFeature.refresh({ reason: 'manual' });
     });
 
     document.getElementById('dashboard-widget-filter').addEventListener('input', Utils.debounce((e) => {

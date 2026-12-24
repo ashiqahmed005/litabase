@@ -58,8 +58,14 @@ function _theme() {
 
 // ── Config helpers ──────────────────────────────────────────────────────────
 
-function _formatNumber(value, numberFormat = 'number', currencyCode = 'USD') {
-  return formatNumber(value, numberFormat, currencyCode);
+function _formatNumber(value, numberFormat = 'number', currencyCode = 'USD', unit = '') {
+  return formatNumber(value, numberFormat, currencyCode, unit);
+}
+
+function _axisTitle(label, unit) {
+  if (!label) return label;
+  if (!unit || String(label).includes(unit)) return label;
+  return `${label} (${unit})`;
 }
 
 function _formatPercent(value) {
@@ -95,7 +101,7 @@ function _legendOptions(config, theme, extra = {}) {
 }
 
 function _commonOptions(onClick, config, theme) {
-  const { numberFormat, currencyCode, xLabel, yLabel, horizontal, multiSeries, percentStacked, combo } = config;
+  const { numberFormat, currencyCode, unit, xLabel, yLabel, horizontal, multiSeries, percentStacked, combo } = config;
   return {
     responsive: true,
     maintainAspectRatio: false,
@@ -113,10 +119,10 @@ function _commonOptions(onClick, config, theme) {
             const chartType = context.chart?.config?.type;
             if (chartType === 'scatter' || chartType === 'bubble') {
               const x = _formatNumber(context.parsed.x, numberFormat, currencyCode);
-              const y = _formatNumber(context.parsed.y, numberFormat, currencyCode);
+              const y = _formatNumber(context.parsed.y, numberFormat, currencyCode, unit);
               const r = chartType === 'bubble' && context.parsed.r != null
-                ? `; Size: ${_formatNumber(context.parsed.r, numberFormat, currencyCode)}` : '';
-              return `${xLabel || 'X'}: ${x}; ${yLabel || 'Y'}: ${y}${r}`;
+                ? `; Size: ${_formatNumber(context.parsed.r, numberFormat, currencyCode, unit)}` : '';
+              return `${xLabel || 'X'}: ${x}; ${_axisTitle(yLabel || 'Y', unit)}: ${y}${r}`;
             }
             const parsed = context.parsed;
             let raw;
@@ -125,7 +131,7 @@ function _commonOptions(onClick, config, theme) {
             } else {
               raw = parsed;
             }
-            const formatted = percentStacked ? _formatPercent(raw) : _formatNumber(raw, numberFormat, currencyCode);
+            const formatted = percentStacked ? _formatPercent(raw) : _formatNumber(raw, numberFormat, currencyCode, unit);
             if (multiSeries && context.dataset?.label) {
               return `${context.dataset.label}: ${formatted}`;
             }
@@ -154,7 +160,7 @@ function _valueAxis(title, config, theme, { beginAtZero = false } = {}) {
     ...(stacked ? { stacked: true } : {}),
     ...(percentStacked ? { min: 0, max: 100 } : {}),
     beginAtZero: beginAtZero || percentStacked,
-    title: { display: Boolean(title), text: title, color: theme.subtext, font: { size: 11, weight: '500' } },
+    title: { display: Boolean(title), text: _axisTitle(title, config.unit), color: theme.subtext, font: { size: 11, weight: '500' } },
     ticks: {
       color: theme.subtext, maxTicksLimit: 5, font: { size: 11 }, padding: 8,
       callback: value => percentStacked ? `${Math.round(value)}%` : _formatNumber(value, numberFormat, config.currencyCode),
@@ -211,7 +217,7 @@ function _lineDatasets(data, config, theme, { area = false } = {}) {
     return {
       label: _seriesLabel(series, config, index), data: series.values,
       borderColor: color, borderWidth: area ? 2 : 2.5,
-      fill: true, tension: area ? 0.35 : 0.4,
+      fill: config.stacked ? 'stack' : true, tension: area ? 0.35 : 0.4,
       pointRadius: 0, pointHoverRadius: 4,
       pointBackgroundColor: color, pointBorderColor: theme.surface,
       backgroundColor,
@@ -247,7 +253,7 @@ function _pieBuilder({ data, config, onClick, theme }) {
           ?? dataset.backgroundColor[i % dataset.backgroundColor.length];
         const stroke = style?.borderColor ?? fill;
         return {
-          text: `${label} (${_formatNumber(dataset.data[i], config.numberFormat)})`,
+          text: `${label} (${_formatNumber(dataset.data[i], config.numberFormat, config.currencyCode, config.unit)})`,
           fillStyle: fill,
           strokeStyle: stroke,
           lineWidth: 0,
@@ -430,7 +436,7 @@ function _histogramBuilder({ data, config, onClick, theme }) {
   const { bins } = histogramBins(data.values, config.histogramBins);
   const binLabel = value => {
     const rounded = Number.isFinite(value) ? Number(value.toFixed(2)) : value;
-    return _formatNumber(rounded, config.numberFormat, config.currencyCode);
+    return _formatNumber(rounded, config.numberFormat, config.currencyCode, config.unit);
   };
   const labels = bins.map(bin => `${binLabel(bin.min)}–${binLabel(bin.max)}`);
   const counts = bins.map(bin => bin.count);
@@ -493,8 +499,8 @@ function _waterfallBuilder({ data, config, onClick, theme }) {
               const index = context.dataIndex;
               const delta = flow.deltas[index];
               const total = flow.totals[index];
-              const deltaText = delta == null ? 'no data' : _formatNumber(delta, config.numberFormat, config.currencyCode);
-              const totalText = total == null ? '' : ` (running total ${_formatNumber(total, config.numberFormat, config.currencyCode)})`;
+              const deltaText = delta == null ? 'no data' : _formatNumber(delta, config.numberFormat, config.currencyCode, config.unit);
+              const totalText = total == null ? '' : ` (running total ${_formatNumber(total, config.numberFormat, config.currencyCode, config.unit)})`;
               return `${deltaText}${totalText}`;
             },
           },
@@ -617,6 +623,7 @@ function _resolveConfig(type, xCol, yCol, options, columns) {
   if (options.xLabel !== undefined) merged.x_label = options.xLabel;
   if (options.yLabel !== undefined) merged.y_label = options.yLabel;
   if (options.numberFormat !== undefined) merged.number_format = options.numberFormat;
+  if (options.unit !== undefined) merged.unit = options.unit;
   if (options.showLegend !== undefined) merged.show_legend = options.showLegend;
   if (options.legendPosition !== undefined) merged.legend_position = options.legendPosition;
   if (options.showGrid !== undefined) merged.show_grid = options.showGrid;

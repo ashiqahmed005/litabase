@@ -393,6 +393,7 @@ Dependabot opens weekly batched PRs for npm (backend + frontend) and GitHub Acti
 | `AUTH_RATE_LIMIT_MAX` | No | Login/register attempts per 15 min (default `20`) |
 | `QUERY_RATE_LIMIT_MAX` | No | Query runs per user per minute (default `60`) |
 | `ALERT_MUTATION_RATE_LIMIT_MAX` | No | Alert create/update/delete requests per user per 15 min (default `20`) |
+| `AGENT_RATE_LIMIT_MAX` | No | MCP agent requests per grant per minute (default `120`) |
 | `METADATA_RATE_LIMIT_MAX` | No | Tables/columns calls per user per minute (default `120`) |
 | `EMBED_ALLOWED_ORIGINS` | No | Space-separated HTTPS origins allowed to frame signed dashboard embeds. Unset means embedding remains non-frameable. |
 | `EMBED_QUERY_RATE_LIMIT_MAX` | No | Embedded widget query requests per capability per minute (default `60`) |

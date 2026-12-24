@@ -18,16 +18,16 @@ function validateWidgetDefinition(widget) {
   }
 
   if (!widget.query_id) throw new ValidationError('query_id is required');
+  if (config.unit != null && (typeof config.unit !== 'string' || config.unit.trim().length > 16)) {
+    throw new ValidationError('unit must be 16 characters or fewer');
+  }
+  if (config.number_format != null && !['number', 'compact'].includes(config.number_format)) {
+    throw new ValidationError('number_format must be number or compact');
+  }
   if (chartType === 'metric') {
     const column = typeof config.y_column === 'string' ? config.y_column.trim() : '';
     if (!column) throw new ValidationError('y_column is required for metric cards');
     if (column.length > 200) throw new ValidationError('y_column is too long');
-    if (config.unit != null && (typeof config.unit !== 'string' || config.unit.trim().length > 16)) {
-      throw new ValidationError('unit must be 16 characters or fewer');
-    }
-    if (config.number_format != null && !['number', 'compact'].includes(config.number_format)) {
-      throw new ValidationError('number_format must be number or compact');
-    }
   }
 }
 

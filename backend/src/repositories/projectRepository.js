@@ -201,6 +201,27 @@ async function listSources(projectId) {
   }));
 }
 
+async function accessibleSources(projectId, userId, client = db) {
+  if (!projectId || !userId) return [];
+  const { rows } = await client.query(
+    `SELECT c.id AS connection_id, c.name, c.type
+     FROM project_sources ps
+     JOIN connections c ON c.id = ps.connection_id
+     JOIN project_source_grants g
+       ON g.project_id = ps.project_id AND g.connection_id = ps.connection_id
+     JOIN users u ON u.id = g.user_id
+     WHERE ps.project_id = $1 AND g.user_id = $2
+       AND NOT u.suspended AND u.role IN ('admin', 'editor')
+       AND (u.role = 'admin' OR EXISTS (
+         SELECT 1 FROM project_members pm
+         WHERE pm.project_id = ps.project_id AND pm.user_id = u.id AND pm.role = 'author'
+       ))
+     ORDER BY c.name, c.id`,
+    [projectId, userId]
+  );
+  return rows;
+}
+
 async function sourceLinked(projectId, connectionId, client = db) {
   const { rows } = await client.query(
     'SELECT 1 FROM project_sources WHERE project_id = $1 AND connection_id = $2',
@@ -283,7 +304,7 @@ module.exports = {
   sourceAccessSql,
   findAll, findAccessible, exists, create, update, remove,
   listMembers, findUserForGrant, membership, setMember, removeMember,
-  listSources, sourceLinked, linkSource, unlinkSource, setSourceGrant,
+  listSources, accessibleSources, sourceLinked, linkSource, unlinkSource, setSourceGrant,
   canCreateInProject, assertCanCreateInProject,
   canUseProjectSource, assertCanUseProjectSource,
 };
