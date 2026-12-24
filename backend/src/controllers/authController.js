@@ -75,7 +75,7 @@ async function grant(req, res) {
   await admin.change(req.user, enabled ? 'grant' : 'revoke', user.id, resource + ' ' + id, async client => {
     const current = await client.query('SELECT role FROM users WHERE id=$1', [user.id]);
     if (current.rows[0]?.role !== user.role) throw new ConflictError('User changed. Refresh first.');
-    await userRepo.grant(user.id, resource, id, enabled, client, dashboard_snapshot);
+    await userRepo.grant(user.id, resource, id, enabled, client, dashboard_snapshot, req.user.id);
   });
   res.sendStatus(204);
 }

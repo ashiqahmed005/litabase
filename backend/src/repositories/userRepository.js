@@ -1,5 +1,6 @@
 const db = require('../db');
 const shareSnapshotExpression = require('./dashboardSnapshot');
+const projectPublications = require('./projectPublicationRepository');
 const { ConflictError, ValidationError } = require('../errors/AppError');
 
 async function findByEmail(email) {
@@ -73,7 +74,7 @@ async function invite(email, role, digest, client) {
   );
 }
 
-async function grant(userId, resource, id, enabled, client, dashboardSnapshot) {
+async function grant(userId, resource, id, enabled, client, dashboardSnapshot, actorId) {
   const [table, column] = resource === 'delivery' ? ['delivery_grants', 'dashboard_id']
     : resource === 'dashboard' ? ['dashboard_grants', 'dashboard_id']
       : ['connection_grants', 'connection_id'];
@@ -82,12 +83,15 @@ async function grant(userId, resource, id, enabled, client, dashboardSnapshot) {
     const dashboard = await client.query(`SELECT ${shareSnapshotExpression()} AS share_snapshot, d.project_id
       FROM dashboards d WHERE d.id=$1 FOR UPDATE`, [id]);
     if (!dashboard.rowCount) throw Object.assign(new Error('Dashboard not found'), { statusCode: 404 });
-    if (dashboard.rows[0].project_id) {
-      throw new ValidationError('Project dashboard access is managed through project membership');
+    if (resource === 'delivery' && dashboard.rows[0].project_id) {
+      throw new ValidationError('Project dashboards cannot use report delivery');
     }
     if (resource === 'dashboard' && enabled &&
         (!dashboardSnapshot || dashboard.rows[0].share_snapshot !== dashboardSnapshot)) {
       throw new ConflictError('Dashboard changed since it was reviewed. Review the current dashboard and grant access again.');
+    }
+    if (resource === 'dashboard' && enabled && dashboard.rows[0].project_id) {
+      await projectPublications.assertPublishable(dashboard.rows[0].project_id, id, actorId, client);
     }
   }
   await client.query(enabled

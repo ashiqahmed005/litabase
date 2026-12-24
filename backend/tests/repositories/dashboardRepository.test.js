@@ -107,7 +107,9 @@ describe('findWithWidgets()', () => {
 
     await repo.findWithWidgets('d1', { id: 'editor-1', role: 'editor' });
 
-    expect(db.query.mock.calls[1][0]).toContain('q.sql_text, q.connection_id, c.type AS connection_type');
+    expect(db.query.mock.calls[1][0]).toContain('THEN r.sql_text ELSE NULL END AS sql_text');
+    expect(db.query.mock.calls[1][0]).toContain('THEN r.connection_id ELSE NULL END AS connection_id');
+    expect(db.query.mock.calls[1][0]).toContain('THEN c.type ELSE NULL END AS connection_type');
     expect(db.query.mock.calls[1][1]).toEqual(['d1', 'editor-1']);
   });
 
@@ -119,6 +121,26 @@ describe('findWithWidgets()', () => {
     expect(db.query.mock.calls[1][0]).not.toContain(', q.sql_text');
     expect(db.query.mock.calls[1][0]).not.toContain('c.type AS connection_type');
     expect(db.query.mock.calls[1][1]).toEqual(['d1', 'viewer-1']);
+  });
+
+  it('gates SQL and connection metadata on live project source access for published readers', async () => {
+    db.query.mockResolvedValueOnce({ rows: [{ id: 'd1', project_id: 'p1' }] })
+      .mockResolvedValueOnce({ rows: [widget] });
+
+    await repo.findWithWidgets('d1', { id: 'editor-1', role: 'editor' });
+
+    const widgetSql = db.query.mock.calls[1][0];
+    expect(widgetSql).toContain('CASE WHEN');
+    expect(widgetSql).toContain('project_source_grants');
+    expect(widgetSql).toContain('THEN r.sql_text ELSE NULL END AS sql_text');
+    expect(widgetSql).toContain('THEN r.connection_id ELSE NULL END AS connection_id');
+  });
+
+  it('hides project identity from a direct-only viewer while retaining their dashboard grant', async () => {
+    db.query.mockResolvedValue({ rows: [{ id: 'd1', project_id: 'secret-project', access_project_id: null }] });
+    const result = await repo.findAll({ id: 'viewer-1', role: 'viewer' }, { legacy: true });
+    expect(result[0].project_id).toBeNull();
+    expect(db.query.mock.calls[0][0]).toContain('d.project_id IS NULL OR EXISTS (SELECT 1 FROM dashboard_grants');
   });
 });
 

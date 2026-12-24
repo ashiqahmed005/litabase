@@ -1,9 +1,11 @@
 jest.mock('../../src/repositories/userRepository');
 jest.mock('../../src/repositories/projectRepository');
+jest.mock('../../src/repositories/projectPublicationRepository');
 jest.mock('../../src/repositories/adminRepository');
 
 const users = require('../../src/repositories/userRepository');
 const projects = require('../../src/repositories/projectRepository');
+const publications = require('../../src/repositories/projectPublicationRepository');
 const admin = require('../../src/repositories/adminRepository');
 const request = require('supertest');
 const jwt = require('jsonwebtoken');
@@ -16,6 +18,8 @@ const editorId = '22222222-2222-4222-8222-222222222222';
 const viewerId = '33333333-3333-4333-8333-333333333333';
 const projectId = '44444444-4444-4444-8444-444444444444';
 const connectionId = '55555555-5555-4555-8555-555555555555';
+const dashboardId = '66666666-6666-4666-8666-666666666666';
+const snapshot = '0123456789abcdef0123456789abcdef';
 const tokenFor = (id, role) => jwt.sign({ id, role }, process.env.JWT_SECRET);
 const adminToken = tokenFor(adminId, 'admin');
 const editorToken = tokenFor(editorId, 'editor');
@@ -31,6 +35,10 @@ beforeEach(() => {
   });
   admin.change.mockImplementation((_actor, _action, _target, _detail, operation) => operation({}));
   projects.findAll.mockResolvedValue([{ ...project, member_role: null }]);
+  publications.list.mockResolvedValue([{ dashboard_id: dashboardId, name: 'Sales', published: true,
+    published_at: '2026-12-24T00:00:00.000Z', direct_viewers: [] }]);
+  publications.publish.mockResolvedValue({ published: true, published_at: '2026-12-24T00:00:00.000Z', reused: false });
+  publications.withdraw.mockResolvedValue(undefined);
   projects.findAccessible.mockResolvedValue({ ...project, member_role: null });
   projects.exists.mockResolvedValue(true);
   projects.create.mockResolvedValue(project);
@@ -47,6 +55,33 @@ beforeEach(() => {
     if (id === viewerId) return { id, role: 'viewer', suspended: false };
     return { id, role: 'admin', suspended: false };
   });
+});
+
+it('lists project publication and direct-share paths only for admins', async () => {
+  await request(app).get(`/api/projects/${projectId}/publications`)
+    .set('Authorization', 'Bearer ' + viewerToken).expect(403);
+
+  const response = await request(app).get(`/api/projects/${projectId}/publications`)
+    .set('Authorization', 'Bearer ' + adminToken).expect(200);
+  expect(response.headers['cache-control']).toBe('no-store');
+  expect(response.body).toEqual({ project_id: projectId, items: [expect.objectContaining({
+    dashboard_id: dashboardId, published: true, direct_viewers: [],
+  })] });
+  expect(publications.list).toHaveBeenCalledWith(projectId);
+});
+
+it('publishes the explicitly reviewed dashboard snapshot and withdraws only project publication', async () => {
+  await request(app).put(`/api/projects/${projectId}/publications/${dashboardId}`)
+    .set('Authorization', 'Bearer ' + adminToken).send({ dashboard_snapshot: snapshot }).expect(200);
+  expect(publications.publish).toHaveBeenCalledWith(
+    projectId, dashboardId, adminId, snapshot, expect.anything());
+
+  await request(app).delete(`/api/projects/${projectId}/publications/${dashboardId}`)
+    .set('Authorization', 'Bearer ' + adminToken).expect(204);
+  expect(publications.withdraw).toHaveBeenCalledWith(projectId, dashboardId, expect.anything());
+
+  await request(app).put(`/api/projects/${projectId}/publications/${dashboardId}`)
+    .set('Authorization', 'Bearer ' + adminToken).send({ dashboard_snapshot: 'stale' }).expect(400);
 });
 
 it('lets only administrators mutate projects and validates names', async () => {

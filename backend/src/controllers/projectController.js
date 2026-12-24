@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
 const admin = require('../repositories/adminRepository');
 const projectRepo = require('../repositories/projectRepository');
+const projectPublications = require('../repositories/projectPublicationRepository');
 const { ValidationError, NotFoundError } = require('../errors/AppError');
 
 async function list(req, res) {
@@ -146,8 +147,41 @@ async function revokeSource(req, res) {
   res.status(204).end();
 }
 
+async function listPublications(req, res) {
+  if (!await projectRepo.exists(req.params.id)) throw new NotFoundError('Project not found');
+  const items = await projectPublications.list(req.params.id);
+  res.set('Cache-Control', 'no-store').json({ project_id: req.params.id, items });
+}
+
+async function publishDashboard(req, res) {
+  const { id: projectId, dashboardId } = req.params;
+  const result = await admin.change(
+    req.user, 'project.dashboard.publish', dashboardId, projectId,
+    async client => {
+      if (!await projectRepo.exists(projectId, client)) throw new NotFoundError('Project not found');
+      return projectPublications.publish(
+        projectId, dashboardId, req.user.id, req.body.dashboard_snapshot, client
+      );
+    }
+  );
+  res.json(result);
+}
+
+async function withdrawDashboard(req, res) {
+  const { id: projectId, dashboardId } = req.params;
+  await admin.change(
+    req.user, 'project.dashboard.withdraw', dashboardId, projectId,
+    async client => {
+      if (!await projectRepo.exists(projectId, client)) throw new NotFoundError('Project not found');
+      await projectPublications.withdraw(projectId, dashboardId, client);
+    }
+  );
+  res.status(204).end();
+}
+
 module.exports = {
   list, findOne, create, update, remove,
   listMembers, setMember, removeMember,
   listSources, linkSource, unlinkSource, grantSource, revokeSource,
+  listPublications, publishDashboard, withdrawDashboard,
 };

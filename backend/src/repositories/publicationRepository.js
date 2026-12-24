@@ -1,5 +1,6 @@
 const db = require('../db');
 const projectRepo = require('./projectRepository');
+const projectPublications = require('./projectPublicationRepository');
 
 async function history(dashboard, widget, userId) {
   const { rows } = await db.query(
@@ -25,6 +26,7 @@ async function publish(dashboard, widget, revision, expected, client, userId) {
 // Legacy clients omit widget ID. Never guess between different publications.
 async function resolve(queryId, widgetId, user) {
   const projectSource = projectRepo.sourceAccessSql('d.project_id', 'c.id', '$4');
+  const projectPublication = projectPublications.memberPublicationAccessSql('d', '$4');
   const { rows } = await db.query(
     `SELECT DISTINCT r.id AS revision_id, r.sql_text, c.*
      FROM widgets w JOIN query_revisions r ON r.id=w.revision_id
@@ -39,9 +41,17 @@ async function resolve(queryId, widgetId, user) {
            ))
          ))
          OR
-         (d.project_id IS NOT NULL AND $3 IN ('admin','editor')
-           AND ($3='admin' OR d.created_by=$4)
-           AND ${projectSource})
+         (d.project_id IS NOT NULL AND EXISTS (
+           SELECT 1 FROM project_sources ps
+           WHERE ps.project_id=d.project_id AND ps.connection_id=c.id
+         ) AND (
+           ( $3 IN ('admin','editor') AND ($3='admin' OR d.created_by=$4) AND ${projectSource} )
+           OR (
+             ${projectPublication}
+           )
+           OR EXISTS (SELECT 1 FROM dashboard_grants dg
+             WHERE dg.dashboard_id=d.id AND dg.user_id=$4)
+         ))
        ) LIMIT 2`, [queryId, widgetId, user.role, user.id]);
   return rows.length === 1 ? rows[0] : null;
 }
