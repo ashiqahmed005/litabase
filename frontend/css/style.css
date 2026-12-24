@@ -1091,6 +1091,7 @@ select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible {
 dialog.modal-wide { width: min(960px, calc(100vw - 32px)); max-height: min(90vh, 860px); }
 .new-dashboard-privacy { margin: -4px 0 4px; }
 .widget-editor-fields { display: flex; flex-direction: column; gap: 16px; }
+#widget-col-selectors { display: flex; flex-direction: column; gap: 16px; }
 #widget-reuse-group, .widget-chart-version {
   padding: 12px; border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm); background: var(--bg-subtle);
