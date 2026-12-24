@@ -11,6 +11,7 @@ import { Utils } from '../core/utils.js';
 import { DashboardGrid } from '../components/DashboardGrid.js';
 import { DashboardService } from '../services/dashboard.service.js';
 import { WidgetsFeature } from './widgets.js';
+import { DashboardHistoryFeature } from './dashboardHistory.js';
 import { ProjectFeature } from './project.js';
 import {
   parseDashboardFilterInput,
@@ -35,6 +36,8 @@ function _newDashboardFormEl(destination) {
       h('span', { class: 'form-label' }, 'Destination'),
       h('div', { class: 'form-hint new-dashboard-destination' }, destination),
     ),
+    h('p', { class: 'form-hint new-dashboard-privacy' },
+      'This dashboard starts as a private draft. Share or publish it when you are ready for others to view it.'),
     h('div', { class: 'form-group' },
       h('label', { for: 'new-dash-name' }, 'Dashboard Name'),
       h('input', { class: 'form-input', id: 'new-dash-name', placeholder: 'e.g. Sales Overview' }),
@@ -88,9 +91,11 @@ function _syncActiveFilterPill() {
 
 function _setDashboardActionsVisible(visible, { canEdit = true } = {}) {
   const role = Store.getUser()?.role;
+  const authoring = canEdit && role !== 'viewer';
   document.getElementById('refresh-dashboard-btn')?.classList.toggle('hidden', !visible);
-  document.getElementById('add-widget-btn')?.classList.toggle('hidden', !visible || !canEdit || role === 'viewer');
-  document.getElementById('delete-dashboard-btn')?.classList.toggle('hidden', !visible || !canEdit || role === 'viewer');
+  document.getElementById('dashboard-history-btn')?.classList.toggle('hidden', !visible || !authoring);
+  document.getElementById('add-widget-btn')?.classList.toggle('hidden', !visible || !authoring);
+  document.getElementById('delete-dashboard-btn')?.classList.toggle('hidden', !visible || !authoring);
 }
 
 function _focusTitle() {
@@ -268,6 +273,21 @@ async function _enterDashboard(route) {
   }
 }
 
+async function _reloadCurrentDashboard(id) {
+  if (Store.getDashboardId() !== id || Router.current()?.page !== 'dashboard-view') return;
+  const request = ++_openRequest;
+  const dash = await DashboardService.get(id);
+  if (request !== _openRequest || Store.getDashboardId() !== id) return;
+  activeName$.set(dash.name);
+  const titleEl = document.getElementById('dashboard-title');
+  if (titleEl) titleEl.textContent = dash.name;
+  const user = Store.getUser();
+  const canEdit = user?.role === 'admin'
+    || (user?.role === 'editor' && dash.created_by === user.id);
+  _setDashboardActionsVisible(true, { canEdit });
+  WidgetsFeature.render(dash.widgets || []);
+}
+
 function _openNewModal(options = {}) {
   if (!ProjectFeature.canCreateDashboard()) {
     return Toast.error('You cannot create dashboards in this scope.');
@@ -397,6 +417,11 @@ export const DashboardFeature = {
     });
 
     document.getElementById('new-dashboard-btn').addEventListener('click', () => _openNewModal());
+    document.getElementById('dashboard-history-btn')?.addEventListener('click', () => {
+      const id = Store.getDashboardId();
+      if (!id) return;
+      DashboardHistoryFeature.open(id, { onChanged: () => _reloadCurrentDashboard(id) });
+    });
     document.getElementById('delete-dashboard-btn').addEventListener('click', _deleteCurrent);
     document.getElementById('refresh-dashboard-btn').addEventListener('click', () => {
       WidgetsFeature.refresh();

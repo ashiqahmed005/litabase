@@ -14,6 +14,9 @@ const mocks = vi.hoisted(() => ({
   addWidget: vi.fn(),
   updateWidget: vi.fn(),
   reorderWidgets: vi.fn(),
+  listCharts: vi.fn(),
+  modalOwns: vi.fn(),
+  toastSuccess: vi.fn(),
   getDashboard: vi.fn(),
   toastError: vi.fn(),
 }));
@@ -48,10 +51,13 @@ vi.mock('../../js/services/query.service.js', () => ({ QueryService: { runSaved:
 vi.mock('../../js/services/dashboard.service.js', () => ({ DashboardService: {
   addWidget: mocks.addWidget, updateWidget: mocks.updateWidget,
   reorderWidgets: mocks.reorderWidgets, get: mocks.getDashboard,
+  listCharts: mocks.listCharts,
 } }));
-vi.mock('../../js/ui/modal.js', () => ({ Modal: { open: vi.fn(), close: vi.fn() } }));
+vi.mock('../../js/ui/modal.js', () => ({ Modal: {
+  open: vi.fn(), close: vi.fn(), owns: mocks.modalOwns,
+} }));
 vi.mock('../../js/ui/toast.js', () => ({
-  Toast: { error: mocks.toastError, success: vi.fn() },
+  Toast: { error: mocks.toastError, success: mocks.toastSuccess },
 }));
 vi.mock('../../js/ui/templates.js', () => ({
   populateSelect: (select, items, valueFor, labelFor) => {
@@ -88,8 +94,11 @@ describe('WidgetsFeature', () => {
     mocks.addWidget.mockReset().mockResolvedValue({});
     mocks.updateWidget.mockReset().mockResolvedValue({});
     mocks.reorderWidgets.mockReset().mockResolvedValue({});
+    mocks.listCharts.mockReset().mockResolvedValue({ charts: [] });
     mocks.getDashboard.mockReset().mockResolvedValue({ widgets: [widget] });
+    mocks.modalOwns.mockReset().mockImplementation(el => el.isConnected);
     mocks.toastError.mockReset();
+    mocks.toastSuccess.mockReset();
     mocks.renderWidgetChart.mockReset();
     mocks.renderTable.mockReset();
     mocks.gridProps = null;
@@ -531,4 +540,124 @@ describe('WidgetsFeature', () => {
     WidgetsFeature.render([widget]);
     expect(mocks.gridProps.readOnly).toBe(true);
   });
+  it('reuses an existing chart version without reconstructing it', async () => {
+    WidgetsFeature.render([]);
+    document.body.insertAdjacentHTML('beforeend', '<button id="add-widget-btn"></button><select id="dashboard-density"></select>');
+    mocks.listCharts.mockResolvedValue({ charts: [{
+      chart_id: 'chart-9', chart_revision_id: 'chart-rev-9', chart_revision: 9,
+      title: 'Revenue trend', chart_type: 'line', query_id: 'query-1',
+      chart_config: { x_column: 'region', y_column: 'revenue' },
+    }] });
+    WidgetsFeature.init();
+    document.getElementById('add-widget-btn').click();
+    await vi.waitFor(() => expect(Modal.open).toHaveBeenCalled());
+
+    const [, content] = Modal.open.mock.calls.at(-1);
+    const source = content.querySelector('#widget-source');
+    source.value = 'existing';
+    source.dispatchEvent(new Event('change'));
+
+    await vi.waitFor(() => expect(mocks.listCharts).toHaveBeenCalledWith('dashboard-1'));
+    await vi.waitFor(() => expect(content.querySelector('#widget-reuse-select').options.length).toBe(1));
+    expect(content.querySelector('#widget-editor-fields').classList.contains('hidden')).toBe(true);
+    expect(content.querySelector('#widget-reuse-group').classList.contains('hidden')).toBe(false);
+    expect(content.querySelector('#widget-save-btn').textContent).toBe('Add Chart');
+    expect(content.querySelector('#widget-reuse-preview').textContent).toContain('Revenue trend');
+
+    content.querySelector('#widget-save-btn').click();
+    await vi.waitFor(() => expect(mocks.addWidget).toHaveBeenCalledWith('dashboard-1', {
+      chart_revision_id: 'chart-rev-9',
+      position: { order: 0 },
+    }));
+  });
+
+  it('recovers from a reusable chart load failure and disables saving until a chart is available', async () => {
+    document.body.insertAdjacentHTML('beforeend', '<button id="add-widget-btn"></button><select id="dashboard-density"></select>');
+    mocks.listCharts
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ charts: [{
+        chart_id: 'chart-9', chart_revision_id: 'chart-rev-9', chart_revision: 9,
+        title: 'Revenue trend', chart_type: 'line', query_id: 'query-1',
+        chart_config: { x_column: 'region', y_column: 'revenue' },
+      }] });
+    WidgetsFeature.init();
+    document.getElementById('add-widget-btn').click();
+    await vi.waitFor(() => expect(Modal.open).toHaveBeenCalled());
+
+    const [, content] = Modal.open.mock.calls.at(-1);
+    const source = content.querySelector('#widget-source');
+    source.value = 'existing';
+    source.dispatchEvent(new Event('change'));
+
+    await vi.waitFor(() => expect(content.querySelector('#widget-reuse-error').textContent)
+      .toContain('Could not load reusable charts. offline'));
+    expect(content.querySelector('#widget-save-btn').disabled).toBe(true);
+    const retry = content.querySelector('#widget-reuse-retry');
+    expect(retry.classList.contains('hidden')).toBe(false);
+    retry.click();
+
+    await vi.waitFor(() => expect(content.querySelector('#widget-reuse-select').options.length).toBe(1));
+    expect(content.querySelector('#widget-reuse-error').classList.contains('hidden')).toBe(true);
+    expect(content.querySelector('#widget-save-btn').disabled).toBe(false);
+  });
+
+  it('offers and applies a newer chart version while keeping the old version until save', async () => {
+    const pinned = { ...widget, chart_id: 'chart-1', chart_revision_id: 'chart-rev-2' };
+    mocks.listCharts.mockResolvedValue({ charts: [{
+      chart_id: 'chart-1', chart_revision_id: 'chart-rev-4', chart_revision: 4,
+      title: 'Latest revenue', chart_type: 'line', query_id: 'query-1',
+      chart_config: {
+        x_column: 'region', y_column: 'revenue', x_label: 'Region',
+        y_label: 'Revenue', number_format: 'compact',
+      },
+    }] });
+    WidgetsFeature.render([pinned]);
+    await mocks.gridProps.onEdit(pinned);
+    const [, content] = Modal.open.mock.calls.at(-1);
+
+    await vi.waitFor(() => expect(content.querySelector('#widget-use-latest-chart')).toBeTruthy());
+    expect(content.querySelector('#widget-chart-version-panel').textContent)
+      .toContain('pinned to an earlier version');
+    content.querySelector('#widget-use-latest-chart').click();
+
+    await vi.waitFor(() => expect(content.querySelector('#widget-title').value).toBe('Latest revenue'));
+    await vi.waitFor(() => expect(content.querySelector('#widget-y-col').value).toBe('revenue'));
+    expect(content.querySelector('#widget-chart-type').value).toBe('line');
+    expect(content.querySelector('#widget-y-label').value).toBe('Revenue');
+    expect(content.querySelector('#widget-number-format').value).toBe('compact');
+    await vi.waitFor(() => expect(content.querySelector('#widget-chart-version-panel').textContent)
+      .toContain('Save the widget, then save a page version'));
+
+    content.querySelector('#widget-save-btn').click();
+    await vi.waitFor(() => expect(mocks.updateWidget).toHaveBeenCalledWith(
+      'dashboard-1', 'widget-1', {
+        title: 'Latest revenue',
+        chart_type: 'line',
+        query_id: 'query-1',
+        chart_config: {
+          x_column: 'region', y_column: 'revenue', x_label: 'Region',
+          y_label: 'Revenue', number_format: 'compact',
+        },
+      },
+    ));
+  });
+
+  it('does not offer an upgrade when a widget already uses the latest chart version', async () => {
+    const pinned = {
+      ...widget, chart_id: 'chart-1', chart_revision_id: 'chart-rev-4',
+    };
+    mocks.listCharts.mockResolvedValue({ charts: [{
+      chart_id: 'chart-1', chart_revision_id: 'chart-rev-4', chart_revision: 4,
+      title: 'Revenue', chart_type: 'bar', query_id: 'query-1',
+      chart_config: { x_column: 'region', y_column: 'revenue' },
+    }] });
+    WidgetsFeature.render([pinned]);
+    await mocks.gridProps.onEdit(pinned);
+    const [, content] = Modal.open.mock.calls.at(-1);
+
+    await vi.waitFor(() => expect(content.querySelector('#widget-chart-version-panel').textContent)
+      .toContain('Pinned to the latest chart version (v4).'));
+    expect(content.querySelector('#widget-use-latest-chart')).toBeNull();
+  });
+
 });

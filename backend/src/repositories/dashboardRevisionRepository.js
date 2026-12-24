@@ -204,6 +204,47 @@ function presentPlacement(placement) {
   };
 }
 
+async function listReusableCharts(dashboardId, user) {
+  const client = await db.pool.connect();
+  try {
+    await client.query('BEGIN');
+    const dashboard = await assertAuthoringAccess(dashboardId, user, client);
+    const { rows } = await client.query(
+      `SELECT DISTINCT ON (cr.chart_id)
+         cr.chart_id, cr.id AS chart_revision_id, cr.revision AS chart_revision,
+         cr.title, cr.chart_type, cr.chart_config, cr.query_id, cr.query_revision_id,
+         qr.connection_id, cr.created_at
+       FROM chart_revisions cr
+       JOIN charts c ON c.id=cr.chart_id
+       JOIN query_revisions qr ON qr.id=cr.query_revision_id
+       WHERE c.project_id IS NOT DISTINCT FROM $1
+         AND cr.chart_type <> 'text'
+         AND qr.connection_id IS NOT NULL
+       ORDER BY cr.chart_id, cr.revision DESC`,
+      [dashboard.project_id]
+    );
+    await assertConnectionsAccessible(
+      dashboard, rows.map(row => row.connection_id), user, client
+    );
+    await client.query('COMMIT');
+    return {
+      dashboard_id: dashboardId,
+      charts: rows
+        .map(({ connection_id: _connectionId, ...chart }) => ({
+          ...chart,
+          chart_revision: Number(chart.chart_revision),
+        }))
+        .sort((left, right) => (left.title || '').localeCompare(right.title || '')
+          || left.chart_id.localeCompare(right.chart_id)),
+    };
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 async function previewRevision(dashboardId, revisionId, user) {
   const client = await db.pool.connect();
   try {
@@ -645,6 +686,7 @@ module.exports = {
   assertAuthoringAccess,
   assertConnectionsAccessible,
   listRevisions,
+  listReusableCharts,
   previewRevision,
   saveRevision,
   restoreRevision,

@@ -657,6 +657,20 @@ async function verify(port, password, cert) {
       'SELECT COUNT(*)::int AS n FROM dashboard_revisions WHERE dashboard_id=$1', [projectDash.id]
     )).rows[0].n, 2);
 
+    const availableCharts = (await api('get', 'dashboards/' + projectDash.id + '/charts', editor)
+      .expect(200)).body;
+    assert.deepEqual(availableCharts.charts.map(chart => ({
+      chart_id: chart.chart_id,
+      chart_revision_id: chart.chart_revision_id,
+      chart_revision: chart.chart_revision,
+    })), [{
+      chart_id: pinnedWidget.chart_id,
+      chart_revision_id: chartRevisionId,
+      chart_revision: 1,
+    }]);
+    assert.equal(JSON.stringify(availableCharts).includes('SELECT 1'), false);
+    await api('get', 'dashboards/' + projectDash.id + '/charts', viewer).expect(403);
+
     const projectDashTwo = (await api('post', 'dashboards', editor)
       .send({ name: 'Shared charts', project_id: projectA.id }).expect(201)).body;
     const reused = (await api('post', 'dashboards/' + projectDashTwo.id + '/widgets', editor)

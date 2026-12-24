@@ -37,6 +37,9 @@ beforeEach(() => {
   revisionRepo.listRevisions.mockResolvedValue({
     dashboard_id: dashboardId, draft_version: 3, current_saved_revision: 1, revisions: [],
   });
+  revisionRepo.listReusableCharts.mockResolvedValue({
+    dashboard_id: dashboardId, charts: [],
+  });
   revisionRepo.previewRevision.mockResolvedValue({
     id: revisionId, dashboard_id: dashboardId, revision: 1, placements: [],
   });
@@ -61,6 +64,20 @@ it('allows only authoring roles to list, preview, save, or restore dashboard rev
   expect(revisionRepo.previewRevision).not.toHaveBeenCalled();
   expect(revisionRepo.saveRevision).not.toHaveBeenCalled();
   expect(revisionRepo.restoreRevision).not.toHaveBeenCalled();
+});
+
+it('lists reusable chart versions only for authoring roles', async () => {
+  const base = `/api/dashboards/${dashboardId}/charts`;
+  await request(app).get(base).set('Authorization', 'Bearer ' + viewerToken).expect(403);
+  expect(revisionRepo.listReusableCharts).not.toHaveBeenCalled();
+
+  await request(app).get(base).set('Authorization', 'Bearer ' + editorToken).expect(200)
+    .expect(res => {
+      expect(res.body).toEqual({ dashboard_id: dashboardId, charts: [] });
+    });
+  expect(revisionRepo.listReusableCharts).toHaveBeenCalledWith(
+    dashboardId, expect.objectContaining(editor)
+  );
 });
 
 it('lists revision metadata and previews a normalized revision id for an editor', async () => {

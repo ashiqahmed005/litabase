@@ -2,9 +2,10 @@
 // Uses the native <dialog> element for built-in: focus trapping,
 // ESC key handling, ::backdrop, and aria-modal semantics.
 export const Modal = {
-  open(title, contentEl) {
+  open(title, contentEl, { wide = false } = {}) {
     const dialog = document.getElementById('modal');
     if (dialog.open) dialog.close();
+    dialog.classList.toggle('modal-wide', Boolean(wide));
     document.getElementById('modal-title').textContent = title;
     const body = document.getElementById('modal-body');
     body.replaceChildren(contentEl);
