@@ -111,6 +111,7 @@ async function freshStatus(client = db) {
   return { fresh: rows[0].fresh };
 }
 
+// Reads prune stale saved progress so resume never points at revoked sources or deleted dashboards.
 async function validatedStatus(current, userId, projectId, client = db) {
   if (!current.project && !current.project_id && !current.connection_id && !current.dashboard_id) {
     return projectId ? current : { ...current, ...(await freshStatus(client)) };
@@ -148,7 +149,10 @@ async function connect(req, res) {
   let tables;
   try {
     tables = await listTables(candidate, inspection());
-  } catch {
+  } catch (error) {
+    if (error?.statusCode === 504) {
+      throw new ValidationError('Table inspection took longer than 15 seconds. Try a smaller database or check the connection.');
+    }
     throw new ValidationError('Connection failed. Check the host, TLS, credentials and read-only permissions.');
   }
   if (!tables.length) throw new ValidationError('No visible tables. Grant the reader access to a table and retry.');

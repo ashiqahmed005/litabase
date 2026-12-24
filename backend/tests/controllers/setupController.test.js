@@ -68,6 +68,13 @@ it('handles missing databases, login failures and empty schemas before granting 
   expect(admin.change).not.toHaveBeenCalled();
 });
 
+it('reports a slow inspection as a timeout instead of a credentials failure', async () => {
+  runner.listTables.mockRejectedValueOnce(Object.assign(new Error('Query timed out'), { statusCode: 504 }));
+  await expect(setup.connect({user,body},res))
+    .rejects.toMatchObject({ statusCode: 400, message: expect.stringContaining('took longer than 15 seconds') });
+  expect(admin.change).not.toHaveBeenCalled();
+});
+
 it('refuses revoked or unknown sources and invisible columns', async () => {
   db.query.mockResolvedValueOnce(result()).mockResolvedValue(result(source));
   await expect(setup.finish({user,body:finish},res)).rejects.toMatchObject({statusCode:403});

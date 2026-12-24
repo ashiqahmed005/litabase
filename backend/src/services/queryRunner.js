@@ -932,8 +932,12 @@ function buildTablePageQuery(connection, options = {}) {
 
 async function listTablesPage(connection, options = {}) {
   const query = buildTablePageQuery(connection, options);
+  const runOptions = {};
+  for (const key of ['deadline', 'signal', 'lane']) {
+    if (options[key] !== undefined) runOptions[key] = options[key];
+  }
   const result = await runQuery(connection, query.sql, {
-    ...options,
+    ...runOptions,
     ...(query.values.length ? { values: query.values } : {}),
   });
   return result.rows.map((row) => ({
