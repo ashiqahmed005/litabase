@@ -10,6 +10,8 @@ import { Modal } from '../ui/modal.js';
 import { Toast } from '../ui/toast.js';
 import { WidgetGrid } from '../components/WidgetGrid.js';
 import { Charts } from '../charts/charts.js';
+import { CHART_TYPE_LABELS, isChartCardType, isMultiSeriesChart, supportsGrid, supportsLegend } from '../charts/registry.js';
+import { chartDataColumns, chartTypeDefaults, normalizeChartConfig } from '../charts/config.js';
 import { QueryService } from '../services/query.service.js';
 import { resultCapNotice } from '../core/resultDisplay.js';
 import { sqlLiteral } from '../core/sqlLiteral.js';
@@ -24,16 +26,6 @@ const widgetFilter$ = signal({ text: '' });
 let _widgetGrid = null;
 let _allWidgets = [];
 let _widgetStateVersion = 0;
-
-const CHART_TYPE_LABELS = {
-  table: 'Table',
-  bar: 'Bar chart',
-  line: 'Line chart',
-  pie: 'Pie chart',
-  scatter: 'Scatter plot',
-  metric: 'KPI card',
-  text: 'Text card',
-};
 
 // ── Form factory ──────────────────────────────────────────────────────────────
 function _widgetFormEl(queries, widget = null) {
@@ -53,13 +45,26 @@ function _widgetFormEl(queries, widget = null) {
   });
 
   const chartTypeSelect = h('select', { class: 'select', id: 'widget-chart-type' },
-    h('option', { value: 'table' },   'Table'),
-    h('option', { value: 'bar' },     'Bar Chart'),
-    h('option', { value: 'line' },    'Line Chart'),
-    h('option', { value: 'pie' },     'Pie Chart'),
-    h('option', { value: 'scatter' }, 'Scatter'),
-    h('option', { value: 'metric' },  'KPI Card'),
-    h('option', { value: 'text' },    'Text Card'),
+    h('optgroup', { label: 'Basic' },
+      h('option', { value: 'table' },   CHART_TYPE_LABELS.table),
+      h('option', { value: 'bar' },     CHART_TYPE_LABELS.bar),
+      h('option', { value: 'line' },    CHART_TYPE_LABELS.line),
+      h('option', { value: 'pie' },     CHART_TYPE_LABELS.pie),
+      h('option', { value: 'scatter' }, CHART_TYPE_LABELS.scatter),
+    ),
+    h('optgroup', { label: 'Advanced charts' },
+      h('option', { value: 'area' }, CHART_TYPE_LABELS.area),
+      h('option', { value: 'area_stacked' }, CHART_TYPE_LABELS.area_stacked),
+      h('option', { value: 'area_percent_stacked' }, CHART_TYPE_LABELS.area_percent_stacked),
+      h('option', { value: 'bar_grouped' }, CHART_TYPE_LABELS.bar_grouped),
+      h('option', { value: 'bar_stacked' }, CHART_TYPE_LABELS.bar_stacked),
+      h('option', { value: 'bar_horizontal' }, CHART_TYPE_LABELS.bar_horizontal),
+      h('option', { value: 'combo' }, CHART_TYPE_LABELS.combo),
+    ),
+    h('optgroup', { label: 'Cards' },
+      h('option', { value: 'metric' },  CHART_TYPE_LABELS.metric),
+      h('option', { value: 'text' },    CHART_TYPE_LABELS.text),
+    ),
   );
   chartTypeSelect.value = widget?.chart_type || (queries.length ? 'table' : 'text');
   const chartConfig = widget?.chart_config || {};
@@ -142,6 +147,42 @@ function _widgetFormEl(queries, widget = null) {
       h('div', { class: 'form-group' },
         h('label', { for: 'widget-number-format' }, 'Value format'),
         numberFormatSelect,
+      ),
+      h('div', { class: 'form-group hidden', id: 'widget-extra-series-settings' },
+        h('span', { class: 'field-label' }, 'Additional value series'),
+        h('div', { class: 'series-checklist', id: 'widget-extra-series' }),
+        h('p', { class: 'form-hint' }, 'Select extra numeric columns from this query to compare on the same chart.'),
+      ),
+      h('div', { class: 'form-group hidden', id: 'widget-combo-settings' },
+        h('span', { class: 'field-label' }, 'Combo line series'),
+        h('div', { class: 'series-checklist', id: 'widget-line-series' }),
+        h('p', { class: 'form-hint' }, 'Choices render as lines; the remaining selected series render as bars.'),
+      ),
+      h('div', { class: 'form-row', id: 'widget-chart-settings' },
+        h('div', { class: 'form-group', id: 'widget-legend-setting' },
+          h('label', { for: 'widget-show-legend' }, 'Legend'),
+          h('select', { class: 'select', id: 'widget-show-legend' },
+            h('option', { value: '' }, 'Automatic'),
+            h('option', { value: 'show' }, 'Show'),
+            h('option', { value: 'hide' }, 'Hide'),
+          ),
+        ),
+        h('div', { class: 'form-group', id: 'widget-legend-position' },
+          h('label', { for: 'widget-legend-position-select' }, 'Legend position'),
+          h('select', { class: 'select', id: 'widget-legend-position-select' },
+            h('option', { value: 'top' }, 'Top'),
+            h('option', { value: 'bottom' }, 'Bottom'),
+            h('option', { value: 'left' }, 'Left'),
+            h('option', { value: 'right' }, 'Right'),
+          ),
+        ),
+        h('div', { class: 'form-group', id: 'widget-grid-setting' },
+          h('label', { for: 'widget-show-grid' }, 'Grid'),
+          h('label', { class: 'series-check' },
+            h('input', { type: 'checkbox', id: 'widget-show-grid' }),
+            h('span', {}, 'Show grid lines'),
+          ),
+        ),
       ),
     ),
     h('div', { id: 'widget-metric-settings', class: 'hidden' },
@@ -368,17 +409,21 @@ async function _loadWidgetData(widget, chartsMap) {
       const chartRef = { instance: null };
       chartsMap.set(widget.id, chartRef);
       const cfg = widget.chart_config || {};
-      const xCol = cfg.x_column || result.columns[0];
-      const yCol = cfg.y_column || result.columns[1];
+      const normalized = normalizeChartConfig(widget.chart_type, cfg, { columns: result.columns });
+      const xCol = normalized.xColumn || result.columns[0];
+      const yCols = normalized.yColumns.length ? normalized.yColumns : [normalized.yColumn || result.columns[1]];
+      const yCol = yCols[0];
       container.replaceChildren(h('div', { class: 'chart-canvas-host' }, canvas));
       try {
         await Charts.renderWidgetChart(
           canvas, chartRef, widget.chart_type, result.columns, result.rows,
           xCol, yCol,
           {
-            xLabel: cfg.x_label || xCol,
-            yLabel: cfg.y_label || yCol,
-            numberFormat: cfg.number_format === 'compact' ? 'compact' : 'number',
+            chartConfig: cfg,
+            yColumns: yCols,
+            xLabel: normalized.xLabel,
+            yLabel: normalized.yLabel,
+            numberFormat: normalized.numberFormat,
             ...(Store.getUser()?.role === 'viewer' ? {} : { onClick: (point) => _openWidgetDrilldown(widget, point, dashboardFilters) }),
           },
         );
@@ -386,7 +431,7 @@ async function _loadWidgetData(widget, chartsMap) {
         if (typeof Charts.chartDataAlternative === 'function') {
           container.appendChild(Charts.chartDataAlternative(result.columns, result.rows, {
             summary: `View chart data for ${widget.title || 'this widget'}`,
-            columns: [xCol, yCol],
+            columns: chartDataColumns(widget.chart_type, cfg, result.columns),
           }));
         }
       } catch {
@@ -455,6 +500,17 @@ async function _openWidgetModal(widget = null) {
   const xLabelInput = formEl.querySelector('#widget-x-label');
   const yLabelInput = formEl.querySelector('#widget-y-label');
   const numberFormatSelect = formEl.querySelector('#widget-number-format');
+  const extraSeriesSettings = formEl.querySelector('#widget-extra-series-settings');
+  const extraSeriesHost = formEl.querySelector('#widget-extra-series');
+  const comboSettings = formEl.querySelector('#widget-combo-settings');
+  const lineSeriesHost = formEl.querySelector('#widget-line-series');
+  const chartSettings = formEl.querySelector('#widget-chart-settings');
+  const legendSetting = formEl.querySelector('#widget-legend-setting');
+  const legendPositionSetting = formEl.querySelector('#widget-legend-position');
+  const gridSetting = formEl.querySelector('#widget-grid-setting');
+  const showLegendSelect = formEl.querySelector('#widget-show-legend');
+  const legendPositionSelect = formEl.querySelector('#widget-legend-position-select');
+  const showGridInput = formEl.querySelector('#widget-show-grid');
   const metricColumnSelect = formEl.querySelector('#widget-metric-col');
   const metricUnitInput = formEl.querySelector('#widget-metric-unit');
   const metricFormatSelect = formEl.querySelector('#widget-metric-number-format');
@@ -475,6 +531,8 @@ async function _openWidgetModal(widget = null) {
   let columnsError = '';
   let loadedQueryId = '';
   let loadedColumns = [];
+  let extraSeriesSelection = [];
+  let lineSeriesSelection = [];
   let latestPreferredConfig = null;
   let latestChart = null;
   let reusableCharts = null;
@@ -482,21 +540,132 @@ async function _openWidgetModal(widget = null) {
   let reuseLoadError = '';
   let reuseRequest = 0;
 
+  const initialConfig = original?.chart_config || {};
+  const initialSeriesCount = Array.isArray(initialConfig.y_columns) && initialConfig.y_columns.length
+    ? initialConfig.y_columns.length
+    : 1;
+  const initialDefaults = chartTypeDefaults(chartTypeSelect.value, initialSeriesCount);
+  showLegendSelect.value = initialConfig.show_legend === true ? 'show'
+    : initialConfig.show_legend === false ? 'hide' : '';
+  legendPositionSelect.value = ['top', 'bottom', 'left', 'right'].includes(initialConfig.legend_position)
+    ? initialConfig.legend_position
+    : initialDefaults.legendPosition;
+  showGridInput.checked = typeof initialConfig.show_grid === 'boolean'
+    ? initialConfig.show_grid
+    : initialDefaults.showGrid;
+  let legendPositionTouched = Boolean(initialConfig.legend_position);
+
   function _resetColumns() {
     loadedQueryId = '';
     loadedColumns = [];
     columnsError = '';
+    extraSeriesSelection = [];
+    lineSeriesSelection = [];
     xColSelect.replaceChildren();
     yColSelect.replaceChildren();
+    extraSeriesHost?.replaceChildren();
+    lineSeriesHost?.replaceChildren();
     metricColumnSelect.replaceChildren(h('option', { value: '' }, 'Select a field'));
   }
 
-  async function _loadColumns(preferredX, preferredY) {
+  function _selectedValueColumns() {
+    const primary = yColSelect.value;
+    if (!primary) return [];
+    const x = xColSelect.value;
+    const extras = extraSeriesSelection.filter(column =>
+      column !== primary && column !== x && loadedColumns.includes(column));
+    return [primary, ...extras];
+  }
+
+  function _renderExtraSeriesOptions() {
+    if (!extraSeriesHost) return;
+    const x = xColSelect.value;
+    const primary = yColSelect.value;
+    const candidates = loadedColumns.filter(column => column !== x && column !== primary);
+    extraSeriesSelection = extraSeriesSelection.filter(column => candidates.includes(column));
+    extraSeriesHost.replaceChildren();
+    if (!candidates.length) {
+      extraSeriesHost.appendChild(h('span', { class: 'form-hint' }, 'No other columns available.'));
+      return;
+    }
+    for (const column of candidates) {
+      const input = h('input', { type: 'checkbox', value: column });
+      input.checked = extraSeriesSelection.includes(column);
+      input.addEventListener('change', () => {
+        if (input.checked) {
+          if (!extraSeriesSelection.includes(column)) extraSeriesSelection.push(column);
+        } else {
+          extraSeriesSelection = extraSeriesSelection.filter(item => item !== column);
+        }
+        _renderLineSeriesOptions();
+        _syncChartSettingControls();
+      });
+      extraSeriesHost.appendChild(h('label', { class: 'series-check' }, input, h('span', {}, column)));
+    }
+  }
+
+  function _renderLineSeriesOptions() {
+    if (!lineSeriesHost) return;
+    const selected = _selectedValueColumns();
+    if (!selected.length) {
+      lineSeriesSelection = [];
+      lineSeriesHost.replaceChildren(h('span', { class: 'form-hint' }, 'Select a value column first.'));
+      return;
+    }
+    if (!lineSeriesSelection.length && chartTypeSelect.value === 'combo' && selected.length > 1) {
+      lineSeriesSelection = [selected[selected.length - 1]];
+    }
+    lineSeriesSelection = lineSeriesSelection.filter(column => selected.includes(column));
+    lineSeriesHost.replaceChildren();
+    for (const column of selected) {
+      const input = h('input', { type: 'checkbox', value: column });
+      input.checked = lineSeriesSelection.includes(column);
+      input.addEventListener('change', () => {
+        if (input.checked) {
+          if (!lineSeriesSelection.includes(column)) lineSeriesSelection.push(column);
+        } else {
+          lineSeriesSelection = lineSeriesSelection.filter(item => item !== column);
+        }
+        _syncChartSettingControls();
+      });
+      lineSeriesHost.appendChild(h('label', { class: 'series-check' }, input, h('span', {}, column)));
+    }
+  }
+
+  function _syncChartSettingControls() {
+    const chartType = chartTypeSelect.value;
+    const chart = isChartCardType(chartType);
+    const multi = chart && isMultiSeriesChart(chartType);
+    const legend = chart && supportsLegend(chartType);
+    const grid = chart && supportsGrid(chartType);
+    extraSeriesSettings?.classList.toggle('hidden', !multi);
+    comboSettings?.classList.toggle('hidden', chartType !== 'combo');
+    chartSettings?.classList.toggle('hidden', !chart);
+    legendSetting?.classList.toggle('hidden', !legend);
+    legendPositionSetting?.classList.toggle('hidden', !legend);
+    gridSetting?.classList.toggle('hidden', !grid);
+    if (!chart) return;
+    const seriesCount = Math.max(1, _selectedValueColumns().length);
+    const defaults = chartTypeDefaults(chartType, seriesCount);
+    if (!legendPositionTouched) legendPositionSelect.value = defaults.legendPosition;
+    const legendChoice = showLegendSelect.value;
+    const legendVisible = legendChoice === 'show' || (legendChoice === '' && defaults.showLegend);
+    legendPositionSelect.disabled = !legend || !legendVisible;
+  }
+
+  function _renderSeriesOptions() {
+    _renderExtraSeriesOptions();
+    _renderLineSeriesOptions();
+    _syncChartSettingControls();
+  }
+
+  async function _loadColumns(preferredX, preferredY, preferredSeries = [], preferredLine = []) {
     const queryId = querySelect.value;
     if (!queryId) {
       columnsRequest += 1;
       columnsLoading = false;
       _resetColumns();
+      _syncChartSettingControls();
       return;
     }
     const requestId = ++columnsRequest;
@@ -517,6 +686,13 @@ async function _openWidgetModal(widget = null) {
       } else if (columns.length > 1) {
         yColSelect.selectedIndex = 1;
       }
+
+      const primary = yColSelect.value;
+      extraSeriesSelection = (Array.isArray(preferredSeries) ? preferredSeries : [])
+        .filter(column => column !== primary && columns.includes(column));
+      lineSeriesSelection = (Array.isArray(preferredLine) ? preferredLine : [])
+        .filter(column => columns.includes(column));
+      _renderSeriesOptions();
 
       metricColumnSelect.replaceChildren(
         h('option', { value: '' }, 'Select a field'),
@@ -540,13 +716,14 @@ async function _openWidgetModal(widget = null) {
     const chartType = chartTypeSelect.value;
     const isText = chartType === 'text';
     const isMetric = chartType === 'metric';
-    const isChart = !isText && !isMetric && chartType !== 'table';
+    const isChart = isChartCardType(chartType);
     queryGroup.classList.toggle('hidden', isText);
     querySelect.disabled = isText;
     colSelectors.classList.toggle('hidden', !isChart);
     axisLabelSettings.classList.toggle('hidden', !isChart || chartType === 'pie');
     metricSettings.classList.toggle('hidden', !isMetric);
     textSettings.classList.toggle('hidden', !isText);
+    _syncChartSettingControls();
     if (versionPanel) {
       const chartBacked = Boolean(widget?.chart_id) && widget.chart_type !== 'text';
       versionPanel.classList.toggle('hidden', !chartBacked || isText);
@@ -556,11 +733,19 @@ async function _openWidgetModal(widget = null) {
     latestPreferredConfig = null;
     if ((isChart || isMetric) && querySelect.value) {
       const sameQuery = String(original?.query_id || '') === querySelect.value;
+      const sourceConfig = isChart
+        ? (preferredConfig || (sameQuery ? original?.chart_config : null))
+        : null;
       const preferredX = isChart
         ? (preferredConfig
           ? (preferredConfig.x_column || '')
           : (sameQuery ? original?.chart_config?.x_column : xColSelect.value))
         : undefined;
+      const sourceSeries = sourceConfig
+        ? (Array.isArray(sourceConfig.y_columns) && sourceConfig.y_columns.length
+          ? sourceConfig.y_columns
+          : (sourceConfig.y_column ? [sourceConfig.y_column] : []))
+        : (isChart ? _selectedValueColumns() : []);
       let preferredY;
       if (isMetric) {
         preferredY = preferredConfig
@@ -568,10 +753,15 @@ async function _openWidgetModal(widget = null) {
           : (sameQuery ? (original?.chart_config?.y_column || '') : '');
       } else {
         preferredY = preferredConfig
-          ? (preferredConfig.y_column || '')
-          : (sameQuery ? original?.chart_config?.y_column : yColSelect.value);
+          ? (preferredConfig.y_column || sourceSeries[0] || '')
+          : (sameQuery ? original?.chart_config?.y_column : (yColSelect.value || sourceSeries[0] || ''));
       }
-      await _loadColumns(preferredX, preferredY);
+      const preferredLine = isChart
+        ? (sourceConfig
+          ? (Array.isArray(sourceConfig.combo_line_columns) ? sourceConfig.combo_line_columns : [])
+          : lineSeriesSelection)
+        : [];
+      await _loadColumns(preferredX, preferredY, sourceSeries, preferredLine);
     }
   }
 
@@ -722,6 +912,19 @@ async function _openWidgetModal(widget = null) {
     metricUnitInput.value = config.unit || '';
     metricFormatSelect.value = config.number_format === 'compact' ? 'compact' : 'number';
     textContentInput.value = config.content || '';
+    const seriesCount = Array.isArray(config.y_columns) && config.y_columns.length
+      ? config.y_columns.length
+      : 1;
+    const defaults = chartTypeDefaults(chartTypeSelect.value, seriesCount);
+    showLegendSelect.value = config.show_legend === true ? 'show'
+      : config.show_legend === false ? 'hide' : '';
+    legendPositionSelect.value = ['top', 'bottom', 'left', 'right'].includes(config.legend_position)
+      ? config.legend_position
+      : defaults.legendPosition;
+    legendPositionTouched = Boolean(config.legend_position);
+    showGridInput.checked = typeof config.show_grid === 'boolean'
+      ? config.show_grid
+      : defaults.showGrid;
     latestPreferredConfig = config;
     await _syncColumnSelectors();
     if (!Modal.owns(formEl)) return;
@@ -771,6 +974,14 @@ async function _openWidgetModal(widget = null) {
   reuseRetry?.addEventListener('click', () => _loadReusableCharts());
   querySelect.addEventListener('change', _syncColumnSelectors);
   chartTypeSelect.addEventListener('change', _syncColumnSelectors);
+  xColSelect.addEventListener('change', () => {
+    if (isChartCardType(chartTypeSelect.value)) _renderSeriesOptions();
+  });
+  yColSelect.addEventListener('change', () => {
+    if (isChartCardType(chartTypeSelect.value)) _renderSeriesOptions();
+  });
+  showLegendSelect?.addEventListener('change', _syncChartSettingControls);
+  legendPositionSelect?.addEventListener('change', () => { legendPositionTouched = true; });
   if (versionPanel && widget?.chart_id && widget.chart_type !== 'text') {
     versionPanel.replaceChildren(h('p', { class: 'form-hint' }, 'Checking for newer chart versions…'));
   }
@@ -856,6 +1067,42 @@ async function _openWidgetModal(widget = null) {
         y_label: yLabelInput.value.trim(),
         number_format: numberFormatSelect.value === 'compact' ? 'compact' : 'number',
       };
+      const selectedValues = _selectedValueColumns();
+      if (isMultiSeriesChart(chartType) && selectedValues.length > 1) {
+        chartConfig.y_columns = selectedValues;
+      }
+      if (chartType === 'combo') {
+        const lineCols = lineSeriesSelection.filter(column => selectedValues.includes(column));
+        if (selectedValues.length < 2) {
+          return Toast.error('Select at least two value columns for a combo chart');
+        }
+        if (!lineCols.length) {
+          return Toast.error('Select at least one line series for the combo chart');
+        }
+        if (lineCols.length === selectedValues.length) {
+          return Toast.error('Keep at least one bar series in the combo chart');
+        }
+        chartConfig.combo_line_columns = lineCols;
+      }
+      const originalCfg = original?.chart_config || {};
+      const hasKey = key => Object.prototype.hasOwnProperty.call(originalCfg, key);
+      const defaults = chartTypeDefaults(chartType, selectedValues.length);
+      const legendChoice = showLegendSelect.value;
+      if (supportsLegend(chartType)) {
+        if (legendChoice === 'show') chartConfig.show_legend = true;
+        else if (legendChoice === 'hide') chartConfig.show_legend = false;
+        else if (hasKey('show_legend')) chartConfig.show_legend = defaults.showLegend;
+        const position = legendPositionSelect.value;
+        if (hasKey('legend_position') || position !== defaults.legendPosition) {
+          chartConfig.legend_position = position;
+        }
+      }
+      if (supportsGrid(chartType)) {
+        const grid = showGridInput.checked;
+        if (hasKey('show_grid') || grid !== defaults.showGrid) {
+          chartConfig.show_grid = grid;
+        }
+      }
     } else if (!queryId) {
       return Toast.error('Select a saved query');
     }
@@ -908,7 +1155,8 @@ function _applyWidgetFilter() {
   const { text } = widgetFilter$.get();
   const term = String(text || '').trim().toLowerCase();
   const filtered = !term ? _allWidgets : _allWidgets.filter(w => {
-    const hay = `${w.title || ''} ${w.query_name || ''} ${w.chart_config?.content || ''} ${w.chart_config?.y_column || ''}`.toLowerCase();
+    const yColumns = Array.isArray(w.chart_config?.y_columns) ? w.chart_config.y_columns.join(' ') : '';
+    const hay = `${w.title || ''} ${w.query_name || ''} ${w.chart_config?.content || ''} ${w.chart_config?.y_column || ''} ${yColumns}`.toLowerCase();
     return hay.includes(term);
   });
   widgets$.set(filtered);

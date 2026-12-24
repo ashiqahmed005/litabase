@@ -82,7 +82,9 @@ const draftCard = Joi.object({
   id: Joi.string().trim().min(1).max(64),
   kind: Joi.string().valid('metric', 'trend', 'breakdown', 'detail').required(),
   title: name.required(),
-  chart_type: Joi.string().valid('metric', 'line', 'bar', 'pie', 'table').required(),
+  chart_type: Joi.string().valid(
+    'metric', 'line', 'bar', 'pie', 'area', 'bar_horizontal', 'table',
+  ).required(),
   measure: Joi.object({
     column: identifier.allow(null, ''),
     aggregation: draftAggregation.required(),
@@ -201,7 +203,11 @@ const modelCreate = Joi.object({
 const modelUpdate = Joi.object(modelFields).min(1);
 
 // ── Dashboards & widgets ──────────────────────────────────────────────────────
-const CHART_TYPES = ['table', 'bar', 'line', 'pie', 'scatter', 'metric', 'text'];
+const CHART_TYPES = [
+  'table', 'bar', 'line', 'pie', 'scatter', 'metric', 'text',
+  'area', 'area_stacked', 'area_percent_stacked',
+  'bar_grouped', 'bar_stacked', 'bar_horizontal', 'combo',
+];
 const WIDGET_SIZES = ['sm', 'md', 'lg'];
 const widgetTitle = Joi.string().trim().allow('', null).max(120);
 const textCardConfig = Joi.object({
@@ -212,6 +218,19 @@ const metricCardConfig = Joi.object({
   unit: Joi.string().trim().allow('').max(16),
   number_format: Joi.string().valid('number', 'compact'),
 }).unknown(true);
+const chartColumn = Joi.string().trim().min(1).max(200);
+const chartCardConfig = Joi.object({
+  x_column: Joi.string().trim().allow('').max(200),
+  y_column: Joi.string().trim().allow('').max(200),
+  y_columns: Joi.array().items(chartColumn).max(100).unique(),
+  x_label: Joi.string().trim().allow('').max(200),
+  y_label: Joi.string().trim().allow('').max(200),
+  number_format: Joi.string().valid('number', 'compact'),
+  show_legend: Joi.boolean(),
+  legend_position: Joi.string().valid('top', 'bottom', 'left', 'right'),
+  show_grid: Joi.boolean(),
+  combo_line_columns: Joi.array().items(chartColumn).max(100).unique(),
+}).unknown(true).allow(null);
 
 const dashboardCreate = Joi.object({
   name: name.required(),
@@ -268,7 +287,7 @@ const widgetAdd = Joi.object({
         { is: 'text', then: textCardConfig.required() },
         { is: 'metric', then: metricCardConfig.required() },
       ],
-      otherwise: Joi.object().unknown(true).allow(null),
+      otherwise: chartCardConfig,
     }),
   }),
   position: widgetPosition,
@@ -286,7 +305,7 @@ const widgetUpdate = Joi.object({
       { is: 'text', then: textCardConfig },
       { is: 'metric', then: metricCardConfig },
     ],
-    otherwise: Joi.object().unknown(true).allow(null),
+    otherwise: chartCardConfig,
   }),
   position: widgetPosition,
 }).min(1);

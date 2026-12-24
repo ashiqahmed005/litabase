@@ -278,6 +278,126 @@ describe('WidgetsFeature', () => {
     })));
   });
 
+  it('saves multi-series advanced chart settings when creating a widget', async () => {
+    document.body.insertAdjacentHTML('beforeend', '<button id="add-widget-btn"></button><select id="dashboard-density"></select>');
+    mocks.runSaved.mockResolvedValue({
+      columns: ['month', 'revenue', 'target', 'profit'],
+      rows: [['Jan', 10, 12, 8]],
+      rowCount: 1,
+    });
+    WidgetsFeature.init();
+    document.getElementById('add-widget-btn').click();
+    await vi.waitFor(() => expect(Modal.open).toHaveBeenCalled());
+
+    const [, content] = Modal.open.mock.calls.at(-1);
+    const typeSelect = content.querySelector('#widget-chart-type');
+    typeSelect.value = 'area_stacked';
+    typeSelect.dispatchEvent(new Event('change'));
+    await vi.waitFor(() => expect(content.querySelectorAll('#widget-extra-series input')).toHaveLength(2));
+
+    for (const input of content.querySelectorAll('#widget-extra-series input')) {
+      input.checked = true;
+      input.dispatchEvent(new Event('change'));
+    }
+    const showLegend = content.querySelector('#widget-show-legend');
+    showLegend.value = 'show';
+    showLegend.dispatchEvent(new Event('change'));
+    const legendPosition = content.querySelector('#widget-legend-position-select');
+    legendPosition.value = 'right';
+    legendPosition.dispatchEvent(new Event('change'));
+    content.querySelector('#widget-show-grid').checked = false;
+    expect(content.querySelector('#widget-combo-settings').classList.contains('hidden')).toBe(true);
+    content.querySelector('#widget-save-btn').click();
+
+    await vi.waitFor(() => expect(mocks.addWidget).toHaveBeenCalledWith('dashboard-1', expect.objectContaining({
+      chart_type: 'area_stacked',
+      chart_config: {
+        x_column: 'month',
+        y_column: 'revenue',
+        x_label: '',
+        y_label: '',
+        number_format: 'number',
+        y_columns: ['revenue', 'target', 'profit'],
+        show_legend: true,
+        legend_position: 'right',
+        show_grid: false,
+      },
+    })));
+  });
+
+  it('creates combo widgets with bar and line series choices', async () => {
+    document.body.insertAdjacentHTML('beforeend', '<button id="add-widget-btn"></button><select id="dashboard-density"></select>');
+    mocks.runSaved.mockResolvedValue({
+      columns: ['month', 'revenue', 'target'],
+      rows: [['Jan', 10, 12]],
+      rowCount: 1,
+    });
+    WidgetsFeature.init();
+    document.getElementById('add-widget-btn').click();
+    await vi.waitFor(() => expect(Modal.open).toHaveBeenCalled());
+
+    const [, content] = Modal.open.mock.calls.at(-1);
+    const typeSelect = content.querySelector('#widget-chart-type');
+    typeSelect.value = 'combo';
+    typeSelect.dispatchEvent(new Event('change'));
+    await vi.waitFor(() => expect(content.querySelectorAll('#widget-extra-series input')).toHaveLength(1));
+    expect(content.querySelector('#widget-combo-settings').classList.contains('hidden')).toBe(false);
+
+    const extra = content.querySelector('#widget-extra-series input');
+    extra.checked = true;
+    extra.dispatchEvent(new Event('change'));
+    const lineInputs = [...content.querySelectorAll('#widget-line-series input')];
+    expect(lineInputs.map(input => [input.value, input.checked])).toEqual([
+      ['revenue', false],
+      ['target', true],
+    ]);
+    content.querySelector('#widget-save-btn').click();
+
+    await vi.waitFor(() => expect(mocks.addWidget).toHaveBeenCalledWith('dashboard-1', expect.objectContaining({
+      chart_type: 'combo',
+      chart_config: {
+        x_column: 'month',
+        y_column: 'revenue',
+        x_label: '',
+        y_label: '',
+        number_format: 'number',
+        y_columns: ['revenue', 'target'],
+        combo_line_columns: ['target'],
+      },
+    })));
+  });
+
+  it('renders multi-series widgets with normalized config and legend options', async () => {
+    const config = {
+      x_column: 'month',
+      y_column: 'revenue',
+      y_columns: ['revenue', 'target'],
+      combo_line_columns: ['target'],
+      show_legend: true,
+      legend_position: 'right',
+      show_grid: false,
+    };
+    mocks.runSaved.mockResolvedValue({
+      columns: ['month', 'revenue', 'target'],
+      rows: [['Jan', 10, 12]],
+      rowCount: 1,
+    });
+    WidgetsFeature.render([{ ...widget, chart_type: 'combo', chart_config: config }]);
+
+    await vi.waitFor(() => expect(mocks.renderWidgetChart).toHaveBeenCalled());
+    const call = mocks.renderWidgetChart.mock.calls.at(-1);
+    expect(call.slice(2, 7)).toEqual([
+      'combo', ['month', 'revenue', 'target'], [['Jan', 10, 12]], 'month', 'revenue',
+    ]);
+    expect(call[7]).toMatchObject({
+      chartConfig: config,
+      yColumns: ['revenue', 'target'],
+      xLabel: 'month',
+      yLabel: '',
+      numberFormat: 'number',
+    });
+  });
+
   it('creates a text card without saved queries or a query reference', async () => {
     document.body.insertAdjacentHTML('beforeend', '<button id="add-widget-btn"></button><select id="dashboard-density"></select>');
     mocks.listQueries.mockResolvedValue([]);

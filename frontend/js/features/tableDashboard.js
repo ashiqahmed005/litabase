@@ -9,6 +9,8 @@ import { ProjectFeature } from './project.js';
 import { ConnectionService } from '../services/connection.service.js';
 import { DashboardService } from '../services/dashboard.service.js';
 import { Charts } from '../charts/charts.js';
+import { isChartCardType } from '../charts/registry.js';
+import { normalizeChartConfig } from '../charts/config.js';
 import { renderMetricCard } from '../core/cardDisplay.js';
 import { h } from '../core/dom.js';
 
@@ -31,12 +33,14 @@ const CHART_LABELS = {
   line: 'Line chart',
   bar: 'Bar chart',
   pie: 'Pie chart',
+  area: 'Area chart',
+  bar_horizontal: 'Horizontal bar chart',
   table: 'Table',
 };
 const CHART_TYPES = {
   metric: ['metric'],
-  trend: ['line', 'bar'],
-  breakdown: ['line', 'bar', 'pie'],
+  trend: ['line', 'bar', 'area'],
+  breakdown: ['line', 'bar', 'pie', 'bar_horizontal'],
   detail: ['table'],
 };
 const MAX_CARD_TITLE = 120;
@@ -622,7 +626,7 @@ function _renderPreviewResult(state, ctrl, card, result) {
       rowCount: previewCount,
       truncated: Boolean(result?.truncated),
     });
-  } else if (['line', 'bar', 'pie'].includes(result?.chart_type)) {
+  } else if (isChartCardType(result?.chart_type)) {
     visual.classList.add('tdraft-preview-chart-wrap');
     const canvas = h('canvas', {
       role: 'img',
@@ -631,18 +635,25 @@ function _renderPreviewResult(state, ctrl, card, result) {
     const chartBox = h('div', { class: 'tdraft-preview-chart' }, canvas);
     const dataHost = h('div', { class: 'tdraft-preview-table' });
     try {
+      const normalized = normalizeChartConfig(result.chart_type, chartConfig, { columns });
+      const xColumn = normalized.xColumn || columns[0];
+      const yColumns = normalized.yColumns.length
+        ? normalized.yColumns
+        : [normalized.yColumn || columns[1]];
       const pendingChart = Charts.renderWidgetChart(
         canvas,
         ctrl.chartRef,
         result.chart_type,
         columns,
         rows,
-        chartConfig.x_column || columns[0],
-        chartConfig.y_column || columns[1],
+        xColumn,
+        yColumns[0],
         {
-          xLabel: chartConfig.x_label || chartConfig.x_column || columns[0],
-          yLabel: chartConfig.y_label || chartConfig.y_column || columns[1],
-          numberFormat: chartConfig.number_format === 'compact' ? 'compact' : 'number',
+          chartConfig,
+          yColumns,
+          xLabel: normalized.xLabel,
+          yLabel: normalized.yLabel,
+          numberFormat: normalized.numberFormat,
         },
       );
       const chartToken = ctrl.chartRef?._renderToken;

@@ -240,7 +240,11 @@ A draft card contains `kind` (`metric`, `trend`, `breakdown`, or `detail`),
 are never inferred; the UI requires an explicit review of date, unit/currency,
 aggregation, time window, and the meaning of any status filter such as
 `completed`. Supported aggregations are `count`, `sum`, `avg`, `min`, and
-`max`; only visible numeric non-identifier columns can be aggregated.
+`max`; only visible numeric non-identifier columns can be aggregated. Draft
+cards support single-series `area` trend and `bar_horizontal` breakdown charts
+in addition to `line`, `bar`, `pie`, `metric`, and `table`; multi-series,
+stacked, percent-stacked, combo, and scatter types are not created from table
+drafts.
 
 `POST /api/connections/:id/table-draft/preview` accepts the same table context
 plus `card` and optional `include_counts` (default `false`). It rechecks the
@@ -369,13 +373,20 @@ alongside affected cards because the card result is not narrowed by them.
 | PUT | `/api/alerts/:id` | Admin/Editor | Update an alert you own (admins can manage all) |
 | DELETE | `/api/alerts/:id` | Admin/Editor | Delete an alert you own (admins can manage all) |
 
-Widget definitions accept `table`, `bar`, `line`, `pie`, `scatter`, `metric`
-and `text` card types. Chart, table and `metric` cards require a `query_id`.
-`metric` cards require `chart_config.y_column` plus optional `unit` (up to 16
-characters) and `number_format` (`number` or `compact`). `text` cards require
-trimmed `chart_config.content` (1–10,000 characters) and must not supply a
-`query_id`; saving a text card clears `query_id` and `revision_id`. Published
-text cards appear in dashboard reads and embeds without a query run endpoint.
+Widget definitions accept `table`, `bar`, `line`, `pie`, `scatter`, `metric`,
+`text`, `area`, `area_stacked`, `area_percent_stacked`, `bar_grouped`,
+`bar_stacked`, `bar_horizontal`, and `combo` card types. Chart, table and
+`metric` cards require a `query_id`. Chart cards keep the legacy
+`x_column`/`y_column` config and also accept optional `y_columns` (ordered,
+unique value columns for multi-series charts), `x_label`, `y_label`,
+`number_format` (`number` or `compact`), `show_legend`, `legend_position`
+(`top`, `bottom`, `left`, or `right`), `show_grid`, and `combo_line_columns`
+(combo line series); unknown legacy keys are preserved. `metric` cards require
+`chart_config.y_column` plus optional `unit` (up to 16 characters) and
+`number_format` (`number` or `compact`). `text` cards require trimmed
+`chart_config.content` (1–10,000 characters) and must not supply a `query_id`;
+saving a text card clears `query_id` and `revision_id`. Published text cards
+appear in dashboard reads and embeds without a query run endpoint.
 
 Reorder widgets with `PUT /api/dashboards/:id/widgets/order` and a body such as
 `{"widgets":[{"id":"<uuid>","position":{"order":0,"size":"md"}}]}`. The list

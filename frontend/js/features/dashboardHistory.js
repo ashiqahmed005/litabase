@@ -6,16 +6,9 @@ import { Utils } from '../core/utils.js';
 import { Modal } from '../ui/modal.js';
 import { Toast } from '../ui/toast.js';
 import { DashboardService } from '../services/dashboard.service.js';
+import { CHART_TYPE_LABELS } from '../charts/registry.js';
 
-const TYPE_LABELS = {
-  table: 'Table',
-  bar: 'Bar chart',
-  line: 'Line chart',
-  pie: 'Pie chart',
-  scatter: 'Scatter plot',
-  metric: 'KPI card',
-  text: 'Text card',
-};
+const TYPE_LABELS = CHART_TYPE_LABELS;
 
 function _stateBox(message, role = 'status') {
   return h('div', {
@@ -29,13 +22,23 @@ function _configSummary(placement) {
   const config = placement.chart_config || {};
   const parts = [];
   if (config.x_column) parts.push(`X: ${config.x_column}`);
-  if (config.y_column) {
+  const yColumns = Array.isArray(config.y_columns) ? config.y_columns.filter(Boolean) : [];
+  if (yColumns.length > 1) {
+    parts.push(`Y: ${yColumns.join(', ')}`);
+  } else if (config.y_column) {
     parts.push(`${placement.chart_type === 'metric' ? 'Field' : 'Y'}: ${config.y_column}`);
   }
   if (config.unit) parts.push(`Unit: ${config.unit}`);
   if (config.number_format === 'compact') parts.push('Compact numbers');
   if (config.x_label) parts.push(`X label: ${config.x_label}`);
   if (config.y_label) parts.push(`Y label: ${config.y_label}`);
+  if (config.show_legend === true) parts.push('Legend shown');
+  if (config.show_legend === false) parts.push('Legend hidden');
+  if (config.legend_position) parts.push(`Legend: ${config.legend_position}`);
+  if (config.show_grid === false) parts.push('Grid hidden');
+  if (Array.isArray(config.combo_line_columns) && config.combo_line_columns.length) {
+    parts.push(`Line: ${config.combo_line_columns.join(', ')}`);
+  }
   return parts.join(' · ');
 }
 

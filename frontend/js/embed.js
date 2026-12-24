@@ -1,9 +1,10 @@
 import { Charts } from './charts/charts.js';
+import { isChartCardType } from './charts/registry.js';
+import { chartDataColumns, normalizeChartConfig } from './charts/config.js';
 import { h } from './core/dom.js';
 import { renderMetricCard, renderTextCard } from './core/cardDisplay.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const CHART_TYPES = new Set(['bar', 'line', 'pie', 'scatter']);
 
 async function request(path, token, fetchImpl) {
   const response = await fetchImpl('/api/embed/' + path, {
@@ -34,26 +35,33 @@ function renderWidget(widget, result, root) {
   if (type === 'metric') {
     content.className = 'embed-widget-content widget-metric-wrap';
     renderMetricCard(content, widget, result);
-  } else if (!CHART_TYPES.has(type)) {
+  } else if (!isChartCardType(type)) {
     content.className = 'embed-widget-content widget-table-wrap';
     Charts.renderTable(content, result.columns, result.rows);
   } else {
     content.className = 'embed-widget-content widget-chart-wrap';
     const canvas = document.createElement('canvas');
     const config = widget.chart_config || {};
-    const xColumn = config.x_column || result.columns[0];
-    const yColumn = config.y_column || result.columns[1];
+    const normalized = normalizeChartConfig(type, config, { columns: result.columns });
+    const xColumn = normalized.xColumn || result.columns[0];
+    const yColumns = normalized.yColumns.length
+      ? normalized.yColumns
+      : [normalized.yColumn || result.columns[1]];
+    const yColumn = yColumns[0];
     const chartPromise = Charts.renderWidgetChart(canvas, { instance: null }, type, result.columns, result.rows,
       xColumn, yColumn, {
-        xLabel: config.x_label || xColumn,
-        yLabel: config.y_label || yColumn,
-        numberFormat: config.number_format === 'compact' ? 'compact' : 'number',
+        chartConfig: config,
+        yColumns,
+        xLabel: normalized.xLabel,
+        yLabel: normalized.yLabel,
+        numberFormat: normalized.numberFormat,
       });
     content.replaceChildren(
       h('div', { class: 'chart-canvas-host' }, canvas),
       ...(typeof Charts.chartDataAlternative === 'function'
         ? [Charts.chartDataAlternative(result.columns, result.rows, {
-            summary: 'View chart data', columns: [xColumn, yColumn],
+            summary: 'View chart data',
+            columns: chartDataColumns(type, config, result.columns),
           })]
         : []),
     );

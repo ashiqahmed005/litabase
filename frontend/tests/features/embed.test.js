@@ -85,6 +85,54 @@ describe('embedded dashboard cards', () => {
     expect(content.querySelector('canvas')).toBeNull();
   });
 
+  it('renders advanced multi-series chart configs in embeds', async () => {
+    const config = {
+      x_column: 'month', y_column: 'revenue', y_columns: ['revenue', 'target'],
+      combo_line_columns: ['target'], show_legend: true, legend_position: 'right', show_grid: false,
+    };
+    const dashboard = {
+      name: 'Charts', widgets: [{
+        id: 'chart-1', title: 'Revenue vs target', chart_type: 'combo', chart_config: config,
+      }],
+    };
+    const result = {
+      columns: ['month', 'revenue', 'target', 'notes'],
+      rows: [['Jan', 10, 12, 'hidden']],
+      truncated: false,
+    };
+    const fetchImpl = vi.fn(url => url.endsWith('/widgets/chart-1/run')
+      ? response(result) : response(dashboard));
+
+    await startEmbeddedDashboard({
+      documentRef: document,
+      locationRef: { hash: '#secret', pathname: `/embed/${grantId}/${dashboardId}`, search: '' },
+      historyRef: { replaceState: vi.fn() },
+      fetchImpl,
+    });
+
+    expect(chartMocks.renderWidgetChart).toHaveBeenCalledWith(
+      expect.any(HTMLCanvasElement),
+      { instance: null },
+      'combo',
+      result.columns,
+      result.rows,
+      'month',
+      'revenue',
+      expect.objectContaining({
+        chartConfig: config,
+        yColumns: ['revenue', 'target'],
+        xLabel: 'month',
+        yLabel: '',
+        numberFormat: 'number',
+      }),
+    );
+    expect(chartMocks.chartDataAlternative).toHaveBeenCalledWith(
+      result.columns,
+      result.rows,
+      { summary: 'View chart data', columns: ['month', 'revenue', 'target'] },
+    );
+  });
+
   it('rejects invalid embed links before making a request', async () => {
     const fetchImpl = vi.fn();
     await startEmbeddedDashboard({

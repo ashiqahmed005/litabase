@@ -2,6 +2,9 @@
 // Renders Chart.js charts and data tables. No knowledge of features or services.
 import { h } from '../core/dom.js';
 import { icon } from '../ui/icons.js';
+import { getChartDefinition } from './registry.js';
+import { normalizeChartConfig } from './config.js';
+import { extractChartData, percentStackSeries } from './data.js';
 
 const FALLBACK_COLORS = ['#0072b2', '#d55e00', '#009e73', '#cc79a7', '#56b4e9', '#e69f00', '#5c6bc0', '#6b7280'];
 let _ChartCtor = null;
@@ -52,7 +55,40 @@ function _formatNumber(value, numberFormat = 'number') {
   return new Intl.NumberFormat(undefined, options).format(numeric);
 }
 
-function _commonOptions(onClick, numberFormat, xLabel, yLabel, theme) {
+function _formatPercent(value) {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return String(value ?? '');
+  return `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(numeric)}%`;
+}
+
+function _withAlpha(color, alpha) {
+  const value = String(color || '').trim();
+  const short = /^#([0-9a-f]{3})$/i.exec(value);
+  const full = /^#([0-9a-f]{6})$/i.exec(value);
+  if (!short && !full) return value;
+  const hex = short
+    ? short[1].split('').map(char => char + char).join('')
+    : full[1];
+  const r = Number.parseInt(hex.slice(0, 2), 16);
+  const g = Number.parseInt(hex.slice(2, 4), 16);
+  const b = Number.parseInt(hex.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function _legendOptions(config, theme, extra = {}) {
+  return {
+    display: config.showLegend,
+    position: config.legendPosition,
+    labels: {
+      color: theme.text, font: { size: 11 }, boxWidth: 8, boxHeight: 8,
+      usePointStyle: true, padding: 12,
+      ...extra,
+    },
+  };
+}
+
+function _commonOptions(onClick, config, theme) {
+  const { numberFormat, xLabel, yLabel, horizontal, multiSeries, percentStacked, combo } = config;
   return {
     responsive: true,
     maintainAspectRatio: false,
@@ -60,11 +96,11 @@ function _commonOptions(onClick, numberFormat, xLabel, yLabel, theme) {
     interaction: { mode: 'index', intersect: false },
     layout: { padding: { top: 6, right: 4, bottom: 0, left: 0 } },
     plugins: {
-      legend: { display: false },
+      legend: _legendOptions(config, theme),
       tooltip: {
         backgroundColor: theme.tooltipBg, titleColor: theme.tooltipTitle, bodyColor: theme.tooltipText,
         borderColor: theme.tooltipBorder, borderWidth: 1, padding: 10, cornerRadius: 6,
-        displayColors: false, titleFont: { weight: '600' },
+        displayColors: multiSeries, titleFont: { weight: '600' },
         callbacks: {
           label: context => {
             if (context.chart?.config?.type === 'scatter') {
@@ -72,9 +108,19 @@ function _commonOptions(onClick, numberFormat, xLabel, yLabel, theme) {
               const y = _formatNumber(context.parsed.y, numberFormat);
               return `${xLabel || 'X'}: ${x}; ${yLabel || 'Y'}: ${y}`;
             }
-            const value = typeof context.parsed === 'object' ? context.parsed.y : context.parsed;
+            const parsed = context.parsed;
+            let raw;
+            if (typeof parsed === 'object' && parsed !== null) {
+              raw = horizontal && !combo ? parsed.x : parsed.y;
+            } else {
+              raw = parsed;
+            }
+            const formatted = percentStacked ? _formatPercent(raw) : _formatNumber(raw, numberFormat);
+            if (multiSeries && context.dataset?.label) {
+              return `${context.dataset.label}: ${formatted}`;
+            }
             const label = context.label || yLabel;
-            return `${label ? `${label}: ` : ''}${_formatNumber(value, numberFormat)}`;
+            return `${label ? `${label}: ` : ''}${formatted}`;
           },
         },
       },
@@ -82,144 +128,292 @@ function _commonOptions(onClick, numberFormat, xLabel, yLabel, theme) {
   };
 }
 
-function _axisScales(xLabel, yLabel, numberFormat, theme, { beginAtZero = false } = {}) {
-  const xAxis = {
-    title: { display: Boolean(xLabel), text: xLabel, color: theme.subtext, font: { size: 11, weight: '500' } },
+function _categoryAxis(title, theme, { stacked = false } = {}) {
+  return {
+    ...(stacked ? { stacked: true } : {}),
+    title: { display: Boolean(title), text: title, color: theme.subtext, font: { size: 11, weight: '500' } },
     ticks: { color: theme.subtext, maxTicksLimit: 8, font: { size: 11 }, maxRotation: 0, autoSkip: true },
     grid: { display: false },
     border: { display: false },
   };
-  const yAxis = {
-    beginAtZero,
-    title: { display: Boolean(yLabel), text: yLabel, color: theme.subtext, font: { size: 11, weight: '500' } },
-    ticks: {
-      color: theme.subtext, maxTicksLimit: 5, font: { size: 11 }, padding: 8,
-      callback: value => _formatNumber(value, numberFormat),
-    },
-    grid: { color: theme.grid },
-    border: { display: false },
-  };
-  return { x: xAxis, y: yAxis };
 }
 
-// ── Chart builders (Strategy pattern) ──────────────────────────────────────
-// Adding a chart type = adding one entry here. No if/else chains.
+function _valueAxis(title, config, theme, { beginAtZero = false } = {}) {
+  const { numberFormat, showGrid, percentStacked, stacked } = config;
+  return {
+    ...(stacked ? { stacked: true } : {}),
+    ...(percentStacked ? { min: 0, max: 100 } : {}),
+    beginAtZero: beginAtZero || percentStacked,
+    title: { display: Boolean(title), text: title, color: theme.subtext, font: { size: 11, weight: '500' } },
+    ticks: {
+      color: theme.subtext, maxTicksLimit: 5, font: { size: 11 }, padding: 8,
+      callback: value => percentStacked ? `${Math.round(value)}%` : _formatNumber(value, numberFormat),
+    },
+    grid: { display: showGrid, color: theme.grid },
+    border: { display: false },
+  };
+}
 
-const _BUILDERS = {
-  pie({ labels, values, xLabel, yLabel, numberFormat, onClick, theme }) {
+function _axisScales(config, theme, { beginAtZero = false } = {}) {
+  const { xLabel, yLabel, horizontal } = config;
+  if (horizontal) {
     return {
-      type: 'pie',
-      data: {
-        labels,
-        datasets: [{
-          data: values, backgroundColor: theme.colors, borderWidth: 2,
-          borderColor: theme.surface, hoverOffset: 6,
-        }],
-      },
-      options: {
-        ..._commonOptions(onClick, numberFormat, xLabel, yLabel, theme),
-        cutout: '58%',
-        layout: { padding: 8 },
-        plugins: {
-          ..._commonOptions(onClick, numberFormat, xLabel, yLabel, theme).plugins,
-          legend: {
-            display: true, position: 'bottom',
-            labels: {
-              color: theme.text, font: { size: 11 }, boxWidth: 8, boxHeight: 8,
-              usePointStyle: true, padding: 12,
-              generateLabels: chart => {
-                const dataset = chart.data.datasets[0];
-                const controller = chart.getDatasetMeta(0)?.controller;
-                return chart.data.labels.map((label, i) => {
-                  const style = controller?.getStyle?.(i);
-                  const fill = style?.backgroundColor
-                    ?? dataset.backgroundColor[i % dataset.backgroundColor.length];
-                  const stroke = style?.borderColor ?? fill;
-                  return {
-                    text: `${label} (${_formatNumber(dataset.data[i], numberFormat)})`,
-                    fillStyle: fill,
-                    strokeStyle: stroke,
-                    lineWidth: 0,
-                    fontColor: theme.text,
-                    hidden: !chart.getDataVisibility(i),
-                    index: i,
-                  };
-                });
-              },
-            },
-          },
-        },
-      },
+      x: _valueAxis(yLabel, config, theme, { beginAtZero }),
+      y: _categoryAxis(xLabel, theme),
     };
-  },
-  scatter({ labels, values, xLabel, yLabel, numberFormat, onClick, theme }) {
-    return {
-      type: 'scatter',
-      data: { datasets: [{ label: yLabel, data: labels.map((label, i) => {
-        const x = Number.parseFloat(label);
-        return { x: Number.isFinite(x) ? x : i, y: values[i] };
-      }), backgroundColor: theme.colors[0], pointRadius: 3.5, pointHoverRadius: 5 }] },
-      options: {
-        ..._commonOptions(onClick, numberFormat, xLabel, yLabel, theme),
-        scales: _axisScales(xLabel, yLabel, numberFormat, theme),
-      },
-    };
-  },
-  line({ labels, values, xLabel, yLabel, numberFormat, onClick, theme }) {
-    return {
-      type: 'line',
-      data: { labels, datasets: [{
-        label: yLabel, data: values,
-        borderColor: theme.colors[0], borderWidth: 2.5,
-        fill: true, tension: 0.4,
-        pointRadius: 0, pointHoverRadius: 4,
-        pointBackgroundColor: theme.colors[0], pointBorderColor: theme.surface,
-        backgroundColor: theme.lineFill,
-      }] },
-      options: {
-        ..._commonOptions(onClick, numberFormat, xLabel, yLabel, theme),
-        scales: _axisScales(xLabel, yLabel, numberFormat, theme),
-      },
-    };
-  },
-  bar({ labels, values, xLabel, yLabel, numberFormat, onClick, theme }) {
-    return {
-      type: 'bar',
-      data: { labels, datasets: [{
-        label: yLabel, data: values, backgroundColor: theme.colors[0],
-        hoverBackgroundColor: theme.colors[4], borderRadius: 6, borderSkipped: false,
-        maxBarThickness: 26, categoryPercentage: 0.72, barPercentage: 0.9,
-      }] },
-      options: {
-        ..._commonOptions(onClick, numberFormat, xLabel, yLabel, theme),
-        scales: _axisScales(xLabel, yLabel, numberFormat, theme, { beginAtZero: true }),
-      },
-    };
-  },
-};
+  }
+  return {
+    x: _categoryAxis(xLabel, theme, { stacked: config.stacked }),
+    y: _valueAxis(yLabel, config, theme, { beginAtZero }),
+  };
+}
 
-function _buildConfig(type, labels, values, xLabel, yLabel, onClick, numberFormat = 'number') {
-  return (_BUILDERS[type] ?? _BUILDERS.bar)({
-    labels, values, xLabel, yLabel, onClick, numberFormat, theme: _theme(),
+function _scatterScales(config, theme) {
+  return {
+    x: {
+      title: {
+        display: Boolean(config.xLabel), text: config.xLabel,
+        color: theme.subtext, font: { size: 11, weight: '500' },
+      },
+      ticks: {
+        color: theme.subtext, maxTicksLimit: 8, font: { size: 11 },
+        callback: value => _formatNumber(value, config.numberFormat),
+      },
+      grid: { display: config.showGrid, color: theme.grid },
+      border: { display: false },
+    },
+    y: _valueAxis(config.yLabel, config, theme),
+  };
+}
+
+function _seriesLabel(series, config, index) {
+  return series.label || series.column || `Series ${index + 1}`;
+}
+
+function _seriesColor(theme, index) {
+  return theme.colors[index % theme.colors.length];
+}
+
+function _lineDatasets(data, config, theme, { area = false } = {}) {
+  return data.series.map((series, index) => {
+    const color = _seriesColor(theme, index);
+    const backgroundColor = area || index > 0 ? _withAlpha(color, 0.18) : theme.lineFill;
+    return {
+      label: _seriesLabel(series, config, index), data: series.values,
+      borderColor: color, borderWidth: area ? 2 : 2.5,
+      fill: true, tension: area ? 0.35 : 0.4,
+      pointRadius: 0, pointHoverRadius: 4,
+      pointBackgroundColor: color, pointBorderColor: theme.surface,
+      backgroundColor,
+    };
   });
 }
 
-function _extractData(columns, rows, xCol, yCol) {
-  const xIdx = columns.indexOf(xCol);
-  const yIdx = columns.indexOf(yCol);
-  if (xIdx === -1 || yIdx === -1) return null;
+function _barDatasets(data, config, theme) {
+  return data.series.map((series, index) => {
+    const color = _seriesColor(theme, index);
+    return {
+      label: _seriesLabel(series, config, index), data: series.values,
+      backgroundColor: index === 0 && data.series.length === 1 ? theme.colors[0] : color,
+      hoverBackgroundColor: index === 0 && data.series.length === 1 ? theme.colors[4] : _withAlpha(color, 0.85),
+      borderRadius: 6, borderSkipped: false,
+      maxBarThickness: 26, categoryPercentage: 0.72, barPercentage: 0.9,
+    };
+  });
+}
+
+// ── Chart builders (Strategy pattern) ──────────────────────────────────────
+// Adding a chart type = adding a registry entry and one builder.
+
+function _pieBuilder({ data, config, onClick, theme }) {
+  const base = _commonOptions(onClick, config, theme);
+  const legend = _legendOptions(config, theme, {
+    generateLabels: chart => {
+      const dataset = chart.data.datasets[0];
+      const controller = chart.getDatasetMeta(0)?.controller;
+      return chart.data.labels.map((label, i) => {
+        const style = controller?.getStyle?.(i);
+        const fill = style?.backgroundColor
+          ?? dataset.backgroundColor[i % dataset.backgroundColor.length];
+        const stroke = style?.borderColor ?? fill;
+        return {
+          text: `${label} (${_formatNumber(dataset.data[i], config.numberFormat)})`,
+          fillStyle: fill,
+          strokeStyle: stroke,
+          lineWidth: 0,
+          fontColor: theme.text,
+          hidden: !chart.getDataVisibility(i),
+          index: i,
+        };
+      });
+    },
+  });
   return {
-    labels: rows.map(r => String(r[xIdx] ?? '')),
-    rawLabels: rows.map(r => r[xIdx]),
-    values: rows.map(r => parseFloat(r[yIdx]) || 0),
+    type: 'pie',
+    data: {
+      labels: data.labels,
+      datasets: [{
+        data: data.values, backgroundColor: theme.colors, borderWidth: 2,
+        borderColor: theme.surface, hoverOffset: 6,
+      }],
+    },
+    options: {
+      ...base,
+      cutout: '58%',
+      layout: { padding: 8 },
+      plugins: { ...base.plugins, legend },
+    },
   };
 }
 
-function _decorateCanvas(canvas, type, data, xLabel, yLabel) {
-  const readableType = type ? type[0].toUpperCase() + type.slice(1) : 'Chart';
+function _scatterBuilder({ data, config, onClick, theme }) {
+  const base = _commonOptions(onClick, config, theme);
+  return {
+    type: 'scatter',
+    data: {
+      datasets: [{
+        label: config.yLabel || config.yColumn,
+        data: data.labels.map((label, i) => {
+          const x = Number.parseFloat(label);
+          return { x: Number.isFinite(x) ? x : i, y: data.values[i] };
+        }),
+        backgroundColor: theme.colors[0], pointRadius: 3.5, pointHoverRadius: 5,
+      }],
+    },
+    options: {
+      ...base,
+      scales: _scatterScales(config, theme),
+    },
+  };
+}
+
+function _lineBuilder({ data, config, onClick, theme }) {
+  const base = _commonOptions(onClick, config, theme);
+  return {
+    type: 'line',
+    data: { labels: data.labels, datasets: _lineDatasets(data, config, theme) },
+    options: {
+      ...base,
+      scales: _axisScales(config, theme),
+    },
+  };
+}
+
+function _areaBuilder({ data, config, onClick, theme }, { stacked = false, percent = false } = {}) {
+  const resolved = {
+    ...config,
+    stacked,
+    percentStacked: percent,
+  };
+  const series = percent ? percentStackSeries(data.series) : data.series;
+  const base = _commonOptions(onClick, resolved, theme);
+  return {
+    type: 'line',
+    data: {
+      labels: data.labels,
+      datasets: _lineDatasets({ ...data, series }, resolved, theme, { area: true }),
+    },
+    options: {
+      ...base,
+      scales: _axisScales(resolved, theme, { beginAtZero: true }),
+    },
+  };
+}
+
+function _barBuilder({ data, config, onClick, theme }, { stacked = false, horizontal = false } = {}) {
+  const resolved = { ...config, stacked, horizontal };
+  const base = _commonOptions(onClick, resolved, theme);
+  return {
+    type: 'bar',
+    data: { labels: data.labels, datasets: _barDatasets(data, resolved, theme) },
+    options: {
+      ...base,
+      ...(horizontal ? { indexAxis: 'y' } : {}),
+      scales: _axisScales(resolved, theme, { beginAtZero: true }),
+    },
+  };
+}
+
+function _comboBuilder({ data, config, onClick, theme }) {
+  const lineSeries = new Set(config.comboLineColumns);
+  const base = _commonOptions(onClick, config, theme);
+  const datasets = data.series.map((series, index) => {
+    const color = _seriesColor(theme, index);
+    const label = _seriesLabel(series, config, index);
+    if (lineSeries.has(series.column)) {
+      return {
+        type: 'line', label, data: series.values,
+        borderColor: color, backgroundColor: color, borderWidth: 2.5,
+        fill: false, tension: 0.35, pointRadius: 0, pointHoverRadius: 4,
+        pointBackgroundColor: color, pointBorderColor: theme.surface, order: 0,
+      };
+    }
+    return {
+      type: 'bar', label, data: series.values,
+      backgroundColor: color, hoverBackgroundColor: _withAlpha(color, 0.85),
+      borderRadius: 6, borderSkipped: false, maxBarThickness: 26,
+      categoryPercentage: 0.72, barPercentage: 0.9, order: 1,
+    };
+  });
+  return {
+    type: 'bar',
+    data: { labels: data.labels, datasets },
+    options: {
+      ...base,
+      scales: _axisScales(config, theme, { beginAtZero: true }),
+    },
+  };
+}
+
+const _BUILDERS = {
+  pie: _pieBuilder,
+  scatter: _scatterBuilder,
+  line: _lineBuilder,
+  area: context => _areaBuilder(context),
+  area_stacked: context => _areaBuilder(context, { stacked: true }),
+  area_percent_stacked: context => _areaBuilder(context, { stacked: true, percent: true }),
+  bar: context => _barBuilder(context),
+  bar_grouped: context => _barBuilder(context),
+  bar_stacked: context => _barBuilder(context, { stacked: true }),
+  bar_horizontal: context => _barBuilder(context, { horizontal: true }),
+  combo: _comboBuilder,
+};
+
+function _buildConfig(type, data, config, onClick) {
+  const builderKey = getChartDefinition(type)?.builder;
+  const builder = _BUILDERS[builderKey] || _BUILDERS.bar;
+  return builder({ data, config, onClick, theme: _theme() });
+}
+
+function _resolveConfig(type, xCol, yCol, options, columns) {
+  const source = options.chartConfig && typeof options.chartConfig === 'object'
+    && !Array.isArray(options.chartConfig)
+    ? options.chartConfig
+    : {};
+  const merged = { ...source };
+  if (xCol) merged.x_column = xCol;
+  if (yCol) merged.y_column = yCol;
+  if (Array.isArray(options.yColumns) && options.yColumns.length) merged.y_columns = options.yColumns;
+  if (options.xLabel !== undefined) merged.x_label = options.xLabel;
+  if (options.yLabel !== undefined) merged.y_label = options.yLabel;
+  if (options.numberFormat !== undefined) merged.number_format = options.numberFormat;
+  if (options.showLegend !== undefined) merged.show_legend = options.showLegend;
+  if (options.legendPosition !== undefined) merged.legend_position = options.legendPosition;
+  if (options.showGrid !== undefined) merged.show_grid = options.showGrid;
+  if (Array.isArray(options.comboLineColumns)) merged.combo_line_columns = options.comboLineColumns;
+  return normalizeChartConfig(type, merged, { columns });
+}
+
+function _decorateCanvas(canvas, type, data, config) {
+  const definition = getChartDefinition(type);
+  const readableType = definition?.label
+    || (type ? String(type).replace(/_/g, ' ').replace(/^\w/, char => char.toUpperCase()) : 'Chart');
   canvas.setAttribute('role', 'img');
+  const subject = data.series.length > 1
+    ? `${data.series.length} series by ${config.xLabel || 'category'}`
+    : `${config.yLabel || data.series[0]?.column || 'values'} by ${config.xLabel || 'category'}`;
   canvas.setAttribute('aria-label',
-    `${readableType} chart showing ${yLabel || 'values'} by ${xLabel || 'category'} with ${data.labels.length} data points. A data table is available below.`);
+    `${readableType} showing ${subject} with ${data.labels.length} data points. A data table is available below.`);
 }
 
 function _registerLive(canvas, rebuild) {
@@ -422,26 +616,36 @@ export function chartDataAlternative(columns, rows, { summary = 'View chart data
   );
 }
 
+function _pointHandler(data, chartConfig, options) {
+  if (!options.onClick) return undefined;
+  return (evt, elements) => {
+    const el = elements?.[0];
+    if (!el) return;
+    const index = el.index;
+    const datasetIndex = Number.isInteger(el.datasetIndex) ? el.datasetIndex : 0;
+    const series = data.series[datasetIndex] || data.series[0];
+    options.onClick({
+      label: data.rawLabels[index],
+      value: series?.values?.[index],
+      index,
+      xCol: chartConfig.xColumn,
+      yCol: series?.column || chartConfig.yColumn,
+      datasetIndex,
+    });
+  };
+}
+
 export async function renderChart(canvas, type, columns, rows, xCol, yCol, options = {}) {
   const token = ++_editorToken;
   _destroyEditorChart();
-  const data = _extractData(columns, rows, xCol, yCol);
+  const chartConfig = _resolveConfig(type, xCol, yCol, options, columns);
+  const data = extractChartData(columns, rows, chartConfig.xColumn, chartConfig.yColumns, chartConfig.yLabel);
   if (!data) return;
-  const xLabel = options.xLabel || xCol;
-  const yLabel = options.yLabel || yCol;
-  const onClick = options.onClick
-    ? (evt, elements) => {
-        const el = elements?.[0];
-        if (!el) return;
-        const idx = el.index;
-        options.onClick({ label: data.rawLabels[idx], value: data.values[idx], index: idx, xCol, yCol });
-      }
-    : undefined;
+  const onClick = _pointHandler(data, chartConfig, options);
   const Chart = await _getChart();
   if (token !== _editorToken) return;
-  const config = _buildConfig(type, data.labels, data.values, xLabel, yLabel, onClick,
-    options.numberFormat || 'number');
-  _decorateCanvas(canvas, type, data, xLabel, yLabel);
+  const config = _buildConfig(type, data, chartConfig, onClick);
+  _decorateCanvas(canvas, type, data, chartConfig);
   _editorChart = new Chart(canvas, config);
   _editorCanvas = canvas;
   _registerLive(canvas, () => renderChart(canvas, type, columns, rows, xCol, yCol, options));
@@ -457,23 +661,14 @@ export async function renderWidgetChart(canvas, chartRef, type, columns, rows, x
     chartRef._canvas = null;
   }
   if (chartRef.instance) { chartRef.instance.destroy(); chartRef.instance = null; }
-  const data = _extractData(columns, rows, xCol, yCol);
+  const chartConfig = _resolveConfig(type, xCol, yCol, options, columns);
+  const data = extractChartData(columns, rows, chartConfig.xColumn, chartConfig.yColumns, chartConfig.yLabel);
   if (!data) return;
-  const xLabel = options.xLabel || xCol;
-  const yLabel = options.yLabel || yCol;
-  const onClick = options.onClick
-    ? (evt, elements) => {
-        const el = elements?.[0];
-        if (!el) return;
-        const idx = el.index;
-        options.onClick({ label: data.rawLabels[idx], value: data.values[idx], index: idx, xCol, yCol });
-      }
-    : undefined;
+  const onClick = _pointHandler(data, chartConfig, options);
   const Chart = await _getChart();
   if (chartRef._renderToken !== token) return;
-  const config = _buildConfig(type, data.labels, data.values, xLabel, yLabel, onClick,
-    options.numberFormat || 'number');
-  _decorateCanvas(canvas, type, data, xLabel, yLabel);
+  const config = _buildConfig(type, data, chartConfig, onClick);
+  _decorateCanvas(canvas, type, data, chartConfig);
   chartRef.instance = new Chart(canvas, config);
   chartRef._canvas = canvas;
   _registerLive(canvas, () => renderWidgetChart(canvas, chartRef, type, columns, rows, xCol, yCol, options));
