@@ -13,6 +13,7 @@ import { Component } from '../framework/component.js';
 import { emptyStateEl } from '../ui/states.js';
 import { icon } from '../ui/icons.js';
 import { h } from '../core/dom.js';
+import { Charts } from '../charts/charts.js';
 
 const SIZE_TO_COLS = { sm: 4, md: 6, lg: 12 };
 const MIN_COLS = 3;
@@ -292,6 +293,7 @@ export class WidgetGrid extends Component {
     const ref = this._charts.get(widgetId);
     if (!ref) return;
     ref._renderToken = (ref._renderToken || 0) + 1;
+    Charts.unregisterWidgetChart(ref);
     ref.instance?.destroy();
     this._charts.delete(widgetId);
   }

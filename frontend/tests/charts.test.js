@@ -1,17 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Charts } from '../js/charts/charts.js';
 
-const mocks = vi.hoisted(() => ({ config: null }));
+const mocks = vi.hoisted(() => ({ config: null, constructed: vi.fn() }));
 
 vi.mock('chart.js/auto', () => ({
   default: class {
-    constructor(_canvas, config) { mocks.config = config; }
+    constructor(canvas, config) { mocks.config = config; mocks.constructed(canvas, config); }
     destroy() {}
   },
 }));
 
 describe('chart drill-down point values', () => {
-  beforeEach(() => { mocks.config = null; });
+  beforeEach(() => {
+    mocks.config = null;
+    mocks.constructed.mockClear();
+  });
 
   it('preserves numeric and numeric-looking text labels in point callbacks', async () => {
     const points = [];
@@ -62,6 +65,55 @@ describe('chart drill-down point values', () => {
       label: 'Large total',
       parsed: { y: 1234567890123456 },
     })).toBe('Large total: 1,234,567,890,123,456');
+  });
+
+  it('colors pie legend items from resolved slice styles and theme text', async () => {
+    const rows = Array.from({ length: 10 }, (_, index) => [`Category ${index}`, index + 1]);
+    await Charts.renderWidgetChart(document.createElement('canvas'), { instance: null }, 'pie',
+      ['category', 'value'], rows, 'category', 'value');
+
+    const chart = {
+      data: mocks.config.data,
+      getDataVisibility: () => true,
+      getDatasetMeta: () => ({
+        controller: {
+          getStyle: index => ({
+            backgroundColor: `fill-${index}`,
+            borderColor: `stroke-${index}`,
+          }),
+        },
+      }),
+    };
+    const items = mocks.config.options.plugins.legend.labels.generateLabels(chart);
+
+    expect(items).toHaveLength(10);
+    expect(items[8]).toMatchObject({
+      text: 'Category 8 (9)',
+      fillStyle: 'fill-8',
+      strokeStyle: 'stroke-8',
+      fontColor: '#edf2f7',
+    });
+    expect(items.every(item => item.fontColor === '#edf2f7')).toBe(true);
+  });
+
+  it('stops theme rebuilds after a widget chart is unregistered', async () => {
+    const canvas = document.createElement('canvas');
+    document.body.appendChild(canvas);
+    const chartRef = { instance: null };
+    try {
+      await Charts.renderWidgetChart(canvas, chartRef, 'bar',
+        ['bucket', 'revenue'], [['A', 1]], 'bucket', 'revenue');
+      expect(mocks.constructed).toHaveBeenCalledTimes(1);
+
+      Charts.unregisterWidgetChart(chartRef);
+      window.dispatchEvent(new Event('litabase:themechange'));
+      await new Promise(resolve => setTimeout(resolve, 0));
+
+      expect(mocks.constructed).toHaveBeenCalledTimes(1);
+      expect(chartRef._canvas).toBeNull();
+    } finally {
+      canvas.remove();
+    }
   });
 
   it('builds a visible data table alternative for the plotted columns', () => {

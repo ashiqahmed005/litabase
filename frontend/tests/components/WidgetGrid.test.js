@@ -4,6 +4,7 @@ import { signal } from '../../js/framework/signal.js';
 vi.mock('sortablejs', () => ({ default: { create: vi.fn(() => ({ destroy: vi.fn() })) } }));
 
 import Sortable from 'sortablejs';
+import { Charts } from '../../js/charts/charts.js';
 import { WidgetGrid } from '../../js/components/WidgetGrid.js';
 
 const widget = (overrides = {}) => ({
@@ -120,16 +121,20 @@ describe('WidgetGrid cards', () => {
   });
 
   it('invalidates pending chart renders when refreshing and destroying widgets', () => {
+    const unregister = vi.spyOn(Charts, 'unregisterWidgetChart');
     const { grid } = mountGrid([widget()]);
     const refreshRef = { instance: { destroy: vi.fn() }, _renderToken: 4 };
     grid._charts.set('w1', refreshRef);
     grid.refreshWidget('w1');
     expect(refreshRef._renderToken).toBe(5);
     expect(refreshRef.instance.destroy).toHaveBeenCalled();
+    expect(unregister).toHaveBeenCalledWith(refreshRef);
 
     const destroyRef = { instance: null, _renderToken: 2 };
     grid._charts.set('w1', destroyRef);
     grid.destroy();
     expect(destroyRef._renderToken).toBe(3);
+    expect(unregister).toHaveBeenCalledWith(destroyRef);
+    unregister.mockRestore();
   });
 });

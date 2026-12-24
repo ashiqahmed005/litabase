@@ -84,6 +84,7 @@ test.beforeEach(async ({ page }) => {
     const { origin, pathname } = new URL(request.url());
     if (origin !== 'http://litabase.test') return route.abort();
     if (pathname === '/') return route.fulfill({ path: 'dist/index.html' });
+    if (pathname === '/js/theme-init.js') return route.fulfill({ path: 'dist/js/theme-init.js' });
     if (pathname.startsWith('/assets/')) return route.fulfill({ path: 'dist' + pathname });
     let json = responses[request.method() + ' ' + pathname];
     if (request.method() === 'GET' && pathname === `/api/connections/${connectionId}/columns`

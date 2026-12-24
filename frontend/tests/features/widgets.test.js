@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   unsubscribe: null,
   runSaved: vi.fn(),
   renderWidgetChart: vi.fn(),
+  renderTable: vi.fn(),
   listQueries: vi.fn(),
   addWidget: vi.fn(),
   updateWidget: vi.fn(),
@@ -39,7 +40,10 @@ vi.mock('../../js/components/WidgetGrid.js', () => ({
     destroy() {}
   },
 }));
-vi.mock('../../js/charts/charts.js', () => ({ Charts: { renderWidgetChart: mocks.renderWidgetChart, renderTable: vi.fn() } }));
+vi.mock('../../js/charts/charts.js', () => ({ Charts: {
+  renderWidgetChart: mocks.renderWidgetChart,
+  renderTable: mocks.renderTable,
+} }));
 vi.mock('../../js/services/query.service.js', () => ({ QueryService: { runSaved: mocks.runSaved, list: mocks.listQueries } }));
 vi.mock('../../js/services/dashboard.service.js', () => ({ DashboardService: {
   addWidget: mocks.addWidget, updateWidget: mocks.updateWidget,
@@ -87,6 +91,7 @@ describe('WidgetsFeature', () => {
     mocks.getDashboard.mockReset().mockResolvedValue({ widgets: [widget] });
     mocks.toastError.mockReset();
     mocks.renderWidgetChart.mockReset();
+    mocks.renderTable.mockReset();
     mocks.gridProps = null;
     Modal.open.mockReset();
     Modal.open.mockImplementation((_title, content) => document.body.appendChild(content));
@@ -200,6 +205,22 @@ describe('WidgetsFeature', () => {
     });
     expect(mocks.renderWidgetChart.mock.calls.at(-1).at(-1).onClick).toBeUndefined();
     expect(Modal.open).not.toHaveBeenCalled();
+  });
+
+  it('falls back to a widget data table when chart rendering fails', async () => {
+    mocks.renderWidgetChart.mockRejectedValueOnce(new Error('Chart module failed'));
+    mocks.renderTable.mockImplementation(container => { container.textContent = 'fallback table'; });
+    WidgetsFeature.render([widget]);
+
+    await vi.waitFor(() => expect(
+      document.getElementById('widget-content-widget-1')?.textContent,
+    ).toContain('Chart unavailable; showing the data as a table.'));
+    const content = document.getElementById('widget-content-widget-1');
+    expect(content.className).toContain('widget-table-wrap');
+    expect(content.textContent).toContain('fallback table');
+    expect(mocks.renderTable).toHaveBeenCalledWith(
+      expect.any(HTMLElement), ['region', 'revenue'], [['001', 10]],
+    );
   });
 
   it('persists chart labels and number format when an editor updates a widget', async () => {

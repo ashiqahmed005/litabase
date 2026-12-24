@@ -250,9 +250,6 @@ export const ProjectFeature = {
     select?.addEventListener('change', () => {
       if (select.value === '__unavailable__') return;
       ProjectFeature.switchToProject(select.value || null);
-      if (window.matchMedia?.('(max-width: 760px)').matches) {
-        document.getElementById('sidebar-close')?.click();
-      }
     });
 
     Router.onChange(route => {

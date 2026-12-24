@@ -581,7 +581,7 @@ body.widget-resizing { user-select: none; cursor: nwse-resize; }
   .header-tagline { display: none; }
   .user-name { display: none; }
   .sidebar {
-    position: fixed; top: var(--header-h); left: 0; bottom: 0;
+    position: absolute; top: 0; left: 0; bottom: 0;
     width: min(280px, 86vw); min-width: 0;
     transform: translateX(-100%);
     box-shadow: var(--shadow); border-right: 1px solid var(--border);
@@ -597,7 +597,7 @@ body.widget-resizing { user-select: none; cursor: nwse-resize; }
   .sidebar-close .icon { width: 18px; height: 18px; }
   .sidebar-close:hover { background: var(--surface-2); }
   .sidebar-backdrop {
-    display: block; position: fixed; inset: var(--header-h) 0 0 0;
+    display: block; position: absolute; inset: 0;
     background: var(--overlay); z-index: 35;
   }
   .sidebar-backdrop.hidden { display: none !important; }

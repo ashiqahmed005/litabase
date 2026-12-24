@@ -550,7 +550,10 @@ function _formField({ id, label, control, hint = null, wide = false }) {
 }
 
 function _destroyChart(ctrl) {
-  if (ctrl.chartRef) ctrl.chartRef._renderToken = (ctrl.chartRef._renderToken || 0) + 1;
+  if (ctrl.chartRef) {
+    ctrl.chartRef._renderToken = (ctrl.chartRef._renderToken || 0) + 1;
+    Charts.unregisterWidgetChart(ctrl.chartRef);
+  }
   if (ctrl.chartRef?.instance) {
     try {
       ctrl.chartRef.instance.destroy();

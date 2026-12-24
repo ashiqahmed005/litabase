@@ -12,8 +12,6 @@ dist/
 
 /frontend/test-results/
 /frontend/playwright-report/
-/frontend/cypress/screenshots/
-/frontend/cypress/videos/
 
 # Local release launcher credentials
 .*-private/keys.env

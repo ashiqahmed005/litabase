@@ -129,14 +129,22 @@ const _BUILDERS = {
               usePointStyle: true, padding: 12,
               generateLabels: chart => {
                 const dataset = chart.data.datasets[0];
-                return chart.data.labels.map((label, i) => ({
-                  text: `${label} (${_formatNumber(dataset.data[i], numberFormat)})`,
-                  fillStyle: dataset.backgroundColor[i],
-                  strokeStyle: dataset.backgroundColor[i],
-                  lineWidth: 0,
-                  hidden: !chart.getDataVisibility(i),
-                  index: i,
-                }));
+                const controller = chart.getDatasetMeta(0)?.controller;
+                return chart.data.labels.map((label, i) => {
+                  const style = controller?.getStyle?.(i);
+                  const fill = style?.backgroundColor
+                    ?? dataset.backgroundColor[i % dataset.backgroundColor.length];
+                  const stroke = style?.borderColor ?? fill;
+                  return {
+                    text: `${label} (${_formatNumber(dataset.data[i], numberFormat)})`,
+                    fillStyle: fill,
+                    strokeStyle: stroke,
+                    lineWidth: 0,
+                    fontColor: theme.text,
+                    hidden: !chart.getDataVisibility(i),
+                    index: i,
+                  };
+                });
               },
             },
           },
@@ -216,6 +224,13 @@ function _decorateCanvas(canvas, type, data, xLabel, yLabel) {
 
 function _registerLive(canvas, rebuild) {
   _liveCharts.set(canvas, rebuild);
+}
+
+export function unregisterWidgetChart(chartRef) {
+  if (!chartRef) return;
+  if (chartRef._canvas) _liveCharts.delete(chartRef._canvas);
+  if (chartRef.instance?.canvas) _liveCharts.delete(chartRef.instance.canvas);
+  chartRef._canvas = null;
 }
 
 if (typeof window !== 'undefined') {
@@ -422,10 +437,10 @@ export async function renderChart(canvas, type, columns, rows, xCol, yCol, optio
         options.onClick({ label: data.rawLabels[idx], value: data.values[idx], index: idx, xCol, yCol });
       }
     : undefined;
-  const config = _buildConfig(type, data.labels, data.values, xLabel, yLabel, onClick,
-    options.numberFormat || 'number');
   const Chart = await _getChart();
   if (token !== _editorToken) return;
+  const config = _buildConfig(type, data.labels, data.values, xLabel, yLabel, onClick,
+    options.numberFormat || 'number');
   _decorateCanvas(canvas, type, data, xLabel, yLabel);
   _editorChart = new Chart(canvas, config);
   _editorCanvas = canvas;
@@ -437,6 +452,10 @@ export async function renderChart(canvas, type, columns, rows, xCol, yCol, optio
 export async function renderWidgetChart(canvas, chartRef, type, columns, rows, xCol, yCol, options = {}) {
   const token = (chartRef._renderToken || 0) + 1;
   chartRef._renderToken = token;
+  if (chartRef._canvas) {
+    _liveCharts.delete(chartRef._canvas);
+    chartRef._canvas = null;
+  }
   if (chartRef.instance) { chartRef.instance.destroy(); chartRef.instance = null; }
   const data = _extractData(columns, rows, xCol, yCol);
   if (!data) return;
@@ -450,15 +469,17 @@ export async function renderWidgetChart(canvas, chartRef, type, columns, rows, x
         options.onClick({ label: data.rawLabels[idx], value: data.values[idx], index: idx, xCol, yCol });
       }
     : undefined;
-  const config = _buildConfig(type, data.labels, data.values, xLabel, yLabel, onClick,
-    options.numberFormat || 'number');
   const Chart = await _getChart();
   if (chartRef._renderToken !== token) return;
+  const config = _buildConfig(type, data.labels, data.values, xLabel, yLabel, onClick,
+    options.numberFormat || 'number');
   _decorateCanvas(canvas, type, data, xLabel, yLabel);
   chartRef.instance = new Chart(canvas, config);
+  chartRef._canvas = canvas;
   _registerLive(canvas, () => renderWidgetChart(canvas, chartRef, type, columns, rows, xCol, yCol, options));
 }
 
 export const Charts = {
   renderTable, renderChart, renderWidgetChart, clearEditorChart, chartDataAlternative,
+  unregisterWidgetChart,
 };

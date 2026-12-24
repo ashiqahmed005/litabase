@@ -60,6 +60,26 @@ beforeEach(() => {
 });
 
 describe('ProjectFeature navigation and scope', () => {
+  it('switches projects from the header selector without clicking the sidebar close control', async () => {
+    Store.setUser({ id: 'editor-1', role: 'editor' });
+    service.list.mockResolvedValue([{ id: 'p1', name: 'Alpha', member_role: 'author' }]);
+    await ProjectFeature.initialize();
+    const close = document.createElement('button');
+    close.id = 'sidebar-close';
+    const onClick = vi.fn();
+    close.addEventListener('click', onClick);
+    document.body.appendChild(close);
+    try {
+      const select = document.getElementById('project-switcher');
+      select.value = 'p1';
+      select.dispatchEvent(new Event('change'));
+      expect(Store.getActiveProjectId()).toBe('p1');
+      expect(onClick).not.toHaveBeenCalled();
+    } finally {
+      close.remove();
+    }
+  });
+
   it('loads project-scoped options and enforces member creation permissions', async () => {
     Store.setUser({ id: 'editor-1', role: 'editor' });
     const projects = [

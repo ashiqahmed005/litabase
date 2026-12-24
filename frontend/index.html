@@ -6,17 +6,7 @@
   <meta name="description" content="Litabase — a lightweight SQL workbench for exploring and visualising database data." />
   <meta name="theme-color" content="#f6f7f9" />
   <title>Litabase</title>
-  <script>
-    (() => {
-      try {
-        const saved = localStorage.getItem('litabase:theme');
-        const theme = saved === 'light' || saved === 'dark'
-          ? saved
-          : (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-        document.documentElement.dataset.theme = theme;
-      } catch { document.documentElement.dataset.theme = 'light'; }
-    })();
-  </script>
+  <script src="/js/theme-init.js"></script>
   <link rel="stylesheet" href="css/tokens.css" />
   <link rel="stylesheet" href="css/style.css" />
 </head>
