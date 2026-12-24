@@ -28,6 +28,9 @@ async function execute(work, options = {}) {
   const lane = ['scheduled', 'alerts', 'metadata'].includes(options.lane) ? options.lane : 'interactive';
   const key = `${lane}:${user}`;
   const client = options.signal ?? request?.signal;
+  if (Number.isFinite(options.deadline) && options.deadline <= Date.now()) {
+    throw new AppError('Query timed out', 504);
+  }
   const count = active.get(key) || 0;
   const perUserLimit = ['metadata', 'alerts'].includes(lane) ? 1 : 2;
   const totalLimitReached = lane === 'scheduled' ? scheduledTotal >= SCHEDULED_TOTAL_LIMIT
@@ -39,7 +42,10 @@ async function execute(work, options = {}) {
   }
   const controller = new AbortController();
   const cancel = () => controller.abort(new AppError('Query cancelled', 499));
-  const timeout = setTimeout(() => controller.abort(new AppError('Query timed out', 504)), options.timeoutMs ?? 30000);
+  const timeoutMs = Number.isFinite(options.deadline)
+    ? Math.max(0, options.deadline - Date.now())
+    : options.timeoutMs ?? 30000;
+  const timeout = setTimeout(() => controller.abort(new AppError('Query timed out', 504)), timeoutMs);
   client?.addEventListener('abort', cancel, { once: true });
   active.set(key, count + 1);
   if (lane === 'scheduled') scheduledTotal++;

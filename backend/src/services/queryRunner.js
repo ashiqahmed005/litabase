@@ -184,11 +184,11 @@ function normalizeColumnType(dataType, udtName = '') {
   return 'other';
 }
 
-function listColumns(connection, columns) {
-  return connectorRegistry.get(connection.type).listColumns(connection, columns);
+function listColumns(connection, columns, options = {}) {
+  return connectorRegistry.get(connection.type).listColumns(connection, columns, options);
 }
 
-async function listPostgresColumns(connection, { schema, table }) {
+async function listPostgresColumns(connection, { schema, table }, options = {}) {
   const tableName = normalizeIdentifier(table, 'table name');
   const schemaName = schema ? normalizeIdentifier(schema, 'schema name') : undefined;
   const resolvedSchema = schemaName || 'public';
@@ -218,7 +218,7 @@ async function listPostgresColumns(connection, { schema, table }) {
         AND c.table_name = $2
       ORDER BY c.ordinal_position
   `;
-  const result = await runQuery(connection, sql, { values: [resolvedSchema, tableName] });
+  const result = await runQuery(connection, sql, { ...options, values: [resolvedSchema, tableName] });
   if (!result.rows.length) return null;
   return result.rows.map(row => ({
     name: row[0],
@@ -231,7 +231,7 @@ async function listPostgresColumns(connection, { schema, table }) {
   }));
 }
 
-async function listMysqlColumns(connection, { schema, table }) {
+async function listMysqlColumns(connection, { schema, table }, options = {}) {
   const tableName = normalizeIdentifier(table, 'table name');
   const schemaName = schema ? normalizeIdentifier(schema, 'schema name') : undefined;
   const databaseName = connection.database_name || null;
@@ -250,7 +250,7 @@ async function listMysqlColumns(connection, { schema, table }) {
         AND table_name = ?
       ORDER BY ORDINAL_POSITION
   `;
-  const result = await runQuery(connection, sql, { values: [tableName] });
+  const result = await runQuery(connection, sql, { ...options, values: [tableName] });
   if (!result.rows.length) return null;
   return result.rows.map(row => ({
     name: row[0],
@@ -263,19 +263,20 @@ async function listMysqlColumns(connection, { schema, table }) {
   }));
 }
 
-async function listSqliteColumns(connection, { schema, table }) {
+async function listSqliteColumns(connection, { schema, table }, options = {}) {
   const tableName = normalizeIdentifier(table, 'table name');
   const schemaName = schema ? normalizeIdentifier(schema, 'schema name') : 'main';
   if (schemaName !== 'main') return null;
   const safeName = tableName.replace(/'/g, "''");
   const exists = await runQuery(
     connection,
-    `SELECT name FROM sqlite_master WHERE type IN ('table','view') AND name = '${safeName}'`
+    `SELECT name FROM sqlite_master WHERE type IN ('table','view') AND name = '${safeName}'`,
+    options
   );
   if (!exists.rows.length) return null;
 
   const quotedTable = quoteIdentifier(tableName, 'sqlite');
-  const tableInfo = await runQuery(connection, `PRAGMA table_info(${quotedTable})`);
+  const tableInfo = await runQuery(connection, `PRAGMA table_info(${quotedTable})`, options);
   return tableInfo.rows.map(row => ({
     name: row[1],
     data_type: row[2],
@@ -287,7 +288,7 @@ async function listSqliteColumns(connection, { schema, table }) {
   }));
 }
 
-async function listClickhouseColumns(connection, { schema, table }) {
+async function listClickhouseColumns(connection, { schema, table }, options = {}) {
   const tableName = normalizeIdentifier(table, 'table name');
   const databaseName = connection.database_name || 'default';
   if (schema && normalizeIdentifier(schema, 'schema name') !== databaseName) return null;
@@ -298,7 +299,7 @@ async function listClickhouseColumns(connection, { schema, table }) {
     FROM system.columns
     WHERE database = currentDatabase() AND table = ?
     ORDER BY position
-  `, { values: [tableName] });
+  `, { ...options, values: [tableName] });
   if (!result.rows.length) return null;
   return result.rows.map(row => ({
     name: row[0],
@@ -338,7 +339,7 @@ const connectorRegistry = createConnectorRegistry({
     readOnly: true,
     requiresHostLogin: false,
     run: (connection, sqlText, signal, options) => runSqlite(
-      connection, sqlText, signal, options.values, options.maxRows, options.partialOnSizeLimit
+      connection, sqlText, signal, options.values, options.maxRows, options.partialOnSizeLimit, options.timeoutMs
     ),
     tablesSql: TABLE_LIST_SQL.sqlite,
     schemaSql: SCHEMA_SQL.sqlite,
@@ -379,8 +380,12 @@ async function runQuery(connection, sqlText, options) {
 async function dispatch(connection, sqlText, signal, options = {}) {
   const { type } = connection;
   const connector = getConnector(type);
+  const timeoutMs = Number.isFinite(options.deadline)
+    ? Math.max(1, options.deadline - Date.now())
+    : options.timeoutMs;
   return connector.run(connection, sqlText, signal, {
     ...options,
+    ...(timeoutMs === undefined ? {} : { timeoutMs }),
     maxRows: options.maxRows ?? MAX_RESULT_ROWS,
   });
 }
@@ -569,15 +574,16 @@ function destroyMysqlTransport(connection) {
   else connection.destroy();
 }
 
-async function runSqlite(connection, sqlText, signal, values, maxRows, partialOnSizeLimit = false) {
+async function runSqlite(connection, sqlText, signal, values, maxRows, partialOnSizeLimit = false, timeoutMs = SQLITE_TIMEOUT_MS) {
   if (activeSqliteQueries >= SQLITE_MAX_CONCURRENT) {
     throw new AppError('SQLite query capacity reached; try again later', 503);
   }
+  const timeout = Math.max(1, Math.min(timeoutMs || SQLITE_TIMEOUT_MS, SQLITE_TIMEOUT_MS));
   const input = JSON.stringify({
     filename: connection.database_name,
     sqlText,
     values,
-    timeout: SQLITE_TIMEOUT_MS,
+    timeout,
     maxResultBytes: SQLITE_MAX_RESULT_BYTES,
     maxRows,
     partialOnSizeLimit: Boolean(partialOnSizeLimit),
@@ -591,7 +597,7 @@ async function runSqlite(connection, sqlText, signal, values, maxRows, partialOn
         '--max-old-space-size=64', path.join(__dirname, 'sqliteQueryProcess.js'),
       ], {
         env: {},
-        timeout: SQLITE_TIMEOUT_MS,
+        timeout,
         killSignal: 'SIGKILL',
         encoding: 'buffer',
         maxBuffer: SQLITE_MAX_RESULT_BYTES,
@@ -926,7 +932,10 @@ function buildTablePageQuery(connection, options = {}) {
 
 async function listTablesPage(connection, options = {}) {
   const query = buildTablePageQuery(connection, options);
-  const result = await runQuery(connection, query.sql, query.values.length ? { values: query.values } : {});
+  const result = await runQuery(connection, query.sql, {
+    ...options,
+    ...(query.values.length ? { values: query.values } : {}),
+  });
   return result.rows.map((row) => ({
     schema: row[0],
     name: row[1],
@@ -944,12 +953,13 @@ async function listTables(connection, options) {
   }));
 }
 
-async function listSchema(connection) {
+async function listSchema(connection, options = {}) {
   const connector = getConnector(connection.type);
   const result = await runQuery(connection, connector.schemaSql, {
     maxRows: SCHEMA_MAX_ROWS,
     partialOnSizeLimit: true,
     lane: 'metadata',
+    ...options,
   });
   const tables = new Map();
   for (const row of result.rows) {
@@ -977,6 +987,7 @@ async function listSchema(connection) {
       maxRows: SCHEMA_MAX_ROWS,
       partialOnSizeLimit: true,
       lane: 'metadata',
+      ...options,
     });
     for (const table of tableList) {
       const key = JSON.stringify([table.schema, table.name]);

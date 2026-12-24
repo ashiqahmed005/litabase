@@ -378,6 +378,44 @@ describe('listColumns', () => {
   });
 });
 
+describe('metadata deadlines', () => {
+  it('passes the remaining inspection deadline to each sequential SQLite metadata subprocess', async () => {
+    const childProcess = require('node:child_process');
+    const { EventEmitter } = require('node:events');
+    const { serialize } = require('node:v8');
+    const timeouts = [];
+    const spy = jest.spyOn(childProcess, 'execFile').mockImplementation((file, args, options, callback) => {
+      timeouts.push(options.timeout);
+      const child = new EventEmitter();
+      let input = '';
+      child.stdin = { on() {}, end(chunk) { input = chunk; } };
+      child.kill = jest.fn();
+      setImmediate(() => {
+        const request = JSON.parse(input);
+        const result = request.sqlText.includes('sqlite_master')
+          ? { columns: ['name'], rows: [['orders']], rowCount: 1 }
+          : { columns: ['cid', 'name', 'type', 'notnull', 'dflt_value', 'pk'],
+              rows: [[0, 'id', 'INTEGER', 1, null, 1]], rowCount: 1 };
+        callback(null, serialize({ result }));
+      });
+      return child;
+    });
+    try {
+      const deadline = Date.now() + 5000;
+      const result = await listColumns(
+        { type: 'sqlite', database_name: ':litabase-sample:' },
+        { schema: 'main', table: 'orders' },
+        { deadline }
+      );
+      expect(result).toHaveLength(1);
+      expect(timeouts).toHaveLength(2);
+      expect(timeouts.every(timeout => timeout > 0 && timeout <= 5000)).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
 describe('listSchema', () => {
   beforeEach(() => jest.clearAllMocks());
 
