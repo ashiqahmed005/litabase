@@ -24,16 +24,18 @@ describe('loadingEl()', () => {
 
 describe('emptyStateEl()', () => {
   it('returns a div with class empty-state', () => {
-    expect(emptyStateEl('⊕', 'No items').className).toBe('empty-state');
+    expect(emptyStateEl('dashboard', 'No items').className).toBe('empty-state');
   });
 
-  it('renders the icon text', () => {
-    const el = emptyStateEl('⊕', 'No items');
-    expect(el.querySelector('.empty-icon')?.textContent).toBe('⊕');
+  it('renders a decorative SVG icon by name', () => {
+    const el = emptyStateEl('dashboard', 'No items');
+    const iconWrap = el.querySelector('.empty-icon');
+    expect(iconWrap?.getAttribute('aria-hidden')).toBe('true');
+    expect(iconWrap?.querySelector('svg')?.getAttribute('data-icon')).toBe('dashboard');
   });
 
   it('renders the message after the status region is mounted', async () => {
-    const el = emptyStateEl('⊕', 'Nothing here yet');
+    const el = emptyStateEl('dashboard', 'Nothing here yet');
     document.body.appendChild(el);
     await Promise.resolve();
     expect(el.querySelector('p')?.textContent).toBe('Nothing here yet');

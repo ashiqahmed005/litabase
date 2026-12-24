@@ -729,12 +729,22 @@ function _displayResults(result) {
   } else {
     tableWrap.classList.add('hidden');
     chartWrap.classList.remove('hidden');
-    Charts.renderChart(
+    chartWrap.querySelectorAll('.chart-data-alternative').forEach(el => el.remove());
+    const xCol = document.getElementById('chart-x-col').value || result.columns[0];
+    const yCol = document.getElementById('chart-y-col').value || result.columns[1];
+    Promise.resolve(Charts.renderChart(
       document.getElementById('results-chart'), chartType, result.columns, result.rows,
-      document.getElementById('chart-x-col').value || result.columns[0],
-      document.getElementById('chart-y-col').value || result.columns[1],
-      { onClick: _openDrilldown },
-    );
+      xCol, yCol, { onClick: _openDrilldown },
+    )).catch(err => {
+      if (document.getElementById('results-section')?.classList.contains('hidden')
+        || chartWrap.classList.contains('hidden')) return;
+      Toast.error(err?.message || 'Unable to render chart');
+    });
+    if (typeof Charts.chartDataAlternative === 'function') {
+      chartWrap.appendChild(Charts.chartDataAlternative(result.columns, result.rows, {
+        summary: 'View chart data', columns: [xCol, yCol],
+      }));
+    }
   }
 }
 

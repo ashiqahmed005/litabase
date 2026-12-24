@@ -1,4 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const chartMocks = vi.hoisted(() => ({
+  renderWidgetChart: vi.fn(),
+  renderTable: vi.fn(container => { container.textContent = 'fallback table'; }),
+  chartDataAlternative: vi.fn(() => document.createElement('details')),
+}));
+
+vi.mock('../../js/charts/charts.js', () => ({ Charts: chartMocks }));
+
 import { startEmbeddedDashboard } from '../../js/embed.js';
 
 const grantId = '11111111-1111-4111-8111-111111111111';
@@ -10,6 +19,8 @@ function response(body, ok = true) {
 
 beforeEach(() => {
   document.body.innerHTML = '<div id="embed-root" aria-busy="true"></div>';
+  chartMocks.renderWidgetChart.mockReset();
+  chartMocks.renderTable.mockClear();
 });
 
 describe('embedded dashboard cards', () => {
@@ -46,6 +57,32 @@ describe('embedded dashboard cards', () => {
     expect(metric.querySelector('.metric-value')?.textContent).toBe('0%');
     expect(metric.querySelector('.metric-context')?.textContent).toContain('Sales');
     expect(document.getElementById('embed-root').getAttribute('aria-busy')).toBe('false');
+  });
+
+  it('falls back to a table when embedded chart rendering fails', async () => {
+    chartMocks.renderWidgetChart.mockRejectedValueOnce(new Error('Chart module failed'));
+    const dashboard = {
+      name: 'Charts', widgets: [{
+        id: 'chart-1', title: 'Revenue', chart_type: 'bar',
+        chart_config: { x_column: 'region', y_column: 'revenue', x_label: 'Region', y_label: 'Revenue' },
+      }],
+    };
+    const result = { columns: ['region', 'revenue'], rows: [['Web', 12]], truncated: true };
+    const fetchImpl = vi.fn(url => url.endsWith('/widgets/chart-1/run')
+      ? response(result) : response(dashboard));
+
+    await startEmbeddedDashboard({
+      documentRef: document,
+      locationRef: { hash: '#secret', pathname: `/embed/${grantId}/${dashboardId}`, search: '' },
+      historyRef: { replaceState: vi.fn() },
+      fetchImpl,
+    });
+
+    await vi.waitFor(() => expect(document.querySelector('.embed-widget-content').textContent)
+      .toContain('fallback table'));
+    const content = document.querySelector('.embed-widget-content');
+    expect(content.textContent).toContain('The source limited this result');
+    expect(content.querySelector('canvas')).toBeNull();
   });
 
   it('rejects invalid embed links before making a request', async () => {

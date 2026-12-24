@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   modalConfirm: vi.fn(),
   refreshProjects: vi.fn(),
   renderWidgetChart: vi.fn(),
+  unregisterWidgetChart: vi.fn(),
   renderTable: vi.fn(),
   destroyChart: vi.fn(),
 }));
@@ -43,6 +44,7 @@ vi.mock('../../js/ui/modal.js', () => ({
 vi.mock('../../js/charts/charts.js', () => ({
   Charts: {
     renderWidgetChart: mocks.renderWidgetChart,
+    unregisterWidgetChart: mocks.unregisterWidgetChart,
     renderTable: mocks.renderTable,
   },
 }));
@@ -572,8 +574,21 @@ describe('TableDashboardFeature', () => {
 
     setSelect(field(breakdown, 'category'), 'category');
     expect(mocks.destroyChart).toHaveBeenCalledTimes(1);
+    expect(mocks.unregisterWidgetChart).toHaveBeenCalledWith(chartCall[1]);
     expect(breakdown.querySelector('.tdraft-card-preview').textContent)
       .toContain('Preview is out of date.');
+  });
+
+  it('falls back to tabular preview data when async chart rendering fails', async () => {
+    await openDraft();
+    const breakdown = cardByTitle('By region');
+    mocks.renderWidgetChart.mockRejectedValueOnce(new Error('Chart module failed'));
+
+    breakdown.querySelector('.tdraft-preview-btn').click();
+
+    await vi.waitFor(() => expect(breakdown.querySelector('.tdraft-card-preview').textContent)
+      .toContain('Chart preview is unavailable; showing the preview data.'));
+    expect(breakdown.querySelector('.tdraft-card-preview').textContent).toContain('table preview');
   });
 
   it('shows preview failures with retry and client-side missing-field explanations', async () => {

@@ -4,7 +4,7 @@
 
 // Fills a <select> without innerHTML. valueFn/labelFn extract from each item.
 export function populateSelect(selectEl, items, valueFn, labelFn) {
-  selectEl.innerHTML = '';
+  selectEl.replaceChildren();
   items.forEach(item => {
     const opt       = document.createElement('option');
     opt.value       = valueFn(item);

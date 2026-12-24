@@ -25,7 +25,7 @@ export class ModelList extends Component {
       ));
     }
     if (!items?.length) {
-      if (!loadError) ul.appendChild(emptyStateEl('▤', 'No data models yet. Save one from the SQL Editor.'));
+      if (!loadError) ul.appendChild(emptyStateEl('model', 'No data models yet. Save one from the SQL Editor.'));
       return ul;
     }
 

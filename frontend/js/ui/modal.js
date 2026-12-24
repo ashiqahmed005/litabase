@@ -7,8 +7,7 @@ export const Modal = {
     if (dialog.open) dialog.close();
     document.getElementById('modal-title').textContent = title;
     const body = document.getElementById('modal-body');
-    body.innerHTML = '';
-    body.appendChild(contentEl);
+    body.replaceChildren(contentEl);
     // Auto-wire any cancel/dismiss button so templates need no inline handlers.
     body.querySelectorAll('[data-dismiss="modal"]').forEach(btn => {
       btn.addEventListener('click', Modal.close);

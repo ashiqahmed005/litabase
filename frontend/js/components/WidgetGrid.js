@@ -11,7 +11,9 @@
 import Sortable from 'sortablejs';
 import { Component } from '../framework/component.js';
 import { emptyStateEl } from '../ui/states.js';
+import { icon } from '../ui/icons.js';
 import { h } from '../core/dom.js';
+import { Charts } from '../charts/charts.js';
 
 const SIZE_TO_COLS = { sm: 4, md: 6, lg: 12 };
 const MIN_COLS = 3;
@@ -109,7 +111,7 @@ export class WidgetGrid extends Component {
           this._root?.querySelectorAll('.widget-menu.open').forEach(m => m.classList.remove('open'));
           menuWrap.classList.toggle('open', !isOpen);
         },
-      }, '⋯'),
+      }, icon('more', { size: 16 })),
       h('div', { class: 'widget-menu-pop', role: 'menu' },
         h('div', { class: 'widget-menu-size' }, h('span', {}, 'Size'), sizeSelect),
         !isText && this.props.onRefresh ? item('Refresh', () => this.props.onRefresh(w.id)) : null,
@@ -202,7 +204,7 @@ export class WidgetGrid extends Component {
     if (density) grid.dataset.density = density;
 
     if (!widgets.length) {
-      const empty = emptyStateEl('⊕', 'No widgets yet. Add a widget to get started.');
+      const empty = emptyStateEl('connection', 'No widgets yet. Add a widget to get started.');
       empty.style.gridColumn = '1 / -1';
       grid.appendChild(empty);
       return grid;
@@ -250,8 +252,7 @@ export class WidgetGrid extends Component {
 
   // Remove a single widget card from the DOM (optimistic delete — no full re-render).
   removeWidget(widgetId) {
-    this._charts.get(widgetId)?.instance?.destroy();
-    this._charts.delete(widgetId);
+    this._destroyChart(widgetId);
     this._root?.querySelector(`.widget-card[data-widget-id="${widgetId}"]`)?.remove();
     if (!this._root?.querySelector('.widget-card')) {
       // Last widget removed — show empty state.
@@ -262,8 +263,7 @@ export class WidgetGrid extends Component {
   refreshWidget(widgetId) {
     const widget = this.props.widgets$.get().find(w => w.id === widgetId);
     if (!widget) return;
-    this._charts.get(widgetId)?.instance?.destroy();
-    this._charts.delete(widgetId);
+    this._destroyChart(widgetId);
     const content = this._root?.querySelector(`#widget-content-${widgetId}`);
     const meta = this._root?.querySelector(`#widget-meta-${widgetId}`);
     const stat = this._root?.querySelector(`#widget-stat-${widgetId}`);
@@ -289,8 +289,16 @@ export class WidgetGrid extends Component {
     });
   }
 
+  _destroyChart(widgetId) {
+    const ref = this._charts.get(widgetId);
+    if (!ref) return;
+    ref._renderToken = (ref._renderToken || 0) + 1;
+    Charts.unregisterWidgetChart(ref);
+    ref.instance?.destroy();
+    this._charts.delete(widgetId);
+  }
+
   _destroyCharts() {
-    this._charts.forEach(ref => ref.instance?.destroy());
-    this._charts.clear();
+    for (const widgetId of [...this._charts.keys()]) this._destroyChart(widgetId);
   }
 }

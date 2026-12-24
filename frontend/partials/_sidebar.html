@@ -1,65 +1,59 @@
 <aside id="sidebar" class="sidebar" aria-label="Main navigation" inert>
   <button type="button" id="sidebar-close" class="sidebar-close" aria-label="Close navigation">
-    <span aria-hidden="true">×</span>
-    <span class="sr-only">Close navigation</span>
+    <span data-icon="close" aria-hidden="true"></span>
   </button>
   <nav>
-    <div id="project-context" class="sidebar-project hidden">
-      <label for="project-switcher" class="sidebar-project-label">Project</label>
-      <select id="project-switcher" class="select select-sm sidebar-project-select" aria-label="Active project"></select>
-      <button type="button" id="new-project-btn" class="btn btn-secondary btn-sm sidebar-project-new hidden">+ New project</button>
-    </div>
     <ul class="sidebar-nav" role="list">
       <li>
         <button type="button" class="nav-item active" data-page="dashboards" aria-current="page">
-          <span class="nav-icon" aria-hidden="true">⊞</span>
+          <span class="nav-icon" data-icon="dashboard" aria-hidden="true"></span>
           <span class="nav-label">Dashboards</span>
         </button>
       </li>
       <li>
         <button type="button" class="nav-item" data-page="editor">
-          <span class="nav-icon" aria-hidden="true">≡</span>
+          <span class="nav-icon" data-icon="editor" aria-hidden="true"></span>
           <span class="nav-label">SQL Editor</span>
         </button>
       </li>
       <li>
         <button type="button" class="nav-item" data-page="builder">
-          <span class="nav-icon" aria-hidden="true">▦</span>
+          <span class="nav-icon" data-icon="builder" aria-hidden="true"></span>
           <span class="nav-label">Query Builder</span>
         </button>
       </li>
       <li>
         <button type="button" class="nav-item" data-page="queries">
-          <span class="nav-icon" aria-hidden="true">⊙</span>
+          <span class="nav-icon" data-icon="query" aria-hidden="true"></span>
           <span class="nav-label">Saved Queries</span>
         </button>
       </li>
       <li>
         <button type="button" class="nav-item" data-page="models">
-          <span class="nav-icon" aria-hidden="true">▤</span>
+          <span class="nav-icon" data-icon="model" aria-hidden="true"></span>
           <span class="nav-label">Data Models</span>
         </button>
       </li>
       <li>
         <button type="button" class="nav-item" data-page="connections">
-          <span class="nav-icon" aria-hidden="true">⊕</span>
+          <span class="nav-icon" data-icon="connection" aria-hidden="true"></span>
           <span class="nav-label">Connections</span>
         </button>
       </li>
       <li>
         <button type="button" class="nav-item" data-page="schedules">
-          <span class="nav-icon" aria-hidden="true">◷</span>
+          <span class="nav-icon" data-icon="schedule" aria-hidden="true"></span>
           <span class="nav-label">Schedules</span>
         </button>
       </li>
       <li>
         <button type="button" class="nav-item" data-page="alerts">
-          <span class="nav-icon" aria-hidden="true">⚑</span>
+          <span class="nav-icon" data-icon="alert" aria-hidden="true"></span>
           <span class="nav-label">Threshold Alerts</span>
         </button>
       </li>
       <li><button type="button" class="nav-item hidden" data-page="admin">
-        <span class="nav-icon" aria-hidden="true">⚙</span>
+        <span class="nav-icon" data-icon="settings" aria-hidden="true"></span>
         <span class="nav-label">Administration</span>
       </button></li>
     </ul>

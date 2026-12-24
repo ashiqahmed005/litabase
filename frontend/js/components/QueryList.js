@@ -16,7 +16,7 @@ export class QueryList extends Component {
     const ul = h('ul', { class: 'list', role: 'list' });
 
     if (items === null) { ul.appendChild(loadingEl()); return ul; }
-    if (!items.length)  { ul.appendChild(emptyStateEl('⊙', 'No saved queries yet.')); return ul; }
+    if (!items.length)  { ul.appendChild(emptyStateEl('query', 'No saved queries yet.')); return ul; }
 
     items.forEach(q => {
       ul.appendChild(

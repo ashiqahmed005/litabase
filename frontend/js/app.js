@@ -3,6 +3,8 @@
 // If logic is tempting to add here, it belongs in a feature instead.
 import { initSetup } from './features/setup.js';
 import { Modal } from './ui/modal.js';
+import { Theme } from './ui/theme.js';
+import { hydrateIcons } from './ui/icons.js';
 import { Router } from './core/router.js';
 import { AdminFeature } from './features/admin.js';
 import { AuthFeature } from './features/auth.js';
@@ -23,7 +25,9 @@ import { WidgetsFeature } from './features/widgets.js';
 document.addEventListener('DOMContentLoaded', () => {
 
   // Infrastructure
+  hydrateIcons(document);
   Modal.init();
+  Theme.init();
   Router.init(); // wire browser back/forward buttons
 
   // Each feature registers its own DOM events and Router.onEnter hooks.

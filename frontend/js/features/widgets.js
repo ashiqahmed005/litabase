@@ -325,20 +325,38 @@ async function _loadWidgetData(widget, chartsMap) {
       const canvas   = document.createElement('canvas');
       const chartRef = { instance: null };
       chartsMap.set(widget.id, chartRef);
-      container.replaceChildren(canvas);
       const cfg = widget.chart_config || {};
+      const xCol = cfg.x_column || result.columns[0];
       const yCol = cfg.y_column || result.columns[1];
-      Charts.renderWidgetChart(
-        canvas, chartRef, widget.chart_type, result.columns, result.rows,
-        cfg.x_column || result.columns[0],
-        yCol,
-        {
-          xLabel: cfg.x_label || cfg.x_column || result.columns[0],
-          yLabel: cfg.y_label || cfg.y_column || yCol,
-          numberFormat: cfg.number_format === 'compact' ? 'compact' : 'number',
-          ...(Store.getUser()?.role === 'viewer' ? {} : { onClick: (point) => _openWidgetDrilldown(widget, point, dashboardFilters) }),
-        },
-      );
+      container.replaceChildren(h('div', { class: 'chart-canvas-host' }, canvas));
+      try {
+        await Charts.renderWidgetChart(
+          canvas, chartRef, widget.chart_type, result.columns, result.rows,
+          xCol, yCol,
+          {
+            xLabel: cfg.x_label || xCol,
+            yLabel: cfg.y_label || yCol,
+            numberFormat: cfg.number_format === 'compact' ? 'compact' : 'number',
+            ...(Store.getUser()?.role === 'viewer' ? {} : { onClick: (point) => _openWidgetDrilldown(widget, point, dashboardFilters) }),
+          },
+        );
+        if (stale()) return;
+        if (typeof Charts.chartDataAlternative === 'function') {
+          container.appendChild(Charts.chartDataAlternative(result.columns, result.rows, {
+            summary: `View chart data for ${widget.title || 'this widget'}`,
+            columns: [xCol, yCol],
+          }));
+        }
+      } catch {
+        if (stale()) return;
+        container.className = 'widget-content widget-table-wrap';
+        const fallbackHost = h('div', { class: 'widget-chart-fallback' },
+          h('p', { class: 'form-hint' }, 'Chart unavailable; showing the data as a table.'),
+          h('div', { class: 'widget-chart-fallback-table' }),
+        );
+        Charts.renderTable(fallbackHost.lastChild, result.columns, result.rows);
+        container.replaceChildren(fallbackHost);
+      }
     }
     applyHeight();
     _fillFooter(widget, result);

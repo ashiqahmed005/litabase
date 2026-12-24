@@ -33,9 +33,9 @@ export class DashboardGrid extends Component {
     if (items === null) { grid.appendChild(loadingEl()); return grid; }
     if (!items.length) {
       if (this.props.unavailable) {
-        grid.appendChild(emptyStateEl('⊞', 'This project is unavailable. Choose another project or existing dashboards.'));
+        grid.appendChild(emptyStateEl('dashboard', 'This project is unavailable. Choose another project or existing dashboards.'));
       } else {
-        grid.appendChild(emptyStateEl('⊞', this.props.emptyMessage || 'No dashboards yet. Create your first!'));
+        grid.appendChild(emptyStateEl('dashboard', this.props.emptyMessage || 'No dashboards yet. Create your first!'));
       }
       return grid;
     }
