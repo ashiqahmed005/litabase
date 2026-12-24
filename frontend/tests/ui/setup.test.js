@@ -316,3 +316,65 @@ it('discards a delayed setup response before opening a wizard after route naviga
   expect(get).toHaveBeenCalledTimes(1);
   expect(openModal).not.toHaveBeenCalled();
 });
+
+it('resumes a stale project back into source setup and retries after invalid credentials', async () => {
+  document.body.innerHTML = '<button id="setup-btn"></button><div id="body"></div>';
+  const content = document.getElementById('body');
+  Store.setUser({ id: 'admin-1', role: 'admin' });
+  vi.spyOn(Modal, 'open').mockImplementation((title, form) => content.replaceChildren(form));
+  const close = vi.spyOn(Modal, 'close').mockImplementation(() => {});
+  const navigate = vi.spyOn(Router, 'navigate').mockImplementation(() => {});
+  vi.spyOn(Http, 'get').mockResolvedValue({ project: 'Acme', project_id: 'p1' });
+  let attempts = 0;
+  const post = vi.spyOn(Http, 'post').mockImplementation(async path => {
+    if (path !== '/setup/source') throw new Error(`unexpected ${path}`);
+    attempts += 1;
+    if (attempts === 1) {
+      throw new Error('Connection failed. Check the host, TLS, credentials and read-only permissions.');
+    }
+    return { connection_id: 'c1' };
+  });
+  const ensure = vi.spyOn(ProjectFeature, 'ensureProject').mockResolvedValue({ id: 'p1', name: 'Acme' });
+  const activate = vi.spyOn(ProjectFeature, 'activateProject').mockResolvedValue({ id: 'p1', name: 'Acme' });
+
+  initSetup();
+  document.getElementById('setup-btn').click();
+  await vi.waitFor(() => expect(content.querySelector('[aria-label="Source name"]')).not.toBeNull());
+  expect(content.textContent).toContain('Project: Acme');
+  expect(ensure).toHaveBeenCalledWith('p1');
+  content.querySelector('[aria-label="Host"]').value = 'db.internal';
+  content.querySelector('[aria-label="Read-only user"]').value = 'reader';
+  content.querySelector('[aria-label="Password"]').value = 'wrong';
+  content.querySelector('[aria-label="Authorize SQL"]').checked = true;
+  content.querySelector('[type=submit]').click();
+
+  await vi.waitFor(() => expect(content.querySelector('[role=alert]').textContent)
+    .toContain('Connection failed'));
+  expect(navigate).not.toHaveBeenCalled();
+  expect(post).toHaveBeenCalledTimes(1);
+
+  const password = content.querySelector('[aria-label="Password"]');
+  expect(password.value).toBe('wrong');
+  password.value = 'right';
+  content.querySelector('[type=submit]').click();
+  await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith('tables', {
+    query: { project: 'p1', connection: 'c1' },
+  }));
+  expect(post).toHaveBeenCalledTimes(2);
+  expect(activate).toHaveBeenCalledWith('p1', { navigate: false });
+  expect(close).toHaveBeenCalled();
+});
+
+it('opens the setup wizard when legacy saved progress was cleared', async () => {
+  document.body.innerHTML = '<button id="setup-btn"></button><div id="body"></div>';
+  const content = document.getElementById('body');
+  Store.setUser({ id: 'admin-1', role: 'admin' });
+  vi.spyOn(Modal, 'open').mockImplementation((title, form) => content.replaceChildren(form));
+  vi.spyOn(Http, 'get').mockResolvedValue({ fresh: false });
+
+  initSetup();
+  document.getElementById('setup-btn').click();
+
+  await vi.waitFor(() => expect(content.querySelector('#new-project-start')).not.toBeNull());
+  expect(content.querySelector('input[aria-label="Project name"]').value).toBe('My first project');
+});

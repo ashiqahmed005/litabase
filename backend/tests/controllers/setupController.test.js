@@ -26,7 +26,7 @@ it('offers the first-run prompt only for an empty installation', async () => {
   db.query.mockResolvedValueOnce(result()).mockResolvedValueOnce(result({fresh:true}));
   await setup.status({user},res);
   expect(res.json).toHaveBeenCalledWith({fresh:true});
-  db.query.mockResolvedValueOnce(result(step));
+  db.query.mockResolvedValueOnce(result(step)).mockResolvedValueOnce(result({ok:1}));
   await setup.status({user},res);
   expect(res.json).toHaveBeenLastCalledWith(step);
 });
@@ -38,10 +38,14 @@ it('tests before persistence and never returns a password', async () => {
   expect(res.json).toHaveBeenCalledWith(step);
   expect(db.query.mock.calls[1][1]).not.toContain('private');
   expect(db.query.mock.calls[2][0]).toContain('connection_grants');
+  const deadline = runner.listTables.mock.calls[0][1].deadline;
+  expect(deadline).toBeLessThanOrEqual(Date.now() + 15000);
+  expect(deadline).toBeGreaterThan(Date.now() + 14000);
 });
 
 it('rejects a second tab that submitted a different source', async () => {
-  db.query.mockResolvedValueOnce(result(step)).mockResolvedValueOnce(result({type:'postgres',name:'Shop',database_name:'shop',ssl_enabled:false}));
+  db.query.mockResolvedValueOnce(result(step)).mockResolvedValueOnce(result({ok:1}))
+    .mockResolvedValueOnce(result({type:'postgres',name:'Shop',database_name:'shop',ssl_enabled:false}));
   await expect(setup.connect({user,body:{...body,source:{...source,password:'different'}}},res))
     .rejects.toMatchObject({statusCode:409});
 });
@@ -49,7 +53,8 @@ it('rejects a second tab that submitted a different source', async () => {
 it('resumes the saved source when the identical request omits false ssl_enabled', async () => {
   const saved = {type:'postgres',name:'Shop',database_name:'shop',username:undefined,
     host:undefined,port:undefined,ssl_enabled:false,password_encrypted:null};
-  db.query.mockResolvedValueOnce(result(step)).mockResolvedValueOnce(result(saved));
+  db.query.mockResolvedValueOnce(result(step)).mockResolvedValueOnce(result({ok:1}))
+    .mockResolvedValueOnce(result(saved));
   await setup.connect({user,body:{...body,source:{...source,password:''}}},res);
   expect(res.json).toHaveBeenCalledWith(step);
   expect(admin.change).toHaveBeenCalledTimes(1);
@@ -60,6 +65,13 @@ it('handles missing databases, login failures and empty schemas before granting 
   runner.listTables.mockRejectedValueOnce(new Error('private')).mockResolvedValueOnce([]);
   await expect(setup.connect({user,body},res)).rejects.toThrow('Connection failed');
   await expect(setup.connect({user,body},res)).rejects.toThrow('No visible tables');
+  expect(admin.change).not.toHaveBeenCalled();
+});
+
+it('reports a slow inspection as a timeout instead of a credentials failure', async () => {
+  runner.listTables.mockRejectedValueOnce(Object.assign(new Error('Query timed out'), { statusCode: 504 }));
+  await expect(setup.connect({user,body},res))
+    .rejects.toMatchObject({ statusCode: 400, message: expect.stringContaining('took longer than 15 seconds') });
   expect(admin.change).not.toHaveBeenCalled();
 });
 
@@ -109,7 +121,11 @@ it.each([
 
   await setup.finish({ user, body: { ...finish, schema, table } }, res);
 
-  expect(runner.listColumns).toHaveBeenCalledWith(connection, { schema, table });
+  expect(runner.listColumns).toHaveBeenCalledWith(connection, { schema, table }, { deadline: expect.any(Number) });
+  const deadline = runner.listColumns.mock.calls[0][2].deadline;
+  expect(runner.listTables).toHaveBeenCalledWith(connection, { deadline });
+  expect(deadline).toBeLessThanOrEqual(Date.now() + 15000);
+  expect(deadline).toBeGreaterThan(Date.now() + 14000);
   expect(runner.runQuery).toHaveBeenCalledWith(connection, sql);
   expect(res.json).toHaveBeenCalledWith(current);
   expect(db.query.mock.calls.some(([statement]) => /^\s*(INSERT|UPDATE)/.test(statement))).toBe(false);
@@ -201,7 +217,7 @@ it('starts a separate source setup for a second project instead of conflicting w
 it('reads setup progress independently for the requested project', async () => {
   const projectId = '123e4567-e89b-42d3-a456-426614174002';
   const saved = { ...step, project: 'Second', project_id: projectId, connection_id: 'c2' };
-  db.query.mockResolvedValueOnce(result(saved));
+  db.query.mockResolvedValueOnce(result(saved)).mockResolvedValueOnce(result({ ok: 1 }));
 
   await setup.status({ user, query: { project_id: projectId } }, res);
 
@@ -286,4 +302,88 @@ it('labels project sample data distinctly and refuses a revoked project source g
     .mockResolvedValueOnce(result());
   await expect(setup.finish({ user, body: finish }, res)).rejects.toMatchObject({ statusCode: 403 });
   expect(db.query.mock.calls.some(([sql]) => /^\s*INSERT/m.test(sql))).toBe(false);
+});
+
+
+it('clears stale project setup progress when source access is revoked', async () => {
+  const projectId = '123e4567-e89b-42d3-a456-426614174001';
+  const current = { ...step, project_id: projectId, dashboard_id: 'd' };
+  db.query
+    .mockResolvedValueOnce(result(current))
+    .mockResolvedValueOnce(result())
+    .mockResolvedValueOnce(result());
+
+  await setup.status({ user, query: { project_id: projectId } }, res);
+
+  expect(res.json).toHaveBeenCalledWith({ project: 'Shop', project_id: projectId });
+  const deleted = db.query.mock.calls.find(([sql]) => sql.includes('DELETE FROM setup_progress'));
+  expect(deleted[1]).toEqual(['owner', projectId, 'c', 'd']);
+  expect(deleted[0]).not.toContain('project_id IS NULL');
+});
+
+it('resets legacy progress when its source grant is gone', async () => {
+  db.query
+    .mockResolvedValueOnce(result(step))
+    .mockResolvedValueOnce(result())
+    .mockResolvedValueOnce(result())
+    .mockResolvedValueOnce(result({ fresh: false }));
+
+  await setup.status({ user }, res);
+
+  expect(res.json).toHaveBeenCalledWith({ fresh: false });
+  const deleted = db.query.mock.calls.find(([sql]) => sql.includes('DELETE FROM setup_progress'));
+  expect(deleted[0]).toContain('project_id IS NULL');
+  expect(deleted[1]).toEqual(['owner', 'c']);
+});
+
+it('drops a stale dashboard reference while preserving a usable source', async () => {
+  const projectId = '123e4567-e89b-42d3-a456-426614174001';
+  const current = { ...step, project_id: projectId, dashboard_id: 'd' };
+  db.query
+    .mockResolvedValueOnce(result(current))
+    .mockResolvedValueOnce(result({ ok: 1 }))
+    .mockResolvedValueOnce(result())
+    .mockResolvedValueOnce(result());
+
+  await setup.status({ user, query: { project_id: projectId } }, res);
+
+  expect(res.json).toHaveBeenCalledWith({ ...current, dashboard_id: null });
+  const updated = db.query.mock.calls.find(([sql]) => sql.includes('UPDATE setup_progress'));
+  expect(updated[0]).toContain('dashboard_id=NULL');
+  expect(updated[1]).toEqual(['owner', projectId, 'c', 'd']);
+});
+
+it('resets stale progress in connect and saves a replacement source', async () => {
+  const replacement = { ...step, connection_id: 'new' };
+  db.query
+    .mockResolvedValueOnce(result(step))
+    .mockResolvedValueOnce(result())
+    .mockResolvedValueOnce(result())
+    .mockResolvedValueOnce(result({ id: 'new' }))
+    .mockResolvedValueOnce(result())
+    .mockResolvedValueOnce(result())
+    .mockResolvedValueOnce(result(replacement));
+
+  await setup.connect({ user, body }, res);
+
+  expect(res.json).toHaveBeenCalledWith(replacement);
+  expect(db.query.mock.calls.some(([sql]) => sql.includes('DELETE FROM setup_progress'))).toBe(true);
+  expect(db.query.mock.calls.some(([sql]) => sql.includes('SELECT * FROM connections'))).toBe(false);
+});
+
+it('clears a stale dashboard while resuming the identical source', async () => {
+  const current = { ...step, dashboard_id: 'd' };
+  const saved = { type: 'postgres', name: 'Shop', database_name: 'shop', ssl_enabled: false,
+    password_encrypted: null };
+  db.query
+    .mockResolvedValueOnce(result(current))
+    .mockResolvedValueOnce(result({ ok: 1 }))
+    .mockResolvedValueOnce(result())
+    .mockResolvedValueOnce(result())
+    .mockResolvedValueOnce(result(saved));
+
+  await setup.connect({ user, body: { ...body, source: { ...source, password: '' } } }, res);
+
+  expect(res.json).toHaveBeenCalledWith({ ...current, dashboard_id: null });
+  expect(db.query.mock.calls.some(([sql]) => sql.includes('UPDATE setup_progress'))).toBe(true);
 });

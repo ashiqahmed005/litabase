@@ -176,3 +176,21 @@ it('bounds cancellation when both the query and control connection stop respondi
     jest.useRealTimers();
   }
 });
+
+it('enforces an absolute deadline across sequential database work', async () => {
+  jest.useFakeTimers();
+  try {
+    const deadline = Date.now() + 100;
+    const pending = execute(signal => new Promise(resolve => {
+      signal.addEventListener('abort', () => resolve('late result'), { once: true });
+    }), { deadline });
+    const outcome = expect(pending).rejects.toMatchObject({ statusCode: 504 });
+    await jest.advanceTimersByTimeAsync(100);
+    await outcome;
+    expect(jest.getTimerCount()).toBe(0);
+    await expect(execute(() => 'never', { deadline: Date.now() - 1 }))
+      .rejects.toMatchObject({ statusCode: 504 });
+  } finally {
+    jest.useRealTimers();
+  }
+});

@@ -6,6 +6,9 @@ const { filterTables, filterColumns } = require('../services/tableVisibility');
 const projectRepo = require('../repositories/projectRepository');
 const { ValidationError, ForbiddenError, ConflictError, NotFoundError } = require('../errors/AppError');
 
+const TABLE_INSPECTION_TIMEOUT_MS = 15000;
+const inspection = () => ({ deadline: Date.now() + TABLE_INSPECTION_TIMEOUT_MS });
+
 async function progress(id, projectId = null, client = db) {
   const params = [id];
   const scope = projectId ? 'project_id=$2' : 'project_id IS NULL';
@@ -32,16 +35,105 @@ async function progressByConnection(id, connectionId, client = db) {
   return rows[0] || {};
 }
 
+async function connectionAccessible(current, userId, client = db) {
+  if (!current.connection_id) return false;
+  if (current.project_id) {
+    const { rows } = await client.query(
+      `SELECT 1 FROM connections c WHERE c.id=$1 AND ${projectRepo.sourceAccessSql('$2', 'c.id', '$3')}`,
+      [current.connection_id, current.project_id, userId]);
+    return rows.length > 0;
+  }
+  const { rows } = await client.query(
+    `SELECT 1 FROM connections c
+     JOIN connection_grants g ON g.connection_id=c.id AND g.user_id=$1
+     WHERE c.id=$2`, [userId, current.connection_id]);
+  return rows.length > 0;
+}
+
+async function dashboardAccessible(current, userId, client = db) {
+  const { rows } = await client.query(
+    `SELECT 1 FROM dashboards d
+     WHERE d.id=$1 AND d.created_by=$2 AND d.project_id IS NOT DISTINCT FROM $3`,
+    [current.dashboard_id, userId, current.project_id ?? null]);
+  return rows.length > 0;
+}
+
+function progressScope(current) {
+  const params = [];
+  const where = [];
+  if (current.project_id) {
+    params.push(current.project_id);
+    where.push(`project_id=$${params.length}`);
+  } else {
+    where.push('project_id IS NULL');
+  }
+  return { params, where };
+}
+
+async function resetProgress(userId, current, client = db) {
+  const scope = progressScope(current);
+  const params = [userId, ...scope.params];
+  const where = ['user_id=$1', ...scope.where];
+  if (current.connection_id) {
+    params.push(current.connection_id);
+    where.push(`connection_id=$${params.length}`);
+  } else {
+    where.push('connection_id IS NULL');
+  }
+  if (current.dashboard_id) {
+    params.push(current.dashboard_id);
+    where.push(`dashboard_id=$${params.length}`);
+  } else {
+    where.push('dashboard_id IS NULL');
+  }
+  await client.query(`DELETE FROM setup_progress WHERE ${where.join(' AND ')}`, params);
+}
+
+async function clearDashboard(userId, current, client = db) {
+  const scope = progressScope(current);
+  const params = [userId, ...scope.params];
+  const where = ['user_id=$1', ...scope.where];
+  if (current.connection_id) {
+    params.push(current.connection_id);
+    where.push(`connection_id=$${params.length}`);
+  } else {
+    where.push('connection_id IS NULL');
+  }
+  params.push(current.dashboard_id);
+  where.push(`dashboard_id=$${params.length}`);
+  await client.query(
+    `UPDATE setup_progress SET dashboard_id=NULL, updated_at=now() WHERE ${where.join(' AND ')}`,
+    params);
+}
+
+async function freshStatus(client = db) {
+  const { rows } = await client.query('SELECT NOT EXISTS (SELECT 1 FROM connections) AS fresh');
+  return { fresh: rows[0].fresh };
+}
+
+// Reads prune stale saved progress so resume never points at revoked sources or deleted dashboards.
+async function validatedStatus(current, userId, projectId, client = db) {
+  if (!current.project && !current.project_id && !current.connection_id && !current.dashboard_id) {
+    return projectId ? current : { ...current, ...(await freshStatus(client)) };
+  }
+  if (!current.connection_id || !(await connectionAccessible(current, userId, client))) {
+    await resetProgress(userId, current, client);
+    if (current.project_id) return { project: current.project, project_id: current.project_id };
+    return freshStatus(client);
+  }
+  if (current.dashboard_id && !(await dashboardAccessible(current, userId, client))) {
+    await clearDashboard(userId, current, client);
+    return { ...current, dashboard_id: null };
+  }
+  return current;
+}
+
 async function status(req, res) {
   const projectId = req.query?.project_id || null;
   const current = projectId
     ? await progress(req.user.id, projectId)
     : await latestProgress(req.user.id);
-  if (!current.project && !projectId) {
-    const { rows } = await db.query('SELECT NOT EXISTS (SELECT 1 FROM connections) AS fresh');
-    current.fresh = rows[0].fresh;
-  }
-  res.json(current);
+  res.json(await validatedStatus(current, req.user.id, projectId));
 }
 
 async function connect(req, res) {
@@ -56,13 +148,28 @@ async function connect(req, res) {
   }
   let tables;
   try {
-    tables = await listTables(candidate);
-  } catch {
+    tables = await listTables(candidate, inspection());
+  } catch (error) {
+    if (error?.statusCode === 504) {
+      throw new ValidationError('Table inspection took longer than 15 seconds. Try a smaller database or check the connection.');
+    }
     throw new ValidationError('Connection failed. Check the host, TLS, credentials and read-only permissions.');
   }
   if (!tables.length) throw new ValidationError('No visible tables. Grant the reader access to a table and retry.');
   const saved = await admin.change(req.user, 'setup-source', project, candidate.type, async client => {
-    const current = await progress(req.user.id, projectId, client);
+    let current = await progress(req.user.id, projectId, client);
+    if (current.connection_id && !(await connectionAccessible(current, req.user.id, client))) {
+      await resetProgress(req.user.id, current, client);
+      current = {};
+    } else if (!current.connection_id && (current.project || current.project_id || current.dashboard_id)) {
+      await resetProgress(req.user.id, current, client);
+      current = {};
+    }
+    if (current.connection_id && current.dashboard_id
+      && !(await dashboardAccessible(current, req.user.id, client))) {
+      await clearDashboard(req.user.id, current, client);
+      current = { ...current, dashboard_id: null };
+    }
     if (current.connection_id) {
       const { rows } = await client.query('SELECT * FROM connections WHERE id=$1 FOR SHARE', [current.connection_id]);
       const existing = rows[0];
@@ -128,8 +235,9 @@ async function finish(req, res) {
      )`, [req.user.id, connection]);
   const c = rows[0];
   if (!c) throw new ForbiddenError();
-  const tables = filterTables(c, await listTables(c));
-  const columns = await listColumns(c, { schema, table });
+  const metadata = inspection();
+  const tables = filterTables(c, await listTables(c, metadata));
+  const columns = await listColumns(c, { schema, table }, metadata);
   if (!tables.some(t => t.name === table && t.schema === schema) ||
       !filterColumns(c, schema, table, columns).length) throw new ValidationError('Choose an accessible table.');
   const target = [schema,table].map(n => quoteIdentifier(n,c.type)).join('.');
