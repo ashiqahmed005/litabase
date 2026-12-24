@@ -1,14 +1,192 @@
 // Run manually with node tests/security-integration.js. No shared database or .env.
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
 const crypto = require('node:crypto');
 const assert = require('node:assert/strict');
 const request = require('supertest');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { Client } = require('pg');
 
 const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8' }).trim();
 const random = () => crypto.randomBytes(32).toString('hex');
+
+async function verifyInterruptedMigration(port, password, cert) {
+  const name = `litabase_i4_${crypto.randomBytes(8).toString('hex')}`;
+  const baseUrl = new URL(`postgresql://postgres:${password}@127.0.0.1:${port}/postgres`);
+  const options = { connectionString: baseUrl.href, ssl: { ca: fs.readFileSync(cert) } };
+  const admin = new Client(options);
+  const database = new URL(baseUrl);
+  database.pathname = '/' + name;
+  const connect = async () => {
+    const client = new Client({ ...options, connectionString: database.href });
+    await client.connect();
+    return client;
+  };
+  const poll = async (predicate, message, timeoutMs = 10000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (await predicate()) return;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    throw new Error(typeof message === 'function' ? message() : message);
+  };
+  const applicationName = `i4_${crypto.randomBytes(8).toString('hex')}`;
+  const advisoryLock = 98234107;
+  let fixture;
+  let lockHolder;
+  let worker;
+  let retry;
+  let adminConnected = false;
+  try {
+    await admin.connect();
+    adminConnected = true;
+    assert.match(name, /^litabase_i4_[a-f0-9]+$/);
+    await admin.query(`CREATE DATABASE "${name}"`);
+    fixture = await connect();
+    const files = ['schema.sql', 'migrations/002-delivery.sql', 'migrations/003-setup.sql',
+      'migrations/004-schedule-idempotency.sql'];
+    for (const [index, file] of files.entries()) {
+      const sql = fs.readFileSync(path.join(__dirname, '../src/db', file), 'utf8').replace(/\r\n/g, '\n');
+      await fixture.query(sql);
+      const checksum = crypto.createHash('sha256').update(sql).digest('hex');
+      if (index === 0) {
+        await fixture.query(`CREATE TABLE litabase_migrations (
+          version INTEGER PRIMARY KEY, filename TEXT NOT NULL, checksum TEXT NOT NULL,
+          applied_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
+      }
+      await fixture.query('INSERT INTO litabase_migrations(version,filename,checksum) VALUES ($1,$2,$3)',
+        [index + 1, file, checksum]);
+    }
+    const actor = '12345678-1234-4234-8234-123456789abc';
+    await fixture.query("INSERT INTO admin_events(actor,action,target) VALUES ($1,'i4.fixture','synthetic')", [actor]);
+
+    // This test-only BEFORE INSERT trigger waits only on v5. Migration 005's
+    // ALTER has completed in the worker transaction before this trigger runs.
+    await fixture.query(`CREATE FUNCTION i4_block_v5_migration_insert() RETURNS trigger
+      LANGUAGE plpgsql AS $$ BEGIN
+        IF NEW.version = 5 THEN PERFORM pg_advisory_xact_lock(${advisoryLock}); END IF;
+        RETURN NEW;
+      END $$`);
+    await fixture.query(`CREATE TRIGGER i4_block_v5_migration_insert
+      BEFORE INSERT ON litabase_migrations FOR EACH ROW EXECUTE FUNCTION i4_block_v5_migration_insert()`);
+    await fixture.end();
+    fixture = undefined;
+
+    lockHolder = await connect();
+    await lockHolder.query('SELECT pg_advisory_lock($1)', [advisoryLock]);
+    const workerUrl = new URL(database);
+    workerUrl.searchParams.set('application_name', applicationName);
+    const source = `const db=require('./src/db'); db.migrate().then(()=>db.pool.end()).catch(async e=>{console.error(e.message);await db.pool.end();process.exitCode=1})`;
+    worker = spawn(process.execPath, ['-e', source], {
+      cwd: path.join(__dirname, '..'), env: { ...process.env, DATABASE_URL: workerUrl.href },
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    let workerError = '';
+    worker.stderr.on('error', () => {});
+    worker.stderr.setEncoding('utf8');
+    worker.stderr.on('data', chunk => { workerError += chunk; });
+    const exited = new Promise(resolve => worker.once('close', (code, signal) => resolve({ code, signal })));
+    let activity = [];
+    let blockedPid;
+    await poll(async () => {
+      const result = await admin.query(`SELECT pid, state, wait_event_type, wait_event, query FROM pg_stat_activity
+        WHERE datname=$1 AND application_name=$2`, [name, applicationName]);
+      activity = result.rows;
+      const blocked = activity.find(row => row.wait_event_type === 'Lock' && row.wait_event === 'advisory'
+        && row.state === 'active' && /^INSERT\s+INTO\s+litabase_migrations/i.test(row.query));
+      if (!blocked) return false;
+      blockedPid = blocked.pid;
+      return true;
+    }, () => `migration worker did not block on v5 ledger INSERT after ALTER TABLE; activity=${JSON.stringify(activity)}; child=${worker.exitCode}/${worker.signalCode}; stderr=${workerError}`);
+
+    assert.equal(worker.kill('SIGKILL'), true, 'migration worker was not running when killed');
+    const outcome = await Promise.race([exited, new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('killed migration worker did not exit')), 5000))]);
+    assert.equal(outcome.signal, 'SIGKILL', `migration worker exited unexpectedly: ${workerError}`);
+    // A Docker published-port proxy may keep the dead client's TCP session open.
+    // Terminate only the captured backend tagged with this test's unique application_name.
+    await admin.query(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+      WHERE pid=$1 AND application_name=$2 AND datname=$3`, [blockedPid, applicationName, name]);
+    await poll(async () => {
+      const result = await admin.query('SELECT 1 FROM pg_stat_activity WHERE application_name=$1 AND datname=$2',
+        [applicationName, name]);
+      activity = result.rows;
+      return result.rowCount === 0;
+    }, () => `killed migration backend did not disconnect: ${JSON.stringify(activity)}`);
+    await lockHolder.query('SELECT pg_advisory_unlock($1)', [advisoryLock]);
+    await lockHolder.end();
+    lockHolder = undefined;
+
+    fixture = await connect();
+    let result = await fixture.query('SELECT version FROM litabase_migrations ORDER BY version');
+    assert.deepEqual(result.rows.map(row => row.version), [1, 2, 3, 4], 'interrupted migration history was not rolled back');
+    result = await fixture.query(`SELECT is_nullable FROM information_schema.columns
+      WHERE table_schema='public' AND table_name='admin_events' AND column_name='actor'`);
+    assert.equal(result.rows[0].is_nullable, 'NO', 'interrupted migration left the schema partially changed');
+    result = await fixture.query('SELECT actor, action, target FROM admin_events');
+    assert.deepEqual(result.rows, [{ actor, action: 'i4.fixture', target: 'synthetic' }],
+      'interrupted migration changed synthetic fixture data');
+    await fixture.query('DROP TRIGGER i4_block_v5_migration_insert ON litabase_migrations');
+    await fixture.query('DROP FUNCTION i4_block_v5_migration_insert()');
+    await fixture.end();
+    fixture = undefined;
+
+    const retryUrl = new URL(database);
+    retryUrl.searchParams.set('application_name', `i4_retry_${crypto.randomBytes(4).toString('hex')}`);
+    const migrationFiles = fs.readdirSync(path.join(__dirname, '../src/db/migrations'))
+      .filter(file => /^\d+.*\.sql$/.test(file));
+    const expectedVersions = Array.from({ length: migrationFiles.length + 1 }, (_, index) => index + 1);
+    retry = spawn(process.execPath, ['-e', source], {
+      cwd: path.join(__dirname, '..'), env: { ...process.env, DATABASE_URL: retryUrl.href },
+      stdio: 'inherit',
+    });
+    const retryResult = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { retry.kill('SIGKILL'); reject(new Error('migration retry timed out')); }, 30000);
+      retry.once('error', error => { clearTimeout(timer); reject(error); });
+      retry.once('close', (code, signal) => { clearTimeout(timer); resolve({ code, signal }); });
+    });
+    assert.deepEqual(retryResult, { code: 0, signal: null }, 'migration retry failed');
+    fixture = await connect();
+    result = await fixture.query('SELECT version FROM litabase_migrations ORDER BY version');
+    assert.deepEqual(result.rows.map(row => row.version), expectedVersions,
+      'migration retry did not apply the full history');
+    result = await fixture.query(`SELECT is_nullable FROM information_schema.columns
+      WHERE table_schema='public' AND table_name='admin_events' AND column_name='actor'`);
+    assert.equal(result.rows[0].is_nullable, 'YES');
+    result = await fixture.query('SELECT actor, action, target FROM admin_events');
+    assert.deepEqual(result.rows, [{ actor, action: 'i4.fixture', target: 'synthetic' }]);
+    await fixture.end();
+    fixture = undefined;
+    console.log('Interrupted migration rollback and retry recovery passed.');
+  } finally {
+    const stopChild = async child => {
+      if (!child) return;
+      if (child.exitCode === null) child.kill('SIGKILL');
+      if (child.exitCode === null) await Promise.race([
+        new Promise(resolve => child.once('close', resolve)),
+        new Promise(resolve => setTimeout(resolve, 5000)),
+      ]);
+    };
+    await stopChild(worker);
+    await stopChild(retry);
+    if (fixture) await fixture.end().catch(() => {});
+    if (lockHolder) {
+      await lockHolder.query('SELECT pg_advisory_unlock($1)', [advisoryLock]).catch(() => {});
+      await lockHolder.end().catch(() => {});
+    }
+    if (adminConnected) {
+      await admin.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=$1 AND pid<>pg_backend_pid()', [name]).catch(() => {});
+      await poll(async () => {
+        const result = await admin.query('SELECT 1 FROM pg_stat_activity WHERE datname=$1', [name]);
+        return result.rowCount === 0;
+      }, `disposable migration database ${name} still has active sessions during cleanup`, 5000).catch(() => {});
+      await admin.query(`DROP DATABASE IF EXISTS "${name}"`).catch(() => {});
+      await admin.end();
+      adminConnected = false;
+    }
+  }
+}
 
 async function verify(port, password, cert) {
   Object.assign(process.env, {
@@ -27,6 +205,7 @@ async function verify(port, password, cert) {
   const register = (email, code) => api('post', 'auth/register').send({ email, code, name: email, password });
   try {
     validateProductionEnv();
+    await verifyInterruptedMigration(port, password, cert);
     await db.migrate();
     await db.migrate();
     await db.query('CREATE DATABASE legacy_upgrade');
