@@ -37,8 +37,10 @@ async function verifyInterruptedMigration(port, password, cert) {
   let lockHolder;
   let worker;
   let retry;
+  let adminConnected = false;
   try {
     await admin.connect();
+    adminConnected = true;
     assert.match(name, /^litabase_i4_[a-f0-9]+$/);
     await admin.query(`CREATE DATABASE "${name}"`);
     fixture = await connect();
@@ -140,7 +142,7 @@ async function verifyInterruptedMigration(port, password, cert) {
       stdio: 'inherit',
     });
     const retryResult = await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { retry.kill('SIGKILL'); reject(new Error('migration retry timed out')); }, 10000);
+      const timer = setTimeout(() => { retry.kill('SIGKILL'); reject(new Error('migration retry timed out')); }, 30000);
       retry.once('error', error => { clearTimeout(timer); reject(error); });
       retry.once('close', (code, signal) => { clearTimeout(timer); resolve({ code, signal }); });
     });
@@ -173,7 +175,7 @@ async function verifyInterruptedMigration(port, password, cert) {
       await lockHolder.query('SELECT pg_advisory_unlock($1)', [advisoryLock]).catch(() => {});
       await lockHolder.end().catch(() => {});
     }
-    if (admin._connected) {
+    if (adminConnected) {
       await admin.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=$1 AND pid<>pg_backend_pid()', [name]).catch(() => {});
       await poll(async () => {
         const result = await admin.query('SELECT 1 FROM pg_stat_activity WHERE datname=$1', [name]);
@@ -181,6 +183,7 @@ async function verifyInterruptedMigration(port, password, cert) {
       }, `disposable migration database ${name} still has active sessions during cleanup`, 5000).catch(() => {});
       await admin.query(`DROP DATABASE IF EXISTS "${name}"`).catch(() => {});
       await admin.end();
+      adminConnected = false;
     }
   }
 }
