@@ -444,6 +444,56 @@ ad-hoc SQL, or mutation endpoints. Normal application pages reject framing. A
 custom reverse proxy must apply the same per-grant `frame-ancestors` policy
 and deny framing for normal routes.
 
+### Connected agents (MCP)
+
+Connected agents let an administrator or editor authorize a read-only MCP client
+inside one project. Management routes require an authenticated JWT account with
+the `admin` or `editor` role. A grant is owned by the signed-in account, pinned
+to a project the account can access, and disabled until explicitly connected.
+
+| Method | Path | Access | Purpose |
+|---|---|---|---|
+| GET | `/api/agents/catalog` | Admin/Editor | Read the MCP endpoint and the available tool names, descriptions, permissions, data sent, and input schemas |
+| GET | `/api/agents` | Admin/Editor | List your agent grants with project pin and status; token values and hashes are never returned |
+| POST | `/api/agents` | Admin/Editor | Create a disabled grant pinned to an accessible project with `{name, project_id, tools}` |
+| POST | `/api/agents/:id/enable` | Admin/Editor (owner) | Connect or renew a grant with `{reviewed: true, ttl_seconds}`; returns the token once |
+| DELETE | `/api/agents/:id` | Admin/Editor (owner) | Disconnect a grant immediately and invalidate its token |
+
+`tools` must be a non-empty list of catalog tool names. `ttl_seconds` must be
+one of `3600` (default), `86400`, `604800`, or `2592000`. Enabling requires
+`reviewed: true` and a currently accessible project. A disconnected grant
+returns `409` and cannot be reconnected; create a new grant instead. The
+returned token starts with `lba_`, is displayed once, and is stored only as a
+SHA-256 hash. Only a short token prefix and expiry metadata are listed. `DELETE`
+clears the stored hash, prefix, and expiry immediately, and any later request
+with the old token returns `401`.
+
+Send MCP JSON-RPC 2.0 requests to `POST /api/mcp` with the agent token in
+`Authorization: Bearer lba_...`. The route is stateless HTTP JSON-RPC and checks
+the grant, the owning account's active role, suspension state, current project
+access, and current project source access on every request. MCP authentication
+failures return `401`; lost project access returns `403`. Supported methods are
+`initialize` (protocol version `2025-03-26`), `ping`, `notifications/*`
+(accepted with `202`), `tools/list`, and `tools/call`. Tool authorization or
+argument failures are returned as a JSON-RPC result with `isError: true`;
+malformed JSON-RPC requests, invalid parameters, and unknown methods use
+JSON-RPC errors `-32600`, `-32602`, and `-32601`.
+
+Available tools are `get_project_context`, `list_accessible_sources`,
+`list_source_tables`, and `suggest_table_cards`. The first reads project and
+grant context without source data. Source tools require current explicit source
+access and omit hidden tables and columns; `list_source_tables` accepts
+`connection_id`, `search`, `limit`, and `offset`. `suggest_table_cards` accepts
+`connection_id`, optional `schema`, and `table`, and returns metadata, warnings,
+and card suggestions plus a draft-editor route that requires user review before
+saving. Agents are read-only: `tools/list` advertises only tools allowed by both
+the grant and current source access, and no tool executes SQL, returns raw rows,
+sampled cell values, credentials, or connection secrets, or saves, publishes, or
+shares a dashboard. Grant creation, connection, disconnection, and tool calls
+write audit events with actor, action, target, tool label, outcome, and duration,
+without SQL, source details, result data, or tokens. MCP requests are limited to
+120 per grant per minute by default (`AGENT_RATE_LIMIT_MAX`).
+
 ### Health
 
 | Method | Path | Access | Purpose |
@@ -465,9 +515,10 @@ not returned to clients.
 Login and registration are limited to 20 requests per 15 minutes by default;
 query runs and table draft inspection/preview to 60 per user per minute;
 connection metadata operations to 120 per user per minute; alert mutations to
-20 per user per 15 minutes. The
+20 per user per 15 minutes; MCP agent requests to 120 per grant per minute. The
 corresponding settings are `AUTH_RATE_LIMIT_MAX`, `QUERY_RATE_LIMIT_MAX`,
-`METADATA_RATE_LIMIT_MAX`, and `ALERT_MUTATION_RATE_LIMIT_MAX`. See the
+`METADATA_RATE_LIMIT_MAX`, `ALERT_MUTATION_RATE_LIMIT_MAX`, and
+`AGENT_RATE_LIMIT_MAX`. See the
 [environment variable reference](README.md#environment-variable-reference) to
 configure these limits.
 

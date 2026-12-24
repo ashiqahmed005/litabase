@@ -64,6 +64,13 @@ const SHAPES = {
   alert: [
     ['path', { d: 'M5 21V4M5 5h11l-2 4 2 4H5' }],
   ],
+  agent: [
+    ['rect', { x: 4, y: 7, width: 16, height: 12, rx: 3 }],
+    ['path', { d: 'M12 7V4M9 16h6' }],
+    ['circle', { cx: 12, cy: 3, r: 1 }],
+    ['circle', { cx: 9, cy: 12.5, r: 1.25 }],
+    ['circle', { cx: 15, cy: 12.5, r: 1.25 }],
+  ],
   settings: [
     ['circle', { cx: 12, cy: 12, r: 3.25 }],
     ['path', { d: 'M12 2.75v3M12 18.25v3M2.75 12h3M18.25 12h3M5.46 5.46l2.12 2.12M16.42 16.42l2.12 2.12M18.54 5.46l-2.12 2.12M7.58 16.42l-2.12 2.12' }],

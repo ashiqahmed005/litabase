@@ -58,6 +58,13 @@ const alertMutationLimiter = makeLimiter({
   message: 'Alert management rate limit exceeded, please slow down.',
 });
 
+const agentRunLimiter = makeLimiter({
+  windowMs: 60 * 1000,
+  max: parseInt(process.env.AGENT_RATE_LIMIT_MAX, 10) || 120,
+  keyGenerator: req => req.agentGrant?.id || ipKeyGenerator(req.ip),
+  message: 'Agent request limit exceeded, please slow down.',
+});
+
 // Metadata browsing (tables/columns) — generous, keyed per user.
 const metadataLimiter = makeLimiter({
   windowMs: 60 * 1000,
@@ -68,5 +75,5 @@ const metadataLimiter = makeLimiter({
 
 module.exports = {
   makeLimiter, authLimiter, queryRunLimiter, embedRunLimiter, embedAccessLimiter,
-  alertMutationLimiter, metadataLimiter,
+  alertMutationLimiter, metadataLimiter, agentRunLimiter,
 };

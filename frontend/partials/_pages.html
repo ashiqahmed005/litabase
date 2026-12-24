@@ -283,6 +283,30 @@
   </div>
 </section>
 
+<!-- Connected agents -->
+<section id="page-agents" class="page hidden" aria-labelledby="heading-agents">
+  <div class="panel-topbar">
+    <div class="panel-breadcrumb">
+      <span class="panel-bc-root"><span data-icon="logo" aria-hidden="true"></span>Litabase</span>
+      <span class="panel-bc-sep">/</span>
+      <span id="heading-agents" class="panel-bc-current" tabindex="-1">Connected Agents</span>
+    </div>
+  </div>
+  <div class="panel-body agent-page">
+    <p class="admin-summary">Connect an external agent to one project with read-only, scoped tools. Access stays disabled until you review the selected project, allowed tools, and data sent, then authorize it.</p>
+    <div id="agents-context"></div>
+    <section class="agent-section" aria-labelledby="agents-create-title">
+      <h2 id="agents-create-title" class="agent-section-title">Add agent connection</h2>
+      <div id="agents-create"></div>
+    </section>
+    <section class="agent-section" aria-labelledby="agents-list-title">
+      <h2 id="agents-list-title" class="agent-section-title">Agent connections</h2>
+      <p class="form-hint">Connections stay pinned to their project. Disconnect any connection to deny its token immediately.</p>
+      <div id="agents-list" class="admin-list" role="list" aria-live="polite"></div>
+    </section>
+  </div>
+</section>
+
 <section id="page-admin" class="page hidden" aria-labelledby="admin-title">
   <div class="panel-topbar">
     <h1 id="admin-title" class="panel-bc-current">Administration</h1>

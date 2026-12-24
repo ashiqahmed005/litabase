@@ -18,6 +18,7 @@ import { QueriesFeature } from './features/queries.js';
 import { ModelsFeature } from './features/models.js';
 import { SchedulesFeature } from './features/schedules.js';
 import { AlertsFeature } from './features/alerts.js';
+import { AgentsFeature } from './features/agents.js';
 import { DashboardFeature } from './features/dashboard.js';
 import { SampleFeature } from './features/sample.js';
 import { WidgetsFeature } from './features/widgets.js';
@@ -44,6 +45,7 @@ document.addEventListener('DOMContentLoaded', () => {
   ModelsFeature.init();
   SchedulesFeature.init();
   AlertsFeature.init();
+  AgentsFeature.init();
   DashboardFeature.init();
   SampleFeature.init();
   WidgetsFeature.init();
