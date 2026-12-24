@@ -4,6 +4,7 @@ const asyncHandler = require('../middleware/asyncHandler');
 const { validate, validateId, validateListScope } = require('../middleware/validate');
 const schemas      = require('../validation/schemas');
 const ctrl         = require('../controllers/dashboardController');
+const revisionCtrl = require('../controllers/dashboardRevisionController');
 const draftCtrl    = require('../controllers/tableDraftController');
 const embedGrants  = require('../controllers/embedGrantController');
 const Joi = require('joi');
@@ -13,6 +14,7 @@ const draftConnectionAccess = connectionAccess(req => req.body.connection_id);
 router.param('id', validateId);
 router.param('widgetId', validateId);
 router.param('grantId', validateId);
+router.param('revisionId', validateId);
 router.use(authenticate);
 
 router.get('/',                          validateListScope, asyncHandler(ctrl.list));
@@ -21,6 +23,11 @@ router.post('/draft',                    requireRole('admin', 'editor'), validat
 router.post('/',                         requireRole('admin', 'editor'), validate(schemas.dashboardCreate), asyncHandler(ctrl.create));
 router.put('/:id',                       requireRole('admin', 'editor'), dashboardOwner, validate(schemas.dashboardUpdate), asyncHandler(ctrl.update));
 router.delete('/:id',                    requireRole('admin', 'editor'), dashboardOwner, asyncHandler(ctrl.remove));
+const revisionPath = '/:id/revisions';
+router.get(revisionPath,                 requireRole('admin', 'editor'), asyncHandler(revisionCtrl.list));
+router.post(revisionPath,                requireRole('admin', 'editor'), dashboardOwner, validate(schemas.dashboardRevisionSave), asyncHandler(revisionCtrl.save));
+router.get(revisionPath + '/:revisionId', requireRole('admin', 'editor'), asyncHandler(revisionCtrl.preview));
+router.post(revisionPath + '/:revisionId/restore', requireRole('admin', 'editor'), dashboardOwner, validate(schemas.dashboardRevisionRestore), asyncHandler(revisionCtrl.restore));
 router.post('/:id/widgets',              requireRole('admin', 'editor'), dashboardOwner, validate(schemas.widgetAdd),    asyncHandler(ctrl.addWidget));
 router.put('/:id/widgets/order',         requireRole('admin', 'editor'), dashboardOwner, validate(schemas.widgetReorder), asyncHandler(ctrl.reorderWidgets));
 router.put('/:id/widgets/:widgetId',     requireRole('admin', 'editor'), dashboardOwner, validate(schemas.widgetUpdate), asyncHandler(ctrl.updateWidget));

@@ -38,6 +38,7 @@ it('opens a new isolated sample project with curated widgets', async () => {
     if (s.startsWith('INSERT INTO project_sources') || s.startsWith('INSERT INTO project_source_grants')) {
       return { rowCount: 1 };
     }
+    if (s.startsWith('DELETE FROM charts c')) return { rowCount: 0 };
     if (s.startsWith('DELETE FROM queries q')) return { rowCount: 0 };
     if (s.startsWith('INSERT INTO dashboards')) return { rows: [{ id: 'd-sample' }] };
     if (s.startsWith('INSERT INTO queries')) return { rows: [{ id: `q-${++queries}` }] };
@@ -108,6 +109,7 @@ it('reseed replacement sample dashboard when the tracked dashboard was deleted',
     if (s.includes('FROM project_sources ps') && s.includes('JOIN connections c')) return { rows: [{ id: 'c-sample' }] };
     if (s.startsWith('INSERT INTO project_sources') || s.startsWith('INSERT INTO project_source_grants')) return { rowCount: 1 };
     if (s.startsWith('SELECT 1 FROM dashboards')) return { rowCount: 0 };
+    if (s.startsWith('DELETE FROM charts c')) return { rowCount: 1 };
     if (s.startsWith('DELETE FROM queries q')) return { rowCount: 1 };
     if (s.startsWith('INSERT INTO dashboards')) return { rows: [{ id: 'd-replacement' }] };
     if (s.startsWith('INSERT INTO queries')) return { rows: [{ id: `q-${++queryCount}` }] };
@@ -123,7 +125,10 @@ it('reseed replacement sample dashboard when the tracked dashboard was deleted',
   expect(widgetCount).toBe(8);
   const orphan = query.mock.calls.find(([sql]) => normalized(sql).startsWith('DELETE FROM queries q'));
   expect(normalized(orphan[0])).toContain('NOT EXISTS (SELECT 1 FROM widgets w WHERE w.query_id = q.id)');
+  expect(normalized(orphan[0])).toContain('JOIN query_revisions qr ON qr.id = cr.query_revision_id');
   expect(orphan[1]).toEqual(['p-sample']);
+  const orphanCharts = query.mock.calls.find(([sql]) => normalized(sql).startsWith('DELETE FROM charts c'));
+  expect(orphanCharts[1]).toEqual(['p-sample']);
   expect(query).toHaveBeenCalledWith(expect.stringContaining('UPDATE projects SET sample_dashboard_id'), ['d-replacement', 'p-sample']);
 });
 
@@ -137,6 +142,7 @@ it('resets only the sample project and reseeds the curated dashboard', async () 
     if (s.startsWith('UPDATE connections')) return { rowCount: 1 };
     if (s.startsWith('INSERT INTO project_sources') || s.startsWith('INSERT INTO project_source_grants')) return { rowCount: 1 };
     if (s.startsWith('DELETE FROM dashboards WHERE project_id')) return { rowCount: 1 };
+    if (s.startsWith('DELETE FROM charts WHERE project_id')) return { rowCount: 1 };
     if (s.startsWith('DELETE FROM queries WHERE project_id')) return { rowCount: 1 };
     if (s.startsWith('DELETE FROM data_models WHERE project_id')) return { rowCount: 1 };
     if (s.startsWith('DELETE FROM setup_progress WHERE project_id')) return { rowCount: 1 };
@@ -161,7 +167,7 @@ it('resets only the sample project and reseeds the curated dashboard', async () 
   expect(connectionReset[1]).toEqual(['c-sample', 'Sample sales (synthetic data)', ':litabase-sample:']);
   expect(normalized(connectionReset[0])).toContain("database_name = $3");
   expect(normalized(connectionReset[0])).toContain('visibility_version = visibility_version + 1');
-  for (const table of ['dashboards', 'queries', 'data_models', 'setup_progress']) {
+  for (const table of ['dashboards', 'charts', 'queries', 'data_models', 'setup_progress']) {
     const call = query.mock.calls.find(([sql]) => normalized(sql).startsWith(`DELETE FROM ${table} WHERE project_id`));
     expect(call[1]).toEqual(['p-sample']);
   }
@@ -197,6 +203,7 @@ it('removes only the sample project content and guards sample connection deletio
       return { rows: [{ id: 'c-one' }, { id: 'c-two' }] };
     }
     if (s.startsWith('DELETE FROM dashboards WHERE project_id')) return { rowCount: 1 };
+    if (s.startsWith('DELETE FROM charts WHERE project_id')) return { rowCount: 1 };
     if (s.startsWith('DELETE FROM queries WHERE project_id')) return { rowCount: 1 };
     if (s.startsWith('DELETE FROM data_models WHERE project_id')) return { rowCount: 1 };
     if (s.startsWith('DELETE FROM setup_progress WHERE project_id')) return { rowCount: 1 };
@@ -210,7 +217,7 @@ it('removes only the sample project content and guards sample connection deletio
 
   expect(admin.change).toHaveBeenCalledWith(user, 'sample.remove', 'sample', '', expect.any(Function));
   expect(res.json).toHaveBeenCalledWith({ removed: true });
-  for (const table of ['dashboards', 'queries', 'data_models', 'setup_progress']) {
+  for (const table of ['dashboards', 'charts', 'queries', 'data_models', 'setup_progress']) {
     const call = query.mock.calls.find(([sql]) => normalized(sql).startsWith(`DELETE FROM ${table} WHERE project_id`));
     expect(call[1]).toEqual(['p-sample']);
   }

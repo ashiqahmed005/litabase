@@ -222,7 +222,16 @@ const dashboardUpdate = Joi.object({
   name,
   description: shortText,
   layout: Joi.any(),
+  filters: dashboardFilters,
 }).min(1);
+
+const dashboardRevisionSave = Joi.object({
+  expected_draft_version: Joi.number().integer().min(0).required(),
+  note: Joi.string().trim().allow('', null).max(500),
+}).required();
+const dashboardRevisionRestore = Joi.object({
+  expected_draft_version: Joi.number().integer().min(0).required(),
+}).required();
 
 const widgetPosition = Joi.object({
   size: Joi.string().valid(...WIDGET_SIZES),
@@ -231,22 +240,39 @@ const widgetPosition = Joi.object({
 }).unknown(true).allow(null);
 
 const widgetAdd = Joi.object({
-  query_id: Joi.when('chart_type', {
-    is: 'text',
+  chart_revision_id: uuid,
+  query_id: Joi.when('chart_revision_id', {
+    is: Joi.exist(),
     then: Joi.forbidden(),
-    otherwise: uuid.required(),
+    otherwise: Joi.when('chart_type', {
+      is: 'text',
+      then: Joi.forbidden(),
+      otherwise: uuid.required(),
+    }),
   }),
-  title: widgetTitle,
-  chart_type: Joi.string().valid(...CHART_TYPES),
-  chart_config: Joi.when('chart_type', {
-    switch: [
-      { is: 'text', then: textCardConfig.required() },
-      { is: 'metric', then: metricCardConfig.required() },
-    ],
-    otherwise: Joi.object().unknown(true).allow(null),
+  title: Joi.when('chart_revision_id', {
+    is: Joi.exist(),
+    then: Joi.forbidden(),
+    otherwise: widgetTitle,
+  }),
+  chart_type: Joi.when('chart_revision_id', {
+    is: Joi.exist(),
+    then: Joi.forbidden(),
+    otherwise: Joi.string().valid(...CHART_TYPES),
+  }),
+  chart_config: Joi.when('chart_revision_id', {
+    is: Joi.exist(),
+    then: Joi.forbidden(),
+    otherwise: Joi.when('chart_type', {
+      switch: [
+        { is: 'text', then: textCardConfig.required() },
+        { is: 'metric', then: metricCardConfig.required() },
+      ],
+      otherwise: Joi.object().unknown(true).allow(null),
+    }),
   }),
   position: widgetPosition,
-});
+}).required();
 const widgetUpdate = Joi.object({
   query_id: Joi.when('chart_type', {
     is: 'text',
@@ -317,6 +343,7 @@ module.exports = {
   tableDraftInspect, tableDraftPreview, dashboardDraft,
   queryCreate, queryUpdate, queryRun, queryRunSaved, dashboardFilter, dashboardFilters,
   modelCreate, modelUpdate,
-  dashboardCreate, dashboardUpdate, widgetAdd, widgetUpdate, widgetReorder,
+  dashboardCreate, dashboardUpdate, dashboardRevisionSave, dashboardRevisionRestore,
+  widgetAdd, widgetUpdate, widgetReorder,
   scheduleCreate, scheduleUpdate, alertCreate, alertUpdate,
 };

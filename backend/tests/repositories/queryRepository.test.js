@@ -116,4 +116,15 @@ describe('remove()', () => {
       ['q1']
     );
   });
+
+  it('preserves saved chart history and maps FK races to a conflict result', async () => {
+    db.query.mockResolvedValue({ rowCount: 0 });
+    expect(await repo.remove('q1')).toBe(false);
+    const [sql] = db.query.mock.calls[0];
+    expect(sql).toContain('chart_revisions');
+    expect(sql).toContain('query_revisions');
+
+    db.query.mockRejectedValueOnce(Object.assign(new Error('fk'), { code: '23503' }));
+    expect(await repo.remove('q1', true)).toBe(false);
+  });
 });

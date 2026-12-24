@@ -352,6 +352,10 @@ alongside affected cards because the card result is not narrowed by them.
 | PUT | `/api/dashboards/:id/widgets/order` | Admin/Editor | Atomically replace widget positions for the full ordered widget list |
 | PUT | `/api/dashboards/:id/widgets/:widgetId` | Admin/Editor | Update a widget on an editable dashboard (admins can manage any) |
 | DELETE | `/api/dashboards/:id/widgets/:widgetId` | Admin/Editor | Remove a widget from an editable dashboard (admins can manage any) |
+| GET | `/api/dashboards/:id/revisions` | Admin/Editor | List page revision metadata for an editable dashboard you can author |
+| POST | `/api/dashboards/:id/revisions` | Admin/Editor | Explicitly save the current draft as an immutable page revision using `expected_draft_version` and optional `note` |
+| GET | `/api/dashboards/:id/revisions/:revisionId` | Admin/Editor | Preview a saved page revision with exact chart-version refs or text-card content |
+| POST | `/api/dashboards/:id/revisions/:revisionId/restore` | Admin/Editor | Copy a saved page revision into the current draft using `expected_draft_version`; retains history and does not publish |
 | GET | `/api/dashboards/:id/widgets/:widgetId/revisions` | Admin | List revisions available to publish |
 | PUT | `/api/dashboards/:id/widgets/:widgetId/revisions` | Admin | Publish a query revision using `revision` and `expected` UUIDs |
 | GET | `/api/schedules` | Admin/Editor | List schedules for authorized dashboards |
@@ -377,6 +381,31 @@ Reorder widgets with `PUT /api/dashboards/:id/widgets/order` and a body such as
 must contain every widget currently on the dashboard exactly once; a stale or
 partial list returns `409` before any position is changed. All positions are
 updated in one transaction.
+
+Dashboard drafts expose numeric `draft_version` and persisted `filters` to
+authoring roles; viewer and embed payloads omit both plus unpublished
+`chart_id`/`chart_revision_id` pointers. Content, layout, filter, or widget
+changes advance `draft_version`. Add a widget from an exact reusable chart
+version with `{"chart_revision_id":"<uuid>","position":{...}}` instead of
+mutable `query_id`/`title`/`chart_type`/`chart_config`; the chart must belong
+to the dashboard project and its source must remain accessible.
+
+Page revisions are append-only. `POST /api/dashboards/:id/revisions` requires
+the current `draft_version` and writes one page snapshot plus one placement per
+widget. Data placements pin an immutable chart revision and its exact
+`query_revision_id`; unchanged chart definitions reuse the existing chart
+revision instead of creating a duplicate. `GET` list and preview return
+metadata and definitions without SQL, credentials, or result rows. Both
+history endpoints and restore require current authoring access and current
+access to the current and referenced historical sources. Restore updates the
+current dashboard draft, preserves revision history, increments
+`draft_version`, and never publishes; version changes made by other editors
+return `409`. Saving or restoring an actively shared or scheduled dashboard is
+blocked by the existing edit rules. Chart history retains its query revisions:
+deleting a query referenced by saved chart history returns `409`. Removing a
+dashboard cascades its page history and removes chart identities no longer
+referenced by another draft or page revision. Audit events record the actor,
+action, and version identifiers without SQL or result data.
 
 ### Signed dashboard embeds
 

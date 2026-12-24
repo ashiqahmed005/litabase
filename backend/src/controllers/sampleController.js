@@ -252,9 +252,25 @@ async function open(req, res) {
       // Only when the tracked sample dashboard no longer exists, clear seed
       // queries that no longer back any dashboard before seeding a replacement.
       await client.query(
+        `DELETE FROM charts c
+         WHERE c.project_id = $1
+           AND NOT EXISTS (SELECT 1 FROM widgets w WHERE w.chart_id = c.id)
+           AND NOT EXISTS (
+             SELECT 1 FROM chart_revisions cr
+             JOIN dashboard_revision_placements p ON p.chart_revision_id = cr.id
+             WHERE cr.chart_id = c.id
+           )`,
+        [project.id]
+      );
+      await client.query(
         `DELETE FROM queries q
          WHERE q.project_id = $1
-           AND NOT EXISTS (SELECT 1 FROM widgets w WHERE w.query_id = q.id)`,
+           AND NOT EXISTS (SELECT 1 FROM widgets w WHERE w.query_id = q.id)
+           AND NOT EXISTS (
+             SELECT 1 FROM chart_revisions cr
+             JOIN query_revisions qr ON qr.id = cr.query_revision_id
+             WHERE qr.query_id = q.id
+           )`,
         [project.id]
       );
       dashboardId = await seedSampleDashboard(client, req.user.id, project.id, connectionId);
@@ -292,6 +308,7 @@ async function reset(req, res) {
     await ensureSampleAccess(client, req.user.id, project.id, connectionId);
 
     await client.query('DELETE FROM dashboards WHERE project_id = $1', [project.id]);
+    await client.query('DELETE FROM charts WHERE project_id = $1', [project.id]);
     await client.query('DELETE FROM queries WHERE project_id = $1', [project.id]);
     await client.query('DELETE FROM data_models WHERE project_id = $1', [project.id]);
     await client.query('DELETE FROM setup_progress WHERE project_id = $1', [project.id]);
@@ -329,6 +346,7 @@ async function remove(req, res) {
     );
 
     await client.query('DELETE FROM dashboards WHERE project_id = $1', [project.id]);
+    await client.query('DELETE FROM charts WHERE project_id = $1', [project.id]);
     await client.query('DELETE FROM queries WHERE project_id = $1', [project.id]);
     await client.query('DELETE FROM data_models WHERE project_id = $1', [project.id]);
     await client.query('DELETE FROM setup_progress WHERE project_id = $1', [project.id]);

@@ -116,8 +116,21 @@ async function update(id, { name, description, sql_text, connection_id }) {
 
 async function remove(id, admin = false) {
   const guard = admin ? '' : 'AND NOT EXISTS (SELECT 1 FROM widgets WHERE query_id=$1)';
-  const result = await db.query(`DELETE FROM queries WHERE id = $1 ${guard}`, [id]);
-  return result.rowCount > 0;
+  try {
+    const result = await db.query(
+      `DELETE FROM queries
+       WHERE id = $1 ${guard}
+         AND NOT EXISTS (
+           SELECT 1 FROM chart_revisions cr
+           JOIN query_revisions qr ON qr.id = cr.query_revision_id
+           WHERE qr.query_id = $1
+         )`, [id]
+    );
+    return result.rowCount > 0;
+  } catch (error) {
+    if (error.code === '23503') return false;
+    throw error;
+  }
 }
 
 module.exports = { findAll, findById, findWithConnection, create, update, remove };
