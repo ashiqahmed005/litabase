@@ -1,11 +1,14 @@
 jest.mock('../../src/db', () => ({ pool:{ connect:jest.fn() }, query:jest.fn() }));
+jest.mock('../../src/repositories/projectPublicationRepository');
 const db = require('../../src/db');
 const users = require('../../src/repositories/userRepository');
+const projectPublications = require('../../src/repositories/projectPublicationRepository');
 
 const client = { query:jest.fn().mockResolvedValue({rowCount:1,rows:[{id:'d',share_snapshot:'abc'}]}) };
 
 beforeEach(() => {
   jest.clearAllMocks();
+  projectPublications.assertPublishable.mockResolvedValue(undefined);
 });
 
 describe('findByEmail()', () => {
@@ -75,6 +78,14 @@ it('rejects granting a dashboard whose snapshot changed after review', async () 
   await expect(users.grant('viewer','dashboard','dashboard',true,client,'stale'))
     .rejects.toMatchObject({statusCode:409});
   expect(client.query).toHaveBeenCalledTimes(1);
+});
+
+it('locks and validates a project dashboard before direct guest grant source review', async () => {
+  client.query.mockResolvedValueOnce({ rowCount: 1, rows: [{ id: 'd', project_id: 'p', share_snapshot: 'abc' }] });
+  await users.grant('viewer', 'dashboard', 'dashboard', true, client, 'abc', 'admin');
+  expect(client.query.mock.calls[0][0]).toContain('FOR UPDATE');
+  expect(projectPublications.assertPublishable).toHaveBeenCalledWith('p', 'dashboard', 'admin', client);
+  expect(client.query.mock.calls[1][0]).toContain('INSERT INTO dashboard_grants');
 });
 
 it('requires a transaction client for an audited grant', async () => {

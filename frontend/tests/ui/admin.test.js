@@ -39,11 +39,28 @@ it('protects the current administrator and requires role confirmation', async ()
   enter();
   await vi.waitFor(() => expect(document.querySelectorAll('select')).toHaveLength(1));
   expect(document.body.textContent).toContain('<test>');
+  expect([...document.querySelectorAll('button')].map(button => button.getAttribute('aria-label')))
+    .toContain('Save role for <test>');
+  expect([...document.querySelectorAll('button')].map(button => button.getAttribute('aria-label')))
+    .toContain('Remove <test>');
   const role = document.querySelector('select');
   role.value='editor';
   role.dispatchEvent(new Event('change'));
   document.querySelector('.admin-actions select + button').click();
   expect(confirm).toHaveBeenCalledWith(expect.objectContaining({message:expect.stringContaining('editor')}));
+});
+
+it('keeps keyboard focus on the selected Admin tab after rendering its view', async () => {
+  Store.setUser({id:'one',role:'admin'});
+  enter();
+  await vi.waitFor(() => expect(document.querySelectorAll('#admin-tabs button')).toHaveLength(6));
+
+  clickAdminTab('Invitations');
+
+  const selectedTab = [...document.querySelectorAll('#admin-tabs button')]
+    .find(button => button.getAttribute('aria-pressed') === 'true');
+  expect(selectedTab.textContent).toBe('Invitations');
+  expect(document.activeElement).toBe(selectedTab);
 });
 
 it('lets an admin grant and revoke viewer dashboard access from member access', async () => {
@@ -91,6 +108,213 @@ it('lets an admin grant and revoke viewer dashboard access from member access', 
   }));
 });
 
+it('shows project members and project publication separately from direct dashboard guests', async () => {
+  Store.setUser({id:'one',role:'admin'});
+  const get = vi.spyOn(Http,'get').mockImplementation(path => {
+    if (path === '/health/ready') return Promise.resolve({status:'ready'});
+    if (path === '/admin') return Promise.resolve({
+      accounts:[{id:'one',role:'admin',name:'Me',email:'self@example.org'},
+        {id:'two',role:'viewer',name:'Reader',email:'reader@example.org'}],
+      invites:[],resources:[],grants:[{user_id:'two',resource:'dashboard',id:'dash-1'}],events:[],
+    });
+    if (path === '/projects') return Promise.resolve([{id:'project-1',name:'Sales'}]);
+    if (path === '/projects/project-1/members') return Promise.resolve([
+      {user_id:'two',name:'Reader',email:'reader@example.org',installation_role:'viewer',role:'reader',suspended:false},
+    ]);
+    if (path === '/projects/project-1/publications') return Promise.resolve({project_id:'project-1',items:[{
+      dashboard_id:'dash-1',name:'Revenue',published:true,published_at:'2026-12-24T10:00:00Z',
+      direct_viewers:[{user_id:'two',name:'Reader',email:'reader@example.org'}],
+    }]});
+    return Promise.resolve({});
+  });
+
+  enter();
+  await vi.waitFor(() => expect(document.querySelectorAll('#admin-tabs button')).toHaveLength(6));
+  clickAdminTab('Project access');
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Project dashboard publications'));
+
+  expect(document.body.textContent).toContain('Reader');
+  expect(document.body.textContent).toContain('Visible to 1 active project member');
+  expect(document.body.textContent).toContain('Direct guests: Reader');
+  expect(document.body.textContent).toContain('Project membership never grants SQL/source access');
+  expect([...document.querySelectorAll('button')].map(button => button.getAttribute('aria-label')))
+    .toContain('Save project role for Reader');
+  expect([...document.querySelectorAll('button')].map(button => button.getAttribute('aria-label')))
+    .toContain('Remove Reader from Sales');
+  expect(get).toHaveBeenCalledWith('/projects/project-1/publications');
+});
+
+it('requires explicit confirmation before publishing and preserves independent direct access', async () => {
+  Store.setUser({id:'one',role:'admin'});
+  const get = vi.spyOn(Http,'get').mockImplementation(path => {
+    if (path === '/health/ready') return Promise.resolve({status:'ready'});
+    if (path === '/admin') return Promise.resolve({accounts:[],invites:[],resources:[],grants:[],events:[]});
+    if (path === '/projects') return Promise.resolve([{id:'project-1',name:'Sales'}]);
+    if (path === '/projects/project-1/members') return Promise.resolve([
+      {user_id:'two',name:'Reader',email:'reader@example.org',installation_role:'viewer',role:'reader',suspended:false},
+    ]);
+    if (path === '/projects/project-1/publications') return Promise.resolve({items:[{
+      dashboard_id:'dash-1',name:'Revenue',published:false,
+      direct_viewers:[{user_id:'two',name:'Reader',email:'reader@example.org'}],
+    }]});
+    if (path === '/projects/project-1/sources') return Promise.resolve([
+      {connection_id:'connection-1',name:'Orders warehouse',type:'postgres'},
+    ]);
+    if (path === '/dashboards/dash-1') return Promise.resolve({
+      share_snapshot:'snapshot-1',widgets:[
+        {id:'widget-1',query_id:'query-1',connection_id:'connection-1',chart_type:'bar'},
+        {id:'widget-2',query_id:'query-2',connection_id:'connection-1',chart_type:'line'},
+      ],
+    });
+    return Promise.resolve({});
+  });
+  const put = vi.spyOn(Http,'put').mockResolvedValue({});
+  let confirmation;
+  vi.spyOn(Modal,'confirm').mockImplementation(value => { confirmation = value; });
+
+  enter();
+  await vi.waitFor(() => expect(document.querySelectorAll('#admin-tabs button')).toHaveLength(6));
+  clickAdminTab('Project access');
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Publish to project'));
+  [...document.querySelectorAll('.admin-row button')]
+    .find(button => button.textContent === 'Publish to project').click();
+  await vi.waitFor(() => expect(confirmation?.title).toContain('Publish Revenue'));
+  expect(confirmation.message).toContain('does not grant SQL, source, export, or delivery access');
+  expect(confirmation.message).toContain('Direct guests (Reader) remain an independent access path');
+  expect(confirmation.message).toContain('Data sources used by widgets: Orders warehouse (postgres)');
+  expect(confirmation.message.match(/Orders warehouse \(postgres\)/g)).toHaveLength(1);
+  await confirmation.onConfirm();
+
+  expect(get).toHaveBeenCalledWith('/dashboards/dash-1');
+  expect(put).toHaveBeenCalledWith('/projects/project-1/publications/dash-1', {
+    dashboard_snapshot:'snapshot-1',
+  });
+});
+
+it('labels a text-only dashboard before publishing it to the project', async () => {
+  Store.setUser({id:'one',role:'admin'});
+  vi.spyOn(Http,'get').mockImplementation(path => {
+    if (path === '/health/ready') return Promise.resolve({status:'ready'});
+    if (path === '/admin') return Promise.resolve({accounts:[],invites:[],resources:[],grants:[],events:[]});
+    if (path === '/projects') return Promise.resolve([{id:'project-1',name:'Sales'}]);
+    if (path === '/projects/project-1/members') return Promise.resolve([]);
+    if (path === '/projects/project-1/publications') return Promise.resolve({items:[{
+      dashboard_id:'dash-1',name:'Read me',published:false,direct_viewers:[],
+    }]});
+    if (path === '/projects/project-1/sources') return Promise.resolve([]);
+    if (path === '/dashboards/dash-1') return Promise.resolve({
+      share_snapshot:'snapshot-1',widgets:[{id:'text-1',query_id:null,chart_type:'text'}],
+    });
+    return Promise.resolve({});
+  });
+  let confirmation;
+  vi.spyOn(Modal,'confirm').mockImplementation(value => { confirmation = value; });
+
+  enter();
+  await vi.waitFor(() => expect(document.querySelectorAll('#admin-tabs button')).toHaveLength(6));
+  clickAdminTab('Project access');
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Publish to project'));
+  [...document.querySelectorAll('.admin-row button')]
+    .find(button => button.textContent === 'Publish to project').click();
+  await vi.waitFor(() => expect(confirmation?.message).toContain('Data sources: none (text-only dashboard).'));
+});
+
+it('blocks publication when a dashboard query source is not linked to the project', async () => {
+  Store.setUser({id:'one',role:'admin'});
+  vi.spyOn(Http,'get').mockImplementation(path => {
+    if (path === '/health/ready') return Promise.resolve({status:'ready'});
+    if (path === '/admin') return Promise.resolve({accounts:[],invites:[],resources:[],grants:[],events:[]});
+    if (path === '/projects') return Promise.resolve([{id:'project-1',name:'Sales'}]);
+    if (path === '/projects/project-1/members') return Promise.resolve([]);
+    if (path === '/projects/project-1/publications') return Promise.resolve({items:[{
+      dashboard_id:'dash-1',name:'Revenue',published:false,direct_viewers:[],
+    }]});
+    if (path === '/projects/project-1/sources') return Promise.resolve([
+      {connection_id:'other-connection',name:'Other source',type:'postgres'},
+    ]);
+    if (path === '/dashboards/dash-1') return Promise.resolve({
+      share_snapshot:'snapshot-1',widgets:[{id:'widget-1',query_id:'query-1',connection_id:'missing-connection',chart_type:'bar'}],
+    });
+    return Promise.resolve({});
+  });
+  const put = vi.spyOn(Http,'put').mockResolvedValue({});
+  const confirm = vi.spyOn(Modal,'confirm').mockImplementation(() => {});
+
+  enter();
+  await vi.waitFor(() => expect(document.querySelectorAll('#admin-tabs button')).toHaveLength(6));
+  clickAdminTab('Project access');
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Publish to project'));
+  [...document.querySelectorAll('.admin-row button')]
+    .find(button => button.textContent === 'Publish to project').click();
+  await vi.waitFor(() => expect(document.getElementById('toast-container').textContent)
+    .toContain('Cannot publish yet'));
+
+  expect(confirm).not.toHaveBeenCalled();
+  expect(put).not.toHaveBeenCalled();
+});
+
+it('confirms project-member removal and keeps any direct dashboard path clear', async () => {
+  Store.setUser({id:'one',role:'admin'});
+  vi.spyOn(Http,'get').mockImplementation(path => {
+    if (path === '/health/ready') return Promise.resolve({status:'ready'});
+    if (path === '/admin') return Promise.resolve({accounts:[{id:'two',role:'viewer',name:'Reader',email:'reader@example.org'}],invites:[],resources:[],grants:[],events:[]});
+    if (path === '/projects') return Promise.resolve([{id:'project-1',name:'Sales'}]);
+    if (path === '/projects/project-1/members') return Promise.resolve([
+      {user_id:'two',name:'Reader',email:'reader@example.org',installation_role:'viewer',role:'reader',suspended:false},
+    ]);
+    if (path === '/projects/project-1/publications') return Promise.resolve({items:[{
+      dashboard_id:'dash-1',name:'Revenue',published:true,
+      direct_viewers:[{user_id:'two',name:'Reader',email:'reader@example.org'}],
+    }]});
+    return Promise.resolve({});
+  });
+  const del = vi.spyOn(Http,'delete').mockResolvedValue({});
+  let confirmation;
+  vi.spyOn(Modal,'confirm').mockImplementation(value => { confirmation = value; });
+
+  enter();
+  await vi.waitFor(() => expect(document.querySelectorAll('#admin-tabs button')).toHaveLength(6));
+  clickAdminTab('Project access');
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Direct dashboard access: Revenue'));
+  [...document.querySelectorAll('.admin-row button')]
+    .find(button => button.textContent === 'Remove').click();
+  expect(confirmation.message).toContain('Direct access to Revenue remains active');
+  await confirmation.onConfirm();
+  expect(del).toHaveBeenCalledWith('/projects/project-1/members/two');
+});
+
+it('names existing direct dashboard access before adding project membership', async () => {
+  Store.setUser({id:'one',role:'admin'});
+  vi.spyOn(Http,'get').mockImplementation(path => {
+    if (path === '/health/ready') return Promise.resolve({status:'ready'});
+    if (path === '/admin') return Promise.resolve({
+      accounts:[{id:'two',role:'viewer',name:'Reader',email:'reader@example.org'}],
+      invites:[],resources:[],grants:[{user_id:'two',resource:'dashboard',id:'dash-1'}],events:[],
+    });
+    if (path === '/projects') return Promise.resolve([{id:'project-1',name:'Sales'}]);
+    if (path === '/projects/project-1/members') return Promise.resolve([]);
+    if (path === '/projects/project-1/publications') return Promise.resolve({items:[{
+      dashboard_id:'dash-1',name:'Revenue',published:false,
+      direct_viewers:[{user_id:'two',name:'Reader',email:'reader@example.org'}],
+    }]});
+    return Promise.resolve({});
+  });
+  let confirmation;
+  vi.spyOn(Modal,'confirm').mockImplementation(value => { confirmation = value; });
+
+  enter();
+  await vi.waitFor(() => expect(document.querySelectorAll('#admin-tabs button')).toHaveLength(6));
+  clickAdminTab('Project access');
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Add a project member'));
+  const account = document.querySelector('[aria-label="Account to add to project"]');
+  account.value = 'two';
+  account.dispatchEvent(new Event('change'));
+  document.querySelector('.admin-project-add-member button[type="submit"]').click();
+
+  expect(confirmation.message).toContain('Existing direct dashboard access to Revenue remains independent');
+  expect(confirmation.message).toContain('stays active if project membership is later removed');
+});
+
 
 it('sanitizes diagnostic reports to status and bounded runtime fields', () => {
   const report = buildDiagnosticReport(
@@ -120,7 +344,7 @@ it('shows generic unavailable states without rendering raw request errors', asyn
     return Promise.resolve({});
   });
   enter();
-  await vi.waitFor(() => expect(document.querySelectorAll('#admin-tabs button')).toHaveLength(5));
+  await vi.waitFor(() => expect(document.querySelectorAll('#admin-tabs button')).toHaveLength(6));
   clickAdminTab('System diagnostics');
   document.querySelector('.admin-diagnostic-actions button').click();
   await vi.waitFor(() => expect(document.body.textContent).toContain('API liveness'));
@@ -135,7 +359,7 @@ it('keeps diagnostics available when the admin data endpoint is unavailable', as
   vi.spyOn(Http,'get').mockRejectedValue(new Error('database connection includes secrets'));
   enter();
   await vi.waitFor(() => expect(document.body.textContent).toContain('System diagnostics are available below'));
-  expect(document.querySelectorAll('#admin-tabs button')).toHaveLength(5);
+  expect(document.querySelectorAll('#admin-tabs button')).toHaveLength(6);
   expect(document.body.textContent).not.toContain('database connection includes secrets');
 });
 
@@ -152,7 +376,7 @@ it('preserves the not-ready state returned as HTTP 503', async () => {
     return Promise.resolve({});
   });
   enter();
-  await vi.waitFor(() => expect(document.querySelectorAll('#admin-tabs button')).toHaveLength(5));
+  await vi.waitFor(() => expect(document.querySelectorAll('#admin-tabs button')).toHaveLength(6));
   clickAdminTab('System diagnostics');
   document.querySelector('.admin-diagnostic-actions button').click();
   await vi.waitFor(() => expect(document.body.textContent).toContain('API readiness'));
@@ -171,7 +395,7 @@ it('renders health results before a pending administrator diagnostics request se
     return Promise.resolve({});
   });
   enter();
-  await vi.waitFor(() => expect(document.querySelectorAll('#admin-tabs button')).toHaveLength(5));
+  await vi.waitFor(() => expect(document.querySelectorAll('#admin-tabs button')).toHaveLength(6));
   clickAdminTab('System diagnostics');
   document.querySelector('.admin-diagnostic-actions button').click();
   await vi.waitFor(() => expect(document.body.textContent).toContain('API liveness'));
@@ -216,7 +440,7 @@ it('ignores a diagnostics response from a tab that was closed and reopened', asy
     return Promise.resolve({});
   });
   enter();
-  await vi.waitFor(() => expect(document.querySelectorAll('#admin-tabs button')).toHaveLength(5));
+  await vi.waitFor(() => expect(document.querySelectorAll('#admin-tabs button')).toHaveLength(6));
   clickAdminTab('System diagnostics');
   document.querySelector('.admin-diagnostic-actions button:first-child').click();
   await vi.waitFor(() => expect(document.body.textContent).toContain('still loading'));

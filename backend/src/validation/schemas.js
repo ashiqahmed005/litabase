@@ -43,6 +43,9 @@ const projectUpdate = Joi.object({
 const projectMember = Joi.object({
   role: Joi.string().valid('author', 'reader').required(),
 }).required();
+const projectPublication = Joi.object({
+  dashboard_snapshot: Joi.string().hex().length(32).required(),
+}).required();
 
 // ── Connections ───────────────────────────────────────────────────────────────
 const connectionType = Joi.string().valid('postgres', 'mysql', 'sqlite', 'clickhouse');
@@ -309,7 +312,7 @@ const alertUpdate = Joi.object(alertFields).min(1);
 
 module.exports = {
   register, login, invite, grant,
-  projectCreate, projectUpdate, projectMember,
+  projectCreate, projectUpdate, projectMember, projectPublication,
   connectionCreate, connectionUpdate, connectionPreview, tableVisibility,
   tableDraftInspect, tableDraftPreview, dashboardDraft,
   queryCreate, queryUpdate, queryRun, queryRunSaved, dashboardFilter, dashboardFilters,

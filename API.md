@@ -86,6 +86,9 @@ administrator.
 | GET | `/api/projects/:id/members` | Admin | List project members |
 | PUT | `/api/projects/:id/members/:userId` | Admin | Set a member as `author` (installation editor) or `reader` |
 | DELETE | `/api/projects/:id/members/:userId` | Admin | Remove a member and their project source grants |
+| GET | `/api/projects/:id/publications` | Admin | List project dashboards and project/direct publication state |
+| PUT | `/api/projects/:id/publications/:dashboardId` | Admin | Publish the reviewed dashboard snapshot to project members |
+| DELETE | `/api/projects/:id/publications/:dashboardId` | Admin | Withdraw only the project publication path |
 | GET | `/api/projects/:id/sources` | Admin | List linked sources and explicit source grants |
 | PUT | `/api/projects/:id/sources/:connectionId` | Admin | Link a connection to the project |
 | DELETE | `/api/projects/:id/sources/:connectionId` | Admin | Unlink a connection from the project |
@@ -98,8 +101,9 @@ not move resources between projects. A project query or model requires an
 explicit project source grant in addition to the project source link; legacy
 installation connection grants never imply project access and project grants
 never create legacy connection grants. Project dashboards and saved
-definitions are not exposed through legacy shares, embed grants, schedules, or
-alerts. Project publication and delivery support is not part of this release.
+definitions are not exposed through embed grants, schedules, or alerts.
+Project dashboards may be explicitly published to project members or directly
+shared with a viewer; these are independent access paths.
 
 `GET /api/dashboards`, `GET /api/queries`, and `GET /api/models` accept
 `?project_id=<uuid>` to list one project's resources or `?scope=legacy` to
@@ -442,10 +446,10 @@ Project readers can discover project metadata but cannot open project drafts
 or use project sources. Project authors can create and edit their own drafts
 when they also hold explicit source access. Administrators manage projects,
 members, and sources, but still require explicit source access to use a
-project connection. Project publication, embedding, and delivery paths are
-planned follow-up work; requests that would expose a project object through
-those legacy paths fail closed. The table and examples below describe the
-full project permission contract and future publication behavior.
+project connection. Project publication is supported by the routes above.
+Embedding and delivery remain separate capabilities and do not follow from
+project membership or dashboard grants. The table and examples below describe
+the full project permission contract.
 
 ### Permissions
 
@@ -459,7 +463,7 @@ describe rights within one project. They confer no access to another project.
 | Discover project | All | Joined | Joined | No |
 | Manage members, sources and shares | Yes | No | No | No |
 | Edit private drafts | Any draft | Own only | No | No |
-| Publish or replace a publication | Review required | No | No | No |
+| Publish or replace a project publication | Review every data source | No | No | No |
 | Open dashboard results | Source access required | Project publications, own drafts with source access | Project publications | Directly shared publication only |
 | Inspect schema or SQL, query, export query results | Source access required | Source access required | No | No |
 | Schedule delivery | All pinned sources required | Own dashboard, delivery grant and all pinned sources | No | No |
@@ -479,12 +483,27 @@ the project's saved definitions.
 Publishing requires an admin to review the audience, layout, cards and pinned
 query revisions with access to the affected sources. Keep new dashboards
 private until explicitly published for a chosen audience or delivery channel.
-Project readers and authors can see current and future project publications.
+Project readers and authors can see explicitly published project dashboards.
 A direct grant only covers the named dashboard. Both audiences see its
-current approved publication. Removing the project audience leaves direct
-shares intact. Returning to private requires withdrawing all publication
-paths, including embeds and deliveries. A draft edit never changes a
-publication. Reject stale share or publication reviews with `409`.
+current published dashboard. Removing the project audience leaves direct
+shares intact. A draft edit never silently changes a publication: while any
+project publication, direct dashboard grant, schedule, delivery grant, or
+active embed grant exists, dashboard edits are rejected until those paths are
+withdrawn. Reject stale share or publication reviews with `409`.
+
+`GET /api/projects/:id/publications` is administrator-only and returns
+`{dashboard_id,name,published,published_at,direct_viewers}` for each dashboard
+in the project. `direct_viewers` contains `{user_id,name,email}` records for
+the dashboard's direct grants. To publish, first read `share_snapshot` from
+`GET /api/dashboards/:dashboardId`, review the dashboard, then send
+`PUT /api/projects/:id/publications/:dashboardId` with
+`{ "dashboard_snapshot": "<32-character snapshot>" }`. The administrator
+must have explicit project source access for every data widget; text-only
+dashboards need no source grant. A stale snapshot returns `409`. Repeating a
+publish with the same current snapshot is idempotent. `DELETE` withdraws only
+the project publication; direct grants remain effective. All three routes
+require a current administrator role and are audited as administrative
+changes.
 
 The published view returns only approved display fields and pinned widget
 results. It grants no source access, SQL, raw drill-through, export or

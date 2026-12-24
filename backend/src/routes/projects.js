@@ -8,6 +8,7 @@ const ctrl = require('../controllers/projectController');
 router.param('id', validateId);
 router.param('userId', validateId);
 router.param('connectionId', validateId);
+router.param('dashboardId', validateId);
 router.use(authenticate);
 
 router.get('/', asyncHandler(ctrl.list));
@@ -25,5 +26,10 @@ router.put('/:id/sources/:connectionId', requireRole('admin'), asyncHandler(ctrl
 router.delete('/:id/sources/:connectionId', requireRole('admin'), asyncHandler(ctrl.unlinkSource));
 router.put('/:id/sources/:connectionId/grants/:userId', requireRole('admin'), asyncHandler(ctrl.grantSource));
 router.delete('/:id/sources/:connectionId/grants/:userId', requireRole('admin'), asyncHandler(ctrl.revokeSource));
+
+router.get('/:id/publications', requireRole('admin'), asyncHandler(ctrl.listPublications));
+router.put('/:id/publications/:dashboardId', requireRole('admin'), validate(schemas.projectPublication),
+  asyncHandler(ctrl.publishDashboard));
+router.delete('/:id/publications/:dashboardId', requireRole('admin'), asyncHandler(ctrl.withdrawDashboard));
 
 module.exports = router;

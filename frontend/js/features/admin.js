@@ -5,13 +5,17 @@ import { Store } from '../core/store.js';
 import { Modal } from '../ui/modal.js';
 import { Toast } from '../ui/toast.js';
 import { manageDashboardEmbeds } from './embeds.js';
+import { ProjectService } from '../services/project.service.js';
+import { DashboardService } from '../services/dashboard.service.js';
 
-const views = ['Members', 'Invitations', 'Embeds', 'Audit log', 'System diagnostics'];
+const views = ['Members', 'Project access', 'Invitations', 'Embeds', 'Audit log', 'System diagnostics'];
 let selected = 'Members';
 let snapshot;
 let generation = 0;
 let diagnosticReport;
 let diagnosticRunGeneration = 0;
+let projectAccessGeneration = 0;
+let selectedProjectAccessId = null;
 
 function button(label, onClick, style = 'secondary') {
   return h('button', { type:'button', class:'btn btn-sm btn-' + style, onClick }, label);
@@ -104,15 +108,295 @@ function member(user) {
   }
   const save = button('Save role', () => confirm('role', 'Change role for ' + user.email + '?',
     'Change to ' + role.value + ', sign out existing sessions and clear all previous grants.'));
+  save.setAttribute('aria-label', 'Save role for ' + user.name);
   save.disabled = true;
   role.addEventListener('change', () => { save.disabled = role.value === user.role; });
   const action = user.suspended ? 'Resume' : 'Suspend';
+  const remove = button('Remove', () => confirm('remove', 'Remove ' + user.email + '?',
+    'This permanently deletes the account and grants. Saved objects remain without their owner.'), 'danger');
+  remove.setAttribute('aria-label', 'Remove ' + user.name);
   return row(user.name, detail, role, save,
     button('Access', () => grants(user)),
     button(action, () => confirm(action.toLowerCase(), action + ' ' + user.email + '?',
       'The member must sign in again. Paused schedules require manual reactivation.')),
-    button('Remove', () => confirm('remove', 'Remove ' + user.email + '?',
-      'This permanently deletes the account and grants. Saved objects remain without their owner.'), 'danger'));
+    remove);
+}
+
+function projectMemberRoleSelect(member) {
+  const rolesForMember = member.installation_role === 'editor' ? ['reader', 'author'] : ['reader'];
+  const select = h('select', {
+    class:'select',
+    'aria-label':`Project role for ${member.email}`,
+    disabled:member.suspended ? '' : null,
+  }, rolesForMember.map(role => h('option', {value:role}, role[0].toUpperCase() + role.slice(1))));
+  select.value = rolesForMember.includes(member.role) ? member.role : 'reader';
+  return select;
+}
+
+function projectAccessFailure(target, retry) {
+  target.replaceChildren(
+    h('p', {class:'admin-summary', role:'alert'}, 'Project access is unavailable. Refresh and retry.'),
+    button('Retry', retry, 'primary'),
+  );
+}
+
+function projectAccess() {
+  const current = ++projectAccessGeneration;
+  const content = document.getElementById('admin-content');
+  content.replaceChildren(h('p', {role:'status'}, 'Loading project access…'));
+  const isCurrent = () => current === projectAccessGeneration
+    && selected === 'Project access' && Store.getUser()?.role === 'admin';
+
+  const renderProject = async (projects, projectId) => {
+    if (!isCurrent()) return;
+    const project = projects.find(item => item.id === projectId);
+    if (!project) {
+      projectAccessFailure(content, () => projectAccess());
+      return;
+    }
+    content.replaceChildren(h('p', {role:'status'}, 'Loading members and dashboard access…'));
+    let members;
+    let publicationState;
+    let projectSources;
+    try {
+      [members, publicationState, projectSources] = await Promise.all([
+        ProjectService.members(projectId),
+        ProjectService.publications(projectId),
+        ProjectService.sources(projectId),
+      ]);
+    } catch {
+      if (isCurrent()) projectAccessFailure(content, () => renderProject(projects, projectId));
+      return;
+    }
+    if (!isCurrent()) return;
+    const projectMembers = Array.isArray(members) ? members : [];
+    const dashboards = Array.isArray(publicationState?.items) ? publicationState.items : [];
+    const sources = Array.isArray(projectSources) ? projectSources : [];
+    const activeMembers = projectMembers.filter(item => !item.suspended);
+    const publishedCount = dashboards.filter(item => item.published).length;
+    const projectSelect = h('select', {
+      class:'select',
+      id:'project-access-project',
+      'aria-label':'Project to manage',
+      onChange:event => {
+        selectedProjectAccessId = event.target.value;
+        projectAccess();
+      },
+    }, projects.map(item => h('option', {value:item.id}, item.name)));
+    projectSelect.value = projectId;
+
+    const availableAccounts = (snapshot.accounts || []).filter(account =>
+      !account.suspended && account.role !== 'admin'
+      && !projectMembers.some(item => item.user_id === account.id));
+    const accountSelect = h('select', {class:'select','aria-label':'Account to add to project'},
+      h('option', {value:''}, 'Choose an existing account'),
+      availableAccounts.map(account => h('option', {value:account.id}, `${account.name} · ${account.email} (${account.role})`)));
+    const newRole = h('select', {class:'select','aria-label':'New project role'},
+      h('option', {value:'reader'}, 'Reader'), h('option', {value:'author'}, 'Author'));
+    accountSelect.addEventListener('change', () => {
+      const account = availableAccounts.find(item => item.id === accountSelect.value);
+      const authorOption = [...newRole.options].find(option => option.value === 'author');
+      authorOption.disabled = account?.role !== 'editor';
+      if (authorOption.disabled) newRole.value = 'reader';
+    });
+    const addMember = h('form', {
+      class:'admin-project-add-member admin-list',
+      onSubmit:event => {
+        event.preventDefault();
+        const account = availableAccounts.find(item => item.id === accountSelect.value);
+        if (!account) return;
+        const role = newRole.value === 'author' && account.role === 'editor' ? 'author' : 'reader';
+        const existingDirect = dashboards.flatMap(dashboard => (dashboard.direct_viewers || [])
+          .filter(viewer => viewer.user_id === account.id)
+          .map(() => dashboard.name));
+        const directSummary = existingDirect.length
+          ? `Existing direct dashboard access to ${existingDirect.join(', ')} remains independent and stays active if project membership is later removed.`
+          : 'Direct dashboard shares remain separate; any direct access stays active if project membership is later removed.';
+        Modal.confirm({
+          title:`Add ${account.name} to ${project.name}?`,
+          message:role === 'author'
+            ? `This grants project author access. Authors can edit their own project drafts when they have separate source access, and can view project publications. This does not grant SQL or source access. ${publishedCount} current dashboard publication${publishedCount === 1 ? '' : 's'} will be visible. ${directSummary} Delivery grants remain separate.`
+            : `This grants project reader access to ${publishedCount} currently published dashboard${publishedCount === 1 ? '' : 's'}, and future project publications. It does not grant SQL or source access. ${directSummary} Delivery grants remain separate.`,
+          confirmLabel:'Add member',
+          onConfirm:async () => {
+            try {
+              await ProjectService.setMember(projectId, account.id, role);
+              Toast.success('Project access updated');
+              if (isCurrent()) await renderProject(projects, projectId);
+            } catch {
+              if (isCurrent()) Toast.error('Unable to update project access. Refresh and retry.');
+            }
+          },
+        });
+      },
+    },
+    h('div', {class:'admin-row'},
+      h('div', {}, h('strong', {}, 'Add a project member'),
+        h('div', {class:'admin-meta'}, 'Choose an existing installation account. Project membership does not grant database access.')),
+      h('div', {class:'admin-actions'}, accountSelect, newRole,
+        h('button', {
+          type:'submit',class:'btn btn-sm btn-primary',disabled:availableAccounts.length ? null : '',
+        }, 'Add member'))));
+
+    const memberRows = projectMembers.map(item => {
+      const direct = dashboards.flatMap(dashboard => (dashboard.direct_viewers || [])
+        .filter(viewer => viewer.user_id === item.user_id)
+        .map(() => dashboard.name));
+      const role = projectMemberRoleSelect(item);
+      const save = button('Save role', () => {
+        if (role.value === item.role) return;
+        const publishedText = role.value === 'reader'
+          ? `${publishedCount} project-published dashboard${publishedCount === 1 ? '' : 's'}`
+          : 'project publications and their own drafts when they have source access';
+        Modal.confirm({
+          title:`Change ${item.name}'s project role?`,
+          message:`This changes project access to ${publishedText}. It does not grant SQL/source access. ${direct.length ? `Their direct dashboard share${direct.length === 1 ? '' : 's'} (${direct.join(', ')}) remain independently active.` : 'Direct dashboard shares remain independently managed.'}`,
+          confirmLabel:'Save role',
+          onConfirm:async () => {
+            try {
+              await ProjectService.setMember(projectId, item.user_id, role.value);
+              Toast.success('Project role updated');
+              if (isCurrent()) await renderProject(projects, projectId);
+            } catch {
+              if (isCurrent()) Toast.error('Unable to update project role. Refresh and retry.');
+            }
+          },
+        });
+      });
+      save.setAttribute('aria-label', `Save project role for ${item.name}`);
+      save.disabled = Boolean(item.suspended) || role.value === item.role;
+      role.addEventListener('change', () => { save.disabled = Boolean(item.suspended) || role.value === item.role; });
+      const revoke = button('Remove', () => Modal.confirm({
+        title:`Remove ${item.name} from ${project.name}?`,
+        message:`This removes project membership and project source grants. Project-published dashboards will no longer be visible through membership. ${direct.length ? `Direct access to ${direct.join(', ')} remains active.` : 'Any direct dashboard grants are separate and will remain active.'}`,
+        confirmLabel:'Remove member',
+        onConfirm:async () => {
+          try {
+            await ProjectService.removeMember(projectId, item.user_id);
+            Toast.success('Project member removed');
+            if (isCurrent()) await renderProject(projects, projectId);
+          } catch {
+            if (isCurrent()) Toast.error('Unable to remove project member. Refresh and retry.');
+          }
+        },
+      }), 'danger');
+      revoke.setAttribute('aria-label', `Remove ${item.name} from ${project.name}`);
+      const detail = `${item.email} · ${item.suspended ? 'Suspended' : 'Active'} · ${direct.length
+        ? `Direct dashboard access: ${direct.join(', ')}` : 'No direct dashboard shares'}`;
+      return row(item.name, detail, role, save, revoke);
+    });
+
+    const dashboardRows = dashboards.map(dashboard => {
+      const direct = Array.isArray(dashboard.direct_viewers) ? dashboard.direct_viewers : [];
+      const directText = direct.length
+        ? direct.map(viewer => viewer.name || viewer.email).join(', ')
+        : 'none';
+      const action = button(dashboard.published ? 'Withdraw project access' : 'Publish to project', async () => {
+        if (dashboard.published) {
+          Modal.confirm({
+            title:`Withdraw ${dashboard.name} from ${project.name}?`,
+            message:`This removes project-member access to this publication. Direct dashboard guests (${directText}) keep their separate access. Embeds and scheduled reports are managed separately.`,
+            confirmLabel:'Withdraw publication',
+            onConfirm:async () => {
+              try {
+                await ProjectService.withdrawDashboard(projectId, dashboard.dashboard_id);
+                Toast.success('Project publication withdrawn');
+                if (isCurrent()) await renderProject(projects, projectId);
+              } catch {
+                if (isCurrent()) Toast.error('Unable to withdraw this publication. Refresh and retry.');
+              }
+            },
+          });
+          return;
+        }
+        let currentDashboard;
+        try {
+          currentDashboard = await DashboardService.get(dashboard.dashboard_id);
+        } catch {
+          if (isCurrent()) Toast.error('Unable to review this dashboard. Refresh and retry.');
+          return;
+        }
+        if (!isCurrent()) return;
+        const queryWidgets = (Array.isArray(currentDashboard?.widgets) ? currentDashboard.widgets : [])
+          .filter(widget => widget.chart_type !== 'text' && Boolean(widget.query_id));
+        const sourceIds = [...new Set(queryWidgets.map(widget => widget.connection_id).filter(Boolean))];
+        const unresolvedWidgetCount = queryWidgets.filter(widget => !widget.connection_id).length;
+        const sourceById = new Map(sources.map(source => [source.connection_id, source]));
+        const missingIds = sourceIds.filter(id => !sourceById.has(id));
+        if (unresolvedWidgetCount || missingIds.length) {
+          Toast.error('Cannot publish yet. Confirm that every dashboard query uses a linked project source and that you have source access, then refresh.');
+          return;
+        }
+        const sourceLabels = sourceIds.map(id => {
+          const source = sourceById.get(id);
+          return `${source.name} (${source.type})`;
+        });
+        const sourceReview = sourceLabels.length
+          ? `Data sources used by widgets: ${sourceLabels.join(', ')}. Review each source and its audience before publishing.`
+          : 'Data sources: none (text-only dashboard).';
+        const directNow = direct.length ? `Direct guests (${directText}) remain an independent access path.`
+          : 'Direct dashboard guests, embeds, and scheduled reports remain separate and unchanged.';
+        Modal.confirm({
+          title:`Publish ${dashboard.name} to ${project.name}?`,
+          message:`This makes the reviewed dashboard visible to ${activeMembers.length} active project member${activeMembers.length === 1 ? '' : 's'} and future project readers/authors. ${sourceReview} It does not grant SQL, source, export, or delivery access. ${directNow} Editing stays locked while this publication is active.`,
+          confirmLabel:'Publish to project',
+          onConfirm:async () => {
+            try {
+              await ProjectService.publishDashboard(
+                projectId, dashboard.dashboard_id, currentDashboard.share_snapshot,
+              );
+              Toast.success('Dashboard published to project');
+              if (isCurrent()) await renderProject(projects, projectId);
+            } catch (error) {
+              if (isCurrent()) Toast.error(error?.status === 409
+                ? 'This dashboard changed while you reviewed it. Refresh and review it again.'
+                : 'Unable to publish this dashboard. Refresh and retry.');
+            }
+          },
+        });
+      }, dashboard.published ? 'danger' : 'primary');
+      const detail = dashboard.published
+        ? `Visible to ${activeMembers.length} active project member${activeMembers.length === 1 ? '' : 's'}; no SQL/source access. Direct guests: ${directText}. ${dashboard.published_at ? `Published ${new Date(dashboard.published_at).toLocaleString()}.` : ''}`
+        : `Private to authorized authors until published. Direct guests: ${directText}. Embeds and scheduled reports are separate.`;
+      return row(dashboard.name, detail, action);
+    });
+
+    const intro = h('p', {class:'admin-summary'},
+      `${project.name} · ${projectMembers.length} member${projectMembers.length === 1 ? '' : 's'} · ` +
+      `${publishedCount} project publication${publishedCount === 1 ? '' : 's'}. Project membership never grants SQL/source access.`);
+    const picker = h('div', {class:'admin-project-access-picker'},
+      h('label', {for:'project-access-project'}, 'Project'), projectSelect);
+    const memberList = h('div', {class:'admin-list', 'aria-label':'Project members'},
+      memberRows.length ? memberRows : row('No project members', 'Add an account to grant project access.'));
+    const dashboardList = h('div', {class:'admin-list', 'aria-label':'Project dashboard publications'},
+      dashboardRows.length ? dashboardRows : row('No dashboards', 'Create a dashboard in this project before publishing.'));
+    content.replaceChildren(
+      intro,
+      picker,
+      h('h3', {}, 'Project members'),
+      h('p', {class:'admin-summary'}, 'Readers and authors see only explicit project publications. Authors can edit their own drafts only with separate source access. Direct dashboard shares remain independent.'),
+      addMember,
+      memberList,
+      h('h3', {}, 'Project dashboard publications'),
+      h('p', {class:'admin-summary'}, 'Publishing is explicit. Project readers see the published view, not SQL, source access, or private drafts.'),
+      dashboardList,
+    );
+  };
+
+  ProjectService.list().then(projects => {
+    if (!isCurrent()) return;
+    const list = Array.isArray(projects) ? projects : [];
+    if (!list.length) {
+      content.replaceChildren(h('p', {class:'admin-summary'}, 'No projects are available to manage.'));
+      return;
+    }
+    const projectId = list.some(item => item.id === selectedProjectAccessId)
+      ? selectedProjectAccessId : list[0].id;
+    selectedProjectAccessId = projectId;
+    return renderProject(list, projectId);
+  }).catch(() => {
+    if (isCurrent()) projectAccessFailure(content, () => projectAccess());
+  });
 }
 
 function safeText(value) {
@@ -253,18 +537,24 @@ function boundedReadiness(timeoutMs = 1500) {
   });
 }
 
-function render() {
+function render({ focusTab = false } = {}) {
   const tabs = document.getElementById('admin-tabs');
   tabs.replaceChildren(...views.map(view => {
-    const el = button(view, () => { selected = view; render(); });
+    const el = button(view, () => { selected = view; render({ focusTab:true }); });
     el.setAttribute('aria-pressed', String(selected === view));
     return el;
   }));
+  if (focusTab) tabs.querySelector('[aria-pressed="true"]')?.focus();
   const inviteButton = document.getElementById('invite-member');
   if (inviteButton) inviteButton.hidden = selected === 'System diagnostics';
   if (selected === 'System diagnostics') {
     return diagnostics();
   }
+  if (selected === 'Project access') {
+    projectAccess();
+    return;
+  }
+  projectAccessGeneration++;
   diagnosticRunGeneration += 1;
   const { accounts, invites, events } = snapshot;
   let items, summary;

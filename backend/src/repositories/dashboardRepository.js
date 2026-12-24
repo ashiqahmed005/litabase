@@ -2,7 +2,26 @@ const db = require('../db');
 const { ForbiddenError, ConflictError } = require('../errors/AppError');
 const shareSnapshotExpression = require('./dashboardSnapshot');
 const projectRepo = require('./projectRepository');
+const projectPublications = require('./projectPublicationRepository');
 const projectSource = (projectExpr, connectionExpr, userExpr) => projectRepo.sourceAccessSql(projectExpr, connectionExpr, userExpr);
+
+function memberSql(projectExpr, userExpr) {
+  return `EXISTS (SELECT 1 FROM project_members pm JOIN users pu ON pu.id=pm.user_id
+    WHERE pm.project_id=${projectExpr} AND pm.user_id=${userExpr} AND NOT pu.suspended)`;
+}
+
+function hasDirectGrant(dashboardExpr, userExpr) {
+  return `EXISTS (SELECT 1 FROM dashboard_grants dg
+    WHERE dg.dashboard_id=${dashboardExpr} AND dg.user_id=${userExpr})`;
+}
+
+function canReadSql(dashboardAlias, revisionAlias, userExpr) {
+  const legacySource = `EXISTS (SELECT 1 FROM connection_grants cg
+    WHERE cg.user_id=${userExpr} AND cg.connection_id=${revisionAlias}.connection_id)`;
+  const projectSourceAccess = projectSource(`${dashboardAlias}.project_id`, `${revisionAlias}.connection_id`, userExpr);
+  return `((${dashboardAlias}.project_id IS NULL AND ${legacySource})
+    OR (${dashboardAlias}.project_id IS NOT NULL AND ${projectSourceAccess}))`;
+}
 
 async function editDashboard(id, user, write) {
   const client = await db.pool.connect();
@@ -12,6 +31,15 @@ async function editDashboard(id, user, write) {
     if (!row.rowCount) throw new ForbiddenError();
     const dashboard = row.rows[0];
     if (dashboard.project_id) {
+      const published = await client.query(
+        `SELECT 1 FROM project_dashboard_publications WHERE dashboard_id=$1
+         UNION ALL SELECT 1 FROM dashboard_grants WHERE dashboard_id=$1
+         UNION ALL SELECT 1 FROM schedules WHERE dashboard_id=$1
+         UNION ALL SELECT 1 FROM delivery_grants WHERE dashboard_id=$1
+         UNION ALL SELECT 1 FROM dashboard_embed_grants
+           WHERE dashboard_id=$1 AND revoked_at IS NULL AND expires_at>NOW()
+         LIMIT 1`, [id]);
+      if (published.rowCount) throw new ForbiddenError('Withdraw dashboard shares before editing this publication.');
       if (user.role === 'viewer') throw new ForbiddenError();
       if (user.role !== 'admin') {
         if (dashboard.created_by !== user.id) throw new ForbiddenError();
@@ -51,7 +79,8 @@ async function editDashboard(id, user, write) {
 
 function scope(user, param) {
   if (user?.role === 'viewer') {
-    return `d.project_id IS NULL AND EXISTS (SELECT 1 FROM dashboard_grants WHERE dashboard_id=d.id AND user_id=${param})`;
+    return `(${hasDirectGrant('d.id', param)}
+      OR ${projectPublications.memberPublicationAccessSql('d', param)})`;
   }
   if (user?.role === 'editor') {
     return `(
@@ -73,6 +102,7 @@ function scope(user, param) {
           WHERE w.dashboard_id=d.id AND NOT (${projectSource('d.project_id', 'q.connection_id', param)})
         )
       )
+      OR ${projectPublications.memberPublicationAccessSql('d', param)}
     )`;
   }
   return null;
@@ -91,19 +121,28 @@ async function findAll(user, { projectId, legacy } = {}) {
   if (projectId) {
     params.push(projectId);
     conditions.push(`d.project_id = $${params.length}`);
+    if (user?.role === 'viewer') {
+      conditions.push(projectPublications.memberPublicationAccessSql('d', '$1'));
+    }
   } else if (legacy) {
-    conditions.push('d.project_id IS NULL');
+    conditions.push(user?.role === 'viewer'
+      ? `(d.project_id IS NULL OR ${hasDirectGrant('d.id', '$1')})`
+      : 'd.project_id IS NULL');
   }
   const where = conditions.length ? 'WHERE ' + conditions.join(' AND ') : '';
+  const visibleProject = user?.role === 'viewer'
+    ? `CASE WHEN d.project_id IS NULL OR ${memberSql('d.project_id', '$1')}
+        THEN d.project_id ELSE NULL::uuid END AS access_project_id`
+    : 'd.project_id AS access_project_id';
   const { rows } = await db.query(
-    `SELECT d.*, u.name AS created_by_name,
+    `SELECT d.*, ${visibleProject}, u.name AS created_by_name,
        (SELECT COUNT(*) FROM widgets w WHERE w.dashboard_id = d.id) AS widget_count
      FROM dashboards d
      LEFT JOIN users u ON u.id = d.created_by
      ${where}
      ORDER BY d.updated_at DESC`, params
   );
-  return rows;
+  return rows.map(({ access_project_id: project_id, ...row }) => ({ ...row, project_id }));
 }
 
 async function findById(id) {
@@ -160,22 +199,24 @@ async function findWithWidgets(id, user) {
   const dashArgs = user?.id && !admin ? [id, user.id] : [id];
   const widgetArgs = user?.id ? [id, user.id] : [id];
   const canDrillDown = user?.role === 'admin' || user?.role === 'editor';
-  const legacyJoin = admin
-    ? 'EXISTS (SELECT 1 FROM connection_grants WHERE user_id=$2 AND connection_id=q.connection_id)'
-    : 'TRUE';
-  const widgetJoin = user?.id
-    ? `(CASE WHEN d.project_id IS NULL THEN (${legacyJoin})
-        ELSE ${projectSource('d.project_id', 'q.connection_id', '$2')} END)`
-    : 'd.project_id IS NULL';
+  const readSql = user?.id ? canReadSql('d', 'r', '$2') : 'FALSE';
+  const visibleProject = user?.id && user.role === 'viewer'
+    ? `CASE WHEN d.project_id IS NULL OR ${memberSql('d.project_id', '$2')}
+        THEN d.project_id ELSE NULL::uuid END AS access_project_id`
+    : 'd.project_id AS access_project_id';
   const [dashResult, widgetResult] = await Promise.all([
     db.query(`SELECT d.*,
+       ${visibleProject},
        ${shareSnapshotExpression()} AS share_snapshot
        FROM dashboards d WHERE d.id = $1 ${access ? 'AND ' + access : ''}`, dashArgs),
     db.query(
-      `SELECT w.*, q.name AS query_name${canDrillDown ? ', q.sql_text, q.connection_id, c.type AS connection_type' : ''}
+      `SELECT w.*, r.name AS query_name${canDrillDown ? `,
+         CASE WHEN ${readSql} THEN r.sql_text ELSE NULL END AS sql_text,
+         CASE WHEN ${readSql} THEN r.connection_id ELSE NULL END AS connection_id,
+         CASE WHEN ${readSql} THEN c.type ELSE NULL END AS connection_type` : ''}
        FROM widgets w JOIN dashboards d ON d.id=w.dashboard_id
-       LEFT JOIN query_revisions q ON q.id = w.revision_id AND ${widgetJoin}
-       LEFT JOIN connections c ON c.id=q.connection_id
+       LEFT JOIN query_revisions r ON r.id = w.revision_id AND r.query_id=w.query_id
+       LEFT JOIN connections c ON c.id=r.connection_id
        WHERE w.dashboard_id = $1 ${access ? 'AND ' + access : ''}
        ORDER BY CASE WHEN jsonb_typeof(w.position->'order')='number'
          THEN (w.position->>'order')::numeric END NULLS LAST, w.created_at ASC, w.id ASC`,
@@ -184,7 +225,8 @@ async function findWithWidgets(id, user) {
   ]);
 
   if (!dashResult.rows[0]) return null;
-  return { ...dashResult.rows[0], widgets: widgetResult.rows };
+  const { access_project_id: project_id, ...dashboard } = dashResult.rows[0];
+  return { ...dashboard, project_id, widgets: widgetResult.rows };
 }
 
 async function create({ name, description, createdBy, projectId }) {

@@ -27,6 +27,7 @@ const MIGRATIONS = [
   'migrations/016-sample-project.sql',
   'migrations/017-dashboard-draft-key.sql',
   'migrations/018-dashboard-draft-fingerprint.sql',
+  'migrations/019-project-dashboard-publications.sql',
 ];
 const MIGRATION_012 = fs.readFileSync(
   path.join(__dirname, '../src/db/migrations/012-projects.sql'), 'utf8'
@@ -48,6 +49,9 @@ const MIGRATION_017 = fs.readFileSync(
 ).replace(/\r\n/g, '\n');
 const MIGRATION_018 = fs.readFileSync(
   path.join(__dirname, '../src/db/migrations/018-dashboard-draft-fingerprint.sql'), 'utf8'
+).replace(/\r\n/g, '\n');
+const MIGRATION_019 = fs.readFileSync(
+  path.join(__dirname, '../src/db/migrations/019-project-dashboard-publications.sql'), 'utf8'
 ).replace(/\r\n/g, '\n');
 
 const adminId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -291,7 +295,7 @@ async function check() {
 
     db = require('../src/db');
     await db.migrate();
-    assert.equal((await db.query('SELECT count(*) FROM litabase_migrations')).rows[0].count, '18');
+    assert.equal((await db.query('SELECT count(*) FROM litabase_migrations')).rows[0].count, '19');
     const ledger12 = (await db.query('SELECT filename,checksum FROM litabase_migrations WHERE version=12')).rows[0];
     assert.equal(ledger12.filename, 'migrations/012-projects.sql');
     assert.equal(ledger12.checksum, checksum(MIGRATION_012));
@@ -313,11 +317,15 @@ async function check() {
     const ledger18 = (await db.query('SELECT filename,checksum FROM litabase_migrations WHERE version=18')).rows[0];
     assert.equal(ledger18.filename, 'migrations/018-dashboard-draft-fingerprint.sql');
     assert.equal(ledger18.checksum, checksum(MIGRATION_018));
+    const ledger19 = (await db.query('SELECT filename,checksum FROM litabase_migrations WHERE version=19')).rows[0];
+    assert.equal(ledger19.filename, 'migrations/019-project-dashboard-publications.sql');
+    assert.equal(ledger19.checksum, checksum(MIGRATION_019));
     assert.deepEqual(await legacySnapshot(sql => db.query(sql)), beforeLegacy);
     assert.equal((await db.query('SELECT count(*) FROM projects')).rows[0].count, '0');
     assert.equal((await db.query('SELECT count(*) FROM project_members')).rows[0].count, '0');
     assert.equal((await db.query('SELECT count(*) FROM project_sources')).rows[0].count, '0');
     assert.equal((await db.query('SELECT count(*) FROM project_source_grants')).rows[0].count, '0');
+    assert.equal((await db.query('SELECT count(*) FROM project_dashboard_publications')).rows[0].count, '0');
     assert.equal((await db.query(
       'SELECT count(*) FROM dashboards WHERE project_id IS NOT NULL'
     )).rows[0].count, '0');
@@ -369,6 +377,144 @@ async function check() {
     ).set('Authorization', 'Embed ' + embedToken).expect(200);
     assert.equal(embedded.body.id, dash1Id);
     assert.equal(embedded.body.widgets[0].id, widgetId);
+
+    // Real PostgreSQL permission exercise for project publication and direct
+    // guest access. The connection points only at the disposable source DB.
+    const cryptoPassword = crypto.randomBytes(24).toString('hex');
+    await admin.query(`CREATE ROLE lita_project_reader LOGIN PASSWORD '${cryptoPassword}'`);
+    await customer.query('REVOKE CREATE ON SCHEMA public FROM PUBLIC');
+    await customer.query('GRANT USAGE ON SCHEMA public TO lita_project_reader');
+    await customer.query('GRANT SELECT ON ALL TABLES IN SCHEMA public TO lita_project_reader');
+
+    const projectReaderId = crypto.randomUUID();
+    const directGuestId = crypto.randomUUID();
+    const dualAccessId = crypto.randomUUID();
+    await db.query(
+      `INSERT INTO users(id,name,email,password_hash,role)
+       VALUES ($1,'Project reader','project-reader@example.org','unused','viewer'),
+              ($2,'Direct guest','direct-guest@example.org','unused','viewer'),
+              ($3,'Dual access','dual-access@example.org','unused','viewer')`,
+      [projectReaderId, directGuestId, dualAccessId]
+    );
+    const projectA = crypto.randomUUID();
+    const projectB = crypto.randomUUID();
+    const projectDashA = crypto.randomUUID();
+    const projectDashB = crypto.randomUUID();
+    const projectQueryA = crypto.randomUUID();
+    const projectQueryB = crypto.randomUUID();
+    const projectWidgetA = crypto.randomUUID();
+    const projectWidgetB = crypto.randomUUID();
+    const projectSourceId = crypto.randomUUID();
+    const { encrypt } = require('../src/services/crypto');
+    await db.query(
+      `INSERT INTO connections(id,name,type,host,port,database_name,username,password_encrypted,created_by)
+       VALUES ($1,'Project test source','postgres','127.0.0.1',$2,$3,'lita_project_reader',$4,$5)`,
+      [projectSourceId, Number(url.port), sourceDb, encrypt(cryptoPassword), adminId]
+    );
+    await db.query('INSERT INTO projects(id,name,created_by) VALUES($1,\'Project A\',$3),($2,\'Project B\',$3)',
+      [projectA, projectB, adminId]);
+    await db.query('INSERT INTO project_members(project_id,user_id,role,created_by) VALUES($1,$2,\'reader\',$3),($1,$4,\'reader\',$3)',
+      [projectA, projectReaderId, adminId, dualAccessId]);
+    await db.query('INSERT INTO project_sources(project_id,connection_id,created_by) VALUES($1,$2,$3),($4,$2,$3)',
+      [projectA, projectSourceId, adminId, projectB]);
+    await db.query('INSERT INTO project_source_grants(project_id,connection_id,user_id,created_by) VALUES($1,$2,$3,$3)',
+      [projectA, projectSourceId, adminId]);
+    await db.query(
+      `INSERT INTO queries(id,name,sql_text,connection_id,created_by,project_id)
+       VALUES ($1,'Project A query','SELECT id,payload FROM orders',$3,$4,$5),
+              ($2,'Project B query','SELECT id,payload FROM orders',$3,$4,$6)`,
+      [projectQueryA, projectQueryB, projectSourceId, adminId, projectA, projectB]
+    );
+    await db.query(
+      `INSERT INTO dashboards(id,name,description,created_by,project_id)
+       VALUES ($1,'Project A dashboard','A private project card',$3,$4),
+              ($2,'Project B dashboard','B private project card',$3,$5)`,
+      [projectDashA, projectDashB, adminId, projectA, projectB]
+    );
+    await db.query(
+      `INSERT INTO widgets(id,dashboard_id,query_id,title,chart_type)
+       VALUES ($1,$2,$3,'Orders','table'),($4,$5,$6,'Orders','table')`,
+      [projectWidgetA, projectDashA, projectQueryA, projectWidgetB, projectDashB, projectQueryB]
+    );
+    const token = id => jwt.sign({ id, role: 'viewer' }, process.env.JWT_SECRET);
+    const readerToken = token(projectReaderId);
+    const guestToken = token(directGuestId);
+    const dualToken = token(dualAccessId);
+    const reviewedA = await request(app).get('/api/dashboards/' + projectDashA)
+      .set('Authorization', 'Bearer ' + adminToken).expect(200);
+    const dashboardSnapshot = reviewedA.body.share_snapshot;
+    await request(app).put(`/api/projects/${projectA}/publications/${projectDashA}`)
+      .set('Authorization', 'Bearer ' + adminToken)
+      .send({ dashboard_snapshot: dashboardSnapshot }).expect(200);
+    const directGrant = { email: 'direct-guest@example.org', resource: 'dashboard', id: projectDashA,
+      enabled: true, dashboard_snapshot: dashboardSnapshot };
+    await request(app).put('/api/auth/grants').set('Authorization', 'Bearer ' + adminToken)
+      .send(directGrant).expect(204);
+    assert.equal((await db.query(
+      'SELECT count(*) FROM dashboard_grants WHERE user_id=$1 AND dashboard_id=$2',
+      [directGuestId, projectDashA]
+    )).rows[0].count, '1');
+    const dualGrant = { ...directGrant, email: 'dual-access@example.org' };
+    await request(app).put('/api/auth/grants').set('Authorization', 'Bearer ' + adminToken)
+      .send(dualGrant).expect(204);
+
+    const projectList = await request(app).get('/api/dashboards?project_id=' + projectA)
+      .set('Authorization', 'Bearer ' + readerToken).expect(200);
+    assert.deepEqual(projectList.body.map(row => row.id), [projectDashA]);
+    const readerDashboard = await request(app).get('/api/dashboards/' + projectDashA)
+      .set('Authorization', 'Bearer ' + readerToken).expect(200);
+    assert.equal(readerDashboard.body.project_id, projectA);
+    const run = (queryId, widgetId, bearer) => request(app).post('/api/queries/' + queryId + '/run')
+      .set('Authorization', 'Bearer ' + bearer).send({ widget_id: widgetId });
+    const readerResult = await run(projectQueryA, projectWidgetA, readerToken).expect(200);
+    assert.deepEqual(readerResult.body.rows, [[1, 'keep']]);
+    await request(app).post('/api/queries/run').set('Authorization', 'Bearer ' + readerToken)
+      .send({ connection_id: projectSourceId, sql: 'SELECT 1' }).expect(403);
+    await request(app).get('/api/queries?project_id=' + projectA)
+      .set('Authorization', 'Bearer ' + readerToken).expect(403);
+    await request(app).get('/api/connections/' + projectSourceId + '/schema')
+      .set('Authorization', 'Bearer ' + readerToken).expect(403);
+
+    const guestDashboard = await request(app).get('/api/dashboards/' + projectDashA)
+      .set('Authorization', 'Bearer ' + guestToken).expect(200);
+    assert.equal(guestDashboard.body.project_id, null);
+    assert.equal(Object.hasOwn(guestDashboard.body.widgets[0], 'sql_text'), false);
+    assert.equal(Object.hasOwn(guestDashboard.body.widgets[0], 'connection_id'), false);
+    const guestList = await request(app).get('/api/dashboards')
+      .set('Authorization', 'Bearer ' + guestToken).expect(200);
+    assert.deepEqual(guestList.body.map(row => ({ id: row.id, project_id: row.project_id })), [
+      { id: projectDashA, project_id: null },
+    ]);
+    assert.deepEqual((await request(app).get('/api/projects').set('Authorization', 'Bearer ' + guestToken)
+      .expect(200)).body, []);
+    await request(app).get('/api/projects/' + projectA).set('Authorization', 'Bearer ' + guestToken).expect(404);
+    await run(projectQueryB, projectWidgetB, guestToken).expect(404);
+
+    // Both paths are independent: project withdrawal leaves the direct guest
+    // path; removing only the direct grant leaves the member's publication.
+    await request(app).delete(`/api/projects/${projectA}/publications/${projectDashA}`)
+      .set('Authorization', 'Bearer ' + adminToken).expect(204);
+    await run(projectQueryA, projectWidgetA, readerToken).expect(404);
+    await run(projectQueryA, projectWidgetA, guestToken).expect(200);
+    const reviewedAgain = await request(app).get('/api/dashboards/' + projectDashA)
+      .set('Authorization', 'Bearer ' + adminToken).expect(200);
+    await request(app).put(`/api/projects/${projectA}/publications/${projectDashA}`)
+      .set('Authorization', 'Bearer ' + adminToken)
+      .send({ dashboard_snapshot: reviewedAgain.body.share_snapshot }).expect(200);
+    await request(app).put('/api/auth/grants').set('Authorization', 'Bearer ' + adminToken)
+      .send({ email: 'direct-guest@example.org', resource: 'dashboard', id: projectDashA, enabled: false })
+      .expect(204);
+    await run(projectQueryA, projectWidgetA, guestToken).expect(404);
+    await run(projectQueryA, projectWidgetA, readerToken).expect(200);
+    await request(app).delete(`/api/projects/${projectA}/members/${dualAccessId}`)
+      .set('Authorization', 'Bearer ' + adminToken).expect(200);
+    await request(app).put('/api/auth/grants').set('Authorization', 'Bearer ' + adminToken)
+      .send({ email: 'dual-access@example.org', resource: 'dashboard', id: projectDashA, enabled: false })
+      .expect(204);
+    await run(projectQueryA, projectWidgetA, dualToken).expect(404);
+    await request(app).delete(`/api/projects/${projectA}/publications/${projectDashA}`)
+      .set('Authorization', 'Bearer ' + adminToken).expect(204);
+    await run(projectQueryA, projectWidgetA, readerToken).expect(404);
 
     const ownedProjectId = (await db.query(
       "INSERT INTO projects(name,created_by) VALUES('Owned Project',$1) RETURNING id", [adminId]

@@ -626,6 +626,27 @@ test('administration renders member and role controls', async ({ page }) => {
   await page.getByRole('button', { name: 'Administration' }).click();
   await expect(page.getByText('Jamie Chen')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Invite member' })).toBeVisible();
+  const tabs = page.locator('#admin-tabs');
+  const tabLabels = ['Members', 'Project access', 'Invitations', 'Embeds', 'Audit log', 'System diagnostics'];
+  await expect(tabs.locator('button')).toHaveCount(tabLabels.length);
+  for (const label of tabLabels) await expect(tabs.getByRole('button', { name:label, exact:true })).toBeVisible();
+  const tabLayout = await tabs.evaluate(element => {
+    const bounds = element.getBoundingClientRect();
+    const buttons = [...element.querySelectorAll('button')].map(button => {
+      const rect = button.getBoundingClientRect();
+      return { left:rect.left, right:rect.right, top:rect.top };
+    });
+    return {
+      scrollWidth:element.scrollWidth,
+      clientWidth:element.clientWidth,
+      buttonsInside:buttons.every(button => button.left >= bounds.left && button.right <= bounds.right),
+      rows:new Set(buttons.map(button => Math.round(button.top))).size,
+    };
+  });
+  expect(tabLayout.scrollWidth).toBeLessThanOrEqual(tabLayout.clientWidth);
+  expect(tabLayout.buttonsInside).toBe(true);
+  if (page.viewportSize().width <= 600) expect(tabLayout.rows).toBeGreaterThan(1);
+  else expect(tabLayout.rows).toBe(1);
   await capture(page, 'administration');
 });
 
