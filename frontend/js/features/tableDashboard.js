@@ -561,6 +561,16 @@ function _destroyChart(ctrl) {
   }
 }
 
+function _showPreviewChartFallback(ctrl, visual, columns, rows) {
+  _destroyChart(ctrl);
+  const fallbackHost = h('div', { class: 'tdraft-preview-table' });
+  visual.replaceChildren(
+    h('p', { class: 'form-hint' }, 'Chart preview is unavailable; showing the preview data.'),
+    fallbackHost,
+  );
+  Charts.renderTable(fallbackHost, columns, rows, { pageSize: 10 });
+}
+
 function _renderPreviewResult(state, ctrl, card, result) {
   const host = ctrl.previewHost;
   const rows = Array.isArray(result?.rows) ? result.rows : [];
@@ -618,7 +628,7 @@ function _renderPreviewResult(state, ctrl, card, result) {
     const chartBox = h('div', { class: 'tdraft-preview-chart' }, canvas);
     const dataHost = h('div', { class: 'tdraft-preview-table' });
     try {
-      Charts.renderWidgetChart(
+      const pendingChart = Charts.renderWidgetChart(
         canvas,
         ctrl.chartRef,
         result.chart_type,
@@ -632,6 +642,11 @@ function _renderPreviewResult(state, ctrl, card, result) {
           numberFormat: chartConfig.number_format === 'compact' ? 'compact' : 'number',
         },
       );
+      const chartToken = ctrl.chartRef?._renderToken;
+      Promise.resolve(pendingChart).catch(() => {
+        if (ctrl.destroyed || !visual.isConnected || ctrl.chartRef?._renderToken !== chartToken) return;
+        _showPreviewChartFallback(ctrl, visual, columns, rows);
+      });
       visual.append(
         chartBox,
         h('details', { class: 'tdraft-preview-data' },
@@ -641,13 +656,7 @@ function _renderPreviewResult(state, ctrl, card, result) {
       );
       Charts.renderTable(dataHost, columns, rows, { pageSize: 10 });
     } catch {
-      _destroyChart(ctrl);
-      const fallbackHost = h('div', { class: 'tdraft-preview-table' });
-      visual.append(
-        h('p', { class: 'form-hint' }, 'Chart preview is unavailable; showing the preview data.'),
-        fallbackHost,
-      );
-      Charts.renderTable(fallbackHost, columns, rows, { pageSize: 10 });
+      _showPreviewChartFallback(ctrl, visual, columns, rows);
     }
   } else {
     visual.classList.add('tdraft-preview-table-wrap');

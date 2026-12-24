@@ -27,6 +27,10 @@ function renderWidget(widget, result, root) {
     root.replaceChildren(content);
     return;
   }
+  const addTruncatedNote = () => {
+    if (result.truncated && type !== 'metric') content.append(h('p', { class: 'embed-widget-note', role: 'status' },
+      'The source limited this result; only the returned rows are shown.'));
+  };
   if (type === 'metric') {
     content.className = 'embed-widget-content widget-metric-wrap';
     renderMetricCard(content, widget, result);
@@ -39,7 +43,7 @@ function renderWidget(widget, result, root) {
     const config = widget.chart_config || {};
     const xColumn = config.x_column || result.columns[0];
     const yColumn = config.y_column || result.columns[1];
-    Charts.renderWidgetChart(canvas, { instance: null }, type, result.columns, result.rows,
+    const chartPromise = Charts.renderWidgetChart(canvas, { instance: null }, type, result.columns, result.rows,
       xColumn, yColumn, {
         xLabel: config.x_label || xColumn,
         yLabel: config.y_label || yColumn,
@@ -53,9 +57,14 @@ function renderWidget(widget, result, root) {
           })]
         : []),
     );
+    Promise.resolve(chartPromise).catch(() => {
+      if (!content.isConnected) return;
+      content.className = 'embed-widget-content widget-table-wrap';
+      Charts.renderTable(content, result.columns, result.rows);
+      addTruncatedNote();
+    });
   }
-  if (result.truncated && type !== 'metric') content.append(h('p', { class: 'embed-widget-note', role: 'status' },
-    'The source limited this result; only the returned rows are shown.'));
+  addTruncatedNote();
   root.replaceChildren(content);
 }
 

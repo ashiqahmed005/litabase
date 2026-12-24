@@ -576,6 +576,18 @@ describe('TableDashboardFeature', () => {
       .toContain('Preview is out of date.');
   });
 
+  it('falls back to tabular preview data when async chart rendering fails', async () => {
+    await openDraft();
+    const breakdown = cardByTitle('By region');
+    mocks.renderWidgetChart.mockRejectedValueOnce(new Error('Chart module failed'));
+
+    breakdown.querySelector('.tdraft-preview-btn').click();
+
+    await vi.waitFor(() => expect(breakdown.querySelector('.tdraft-card-preview').textContent)
+      .toContain('Chart preview is unavailable; showing the preview data.'));
+    expect(breakdown.querySelector('.tdraft-card-preview').textContent).toContain('table preview');
+  });
+
   it('shows preview failures with retry and client-side missing-field explanations', async () => {
     await openDraft();
     const metric = cardByTitle('Summary');

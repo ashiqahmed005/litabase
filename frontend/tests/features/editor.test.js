@@ -598,6 +598,21 @@ describe('EditorFeature SQL editing and execution', () => {
     expect(mocks.run.mock.calls.at(-1)[1]).toContain('LIMIT 200;');
   });
 
+  it('reports async chart rendering failures as a toast', async () => {
+    mocks.run.mockResolvedValue({ columns: ['region', 'revenue'], rows: [['North', 10]], rowCount: 1 });
+    mocks.renderChart.mockRejectedValueOnce(new Error('Chart module failed'));
+    await mocks.enter();
+    await new Promise(resolve => requestAnimationFrame(resolve));
+
+    EditorFeature.setSql('SELECT region, revenue FROM sales;');
+    const chartTypeSelect = document.getElementById('chart-type-select');
+    chartTypeSelect.insertAdjacentHTML('beforeend', '<option value="bar">Bar</option>');
+    chartTypeSelect.value = 'bar';
+    document.getElementById('run-query-btn').click();
+
+    await vi.waitFor(() => expect(Toast.error).toHaveBeenCalledWith('Chart module failed'));
+  });
+
   it('waits for editor connection loading before selecting the handoff connection', async () => {
     const connections = [
       { id: 'connection-1', type: 'postgres' },

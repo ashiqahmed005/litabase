@@ -225,7 +225,7 @@ if (typeof window !== 'undefined') {
         _liveCharts.delete(canvas);
         continue;
       }
-      rebuild();
+      Promise.resolve(rebuild()).catch(() => {});
     }
   });
 }
@@ -233,9 +233,14 @@ if (typeof window !== 'undefined') {
 // ── Public API ──────────────────────────────────────────────────────────────
 
 // The editor owns one chart instance; re-running destroys the previous one.
-export function clearEditorChart() {
+function _destroyEditorChart() {
   if (_editorChart) { _editorChart.destroy(); _editorChart = null; }
   if (_editorCanvas) { _liveCharts.delete(_editorCanvas); _editorCanvas = null; }
+}
+
+export function clearEditorChart() {
+  _editorToken++;
+  _destroyEditorChart();
 }
 
 function _displayValue(cell) {
@@ -404,7 +409,7 @@ export function chartDataAlternative(columns, rows, { summary = 'View chart data
 
 export async function renderChart(canvas, type, columns, rows, xCol, yCol, options = {}) {
   const token = ++_editorToken;
-  clearEditorChart();
+  _destroyEditorChart();
   const data = _extractData(columns, rows, xCol, yCol);
   if (!data) return;
   const xLabel = options.xLabel || xCol;
@@ -419,8 +424,7 @@ export async function renderChart(canvas, type, columns, rows, xCol, yCol, optio
     : undefined;
   const config = _buildConfig(type, data.labels, data.values, xLabel, yLabel, onClick,
     options.numberFormat || 'number');
-  let Chart;
-  try { Chart = await _getChart(); } catch { return; }
+  const Chart = await _getChart();
   if (token !== _editorToken) return;
   _decorateCanvas(canvas, type, data, xLabel, yLabel);
   _editorChart = new Chart(canvas, config);
@@ -448,8 +452,7 @@ export async function renderWidgetChart(canvas, chartRef, type, columns, rows, x
     : undefined;
   const config = _buildConfig(type, data.labels, data.values, xLabel, yLabel, onClick,
     options.numberFormat || 'number');
-  let Chart;
-  try { Chart = await _getChart(); } catch { return; }
+  const Chart = await _getChart();
   if (chartRef._renderToken !== token) return;
   _decorateCanvas(canvas, type, data, xLabel, yLabel);
   chartRef.instance = new Chart(canvas, config);

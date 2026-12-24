@@ -118,4 +118,18 @@ describe('WidgetGrid cards', () => {
     mountGrid([widget()], { readOnly: true });
     expect(Sortable.create).toHaveBeenCalledTimes(1);
   });
+
+  it('invalidates pending chart renders when refreshing and destroying widgets', () => {
+    const { grid } = mountGrid([widget()]);
+    const refreshRef = { instance: { destroy: vi.fn() }, _renderToken: 4 };
+    grid._charts.set('w1', refreshRef);
+    grid.refreshWidget('w1');
+    expect(refreshRef._renderToken).toBe(5);
+    expect(refreshRef.instance.destroy).toHaveBeenCalled();
+
+    const destroyRef = { instance: null, _renderToken: 2 };
+    grid._charts.set('w1', destroyRef);
+    grid.destroy();
+    expect(destroyRef._renderToken).toBe(3);
+  });
 });

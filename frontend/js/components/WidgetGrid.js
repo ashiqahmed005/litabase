@@ -251,8 +251,7 @@ export class WidgetGrid extends Component {
 
   // Remove a single widget card from the DOM (optimistic delete — no full re-render).
   removeWidget(widgetId) {
-    this._charts.get(widgetId)?.instance?.destroy();
-    this._charts.delete(widgetId);
+    this._destroyChart(widgetId);
     this._root?.querySelector(`.widget-card[data-widget-id="${widgetId}"]`)?.remove();
     if (!this._root?.querySelector('.widget-card')) {
       // Last widget removed — show empty state.
@@ -263,8 +262,7 @@ export class WidgetGrid extends Component {
   refreshWidget(widgetId) {
     const widget = this.props.widgets$.get().find(w => w.id === widgetId);
     if (!widget) return;
-    this._charts.get(widgetId)?.instance?.destroy();
-    this._charts.delete(widgetId);
+    this._destroyChart(widgetId);
     const content = this._root?.querySelector(`#widget-content-${widgetId}`);
     const meta = this._root?.querySelector(`#widget-meta-${widgetId}`);
     const stat = this._root?.querySelector(`#widget-stat-${widgetId}`);
@@ -290,8 +288,15 @@ export class WidgetGrid extends Component {
     });
   }
 
+  _destroyChart(widgetId) {
+    const ref = this._charts.get(widgetId);
+    if (!ref) return;
+    ref._renderToken = (ref._renderToken || 0) + 1;
+    ref.instance?.destroy();
+    this._charts.delete(widgetId);
+  }
+
   _destroyCharts() {
-    this._charts.forEach(ref => ref.instance?.destroy());
-    this._charts.clear();
+    for (const widgetId of [...this._charts.keys()]) this._destroyChart(widgetId);
   }
 }
