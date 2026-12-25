@@ -40,19 +40,28 @@ function _theme() {
 
 // ── Config helpers ──────────────────────────────────────────────────────────
 
-function _formatNumber(value, numberFormat = 'number') {
+function _formatNumber(value, numberFormat = 'number', unit = '') {
   const numeric = Number(value);
   if (!Number.isFinite(numeric)) return String(value ?? '');
+  let formatted;
   if (numberFormat === 'compact') {
-    return new Intl.NumberFormat(undefined, { notation: 'compact', maximumSignificantDigits: 3 }).format(numeric);
+    formatted = new Intl.NumberFormat(undefined, { notation: 'compact', maximumSignificantDigits: 3 }).format(numeric);
+  } else {
+    const options = Number.isSafeInteger(numeric)
+      ? { maximumFractionDigits: 0 }
+      : { maximumSignificantDigits: 15 };
+    formatted = new Intl.NumberFormat(undefined, options).format(numeric);
   }
-  const options = Number.isSafeInteger(numeric)
-    ? { maximumFractionDigits: 0 }
-    : { maximumSignificantDigits: 15 };
-  return new Intl.NumberFormat(undefined, options).format(numeric);
+  if (!unit) return formatted;
+  return unit === '%' ? `${formatted}%` : `${formatted} ${unit}`;
 }
 
-function _commonOptions(onClick, numberFormat, xLabel, yLabel, theme) {
+function _axisTitle(label, unit) {
+  if (!unit || String(label).includes(unit)) return label;
+  return `${label} (${unit})`;
+}
+
+function _commonOptions(onClick, numberFormat, xLabel, yLabel, theme, unit = '') {
   return {
     responsive: true,
     maintainAspectRatio: false,
@@ -69,12 +78,12 @@ function _commonOptions(onClick, numberFormat, xLabel, yLabel, theme) {
           label: context => {
             if (context.chart?.config?.type === 'scatter') {
               const x = _formatNumber(context.parsed.x, numberFormat);
-              const y = _formatNumber(context.parsed.y, numberFormat);
+              const y = _formatNumber(context.parsed.y, numberFormat, unit);
               return `${xLabel || 'X'}: ${x}; ${yLabel || 'Y'}: ${y}`;
             }
             const value = typeof context.parsed === 'object' ? context.parsed.y : context.parsed;
             const label = context.label || yLabel;
-            return `${label ? `${label}: ` : ''}${_formatNumber(value, numberFormat)}`;
+            return `${label ? `${label}: ` : ''}${_formatNumber(value, numberFormat, unit)}`;
           },
         },
       },
@@ -106,7 +115,7 @@ function _axisScales(xLabel, yLabel, numberFormat, theme, { beginAtZero = false 
 // Adding a chart type = adding one entry here. No if/else chains.
 
 const _BUILDERS = {
-  pie({ labels, values, xLabel, yLabel, numberFormat, onClick, theme }) {
+  pie({ labels, values, xLabel, yLabel, numberFormat, onClick, theme, unit = '' }) {
     return {
       type: 'pie',
       data: {
@@ -117,11 +126,11 @@ const _BUILDERS = {
         }],
       },
       options: {
-        ..._commonOptions(onClick, numberFormat, xLabel, yLabel, theme),
+        ..._commonOptions(onClick, numberFormat, xLabel, yLabel, theme, unit),
         cutout: '58%',
         layout: { padding: 8 },
         plugins: {
-          ..._commonOptions(onClick, numberFormat, xLabel, yLabel, theme).plugins,
+          ..._commonOptions(onClick, numberFormat, xLabel, yLabel, theme, unit).plugins,
           legend: {
             display: true, position: 'bottom',
             labels: {
@@ -136,7 +145,7 @@ const _BUILDERS = {
                     ?? dataset.backgroundColor[i % dataset.backgroundColor.length];
                   const stroke = style?.borderColor ?? fill;
                   return {
-                    text: `${label} (${_formatNumber(dataset.data[i], numberFormat)})`,
+                    text: `${label} (${_formatNumber(dataset.data[i], numberFormat, unit)})`,
                     fillStyle: fill,
                     strokeStyle: stroke,
                     lineWidth: 0,
@@ -152,7 +161,7 @@ const _BUILDERS = {
       },
     };
   },
-  scatter({ labels, values, xLabel, yLabel, numberFormat, onClick, theme }) {
+  scatter({ labels, values, xLabel, yLabel, numberFormat, onClick, theme, unit = '' }) {
     return {
       type: 'scatter',
       data: { datasets: [{ label: yLabel, data: labels.map((label, i) => {
@@ -160,12 +169,12 @@ const _BUILDERS = {
         return { x: Number.isFinite(x) ? x : i, y: values[i] };
       }), backgroundColor: theme.colors[0], pointRadius: 3.5, pointHoverRadius: 5 }] },
       options: {
-        ..._commonOptions(onClick, numberFormat, xLabel, yLabel, theme),
+        ..._commonOptions(onClick, numberFormat, xLabel, yLabel, theme, unit),
         scales: _axisScales(xLabel, yLabel, numberFormat, theme),
       },
     };
   },
-  line({ labels, values, xLabel, yLabel, numberFormat, onClick, theme }) {
+  line({ labels, values, xLabel, yLabel, numberFormat, onClick, theme, unit = '' }) {
     return {
       type: 'line',
       data: { labels, datasets: [{
@@ -177,12 +186,12 @@ const _BUILDERS = {
         backgroundColor: theme.lineFill,
       }] },
       options: {
-        ..._commonOptions(onClick, numberFormat, xLabel, yLabel, theme),
+        ..._commonOptions(onClick, numberFormat, xLabel, yLabel, theme, unit),
         scales: _axisScales(xLabel, yLabel, numberFormat, theme),
       },
     };
   },
-  bar({ labels, values, xLabel, yLabel, numberFormat, onClick, theme }) {
+  bar({ labels, values, xLabel, yLabel, numberFormat, onClick, theme, unit = '' }) {
     return {
       type: 'bar',
       data: { labels, datasets: [{
@@ -191,16 +200,16 @@ const _BUILDERS = {
         maxBarThickness: 26, categoryPercentage: 0.72, barPercentage: 0.9,
       }] },
       options: {
-        ..._commonOptions(onClick, numberFormat, xLabel, yLabel, theme),
+        ..._commonOptions(onClick, numberFormat, xLabel, yLabel, theme, unit),
         scales: _axisScales(xLabel, yLabel, numberFormat, theme, { beginAtZero: true }),
       },
     };
   },
 };
 
-function _buildConfig(type, labels, values, xLabel, yLabel, onClick, numberFormat = 'number') {
+function _buildConfig(type, labels, values, xLabel, yLabel, onClick, numberFormat = 'number', unit = '') {
   return (_BUILDERS[type] ?? _BUILDERS.bar)({
-    labels, values, xLabel, yLabel, onClick, numberFormat, theme: _theme(),
+    labels, values, xLabel, yLabel, onClick, numberFormat, theme: _theme(), unit,
   });
 }
 
@@ -428,7 +437,8 @@ export async function renderChart(canvas, type, columns, rows, xCol, yCol, optio
   const data = _extractData(columns, rows, xCol, yCol);
   if (!data) return;
   const xLabel = options.xLabel || xCol;
-  const yLabel = options.yLabel || yCol;
+  const unit = typeof options.unit === 'string' ? options.unit.trim() : '';
+  const yLabel = _axisTitle(options.yLabel || yCol, unit);
   const onClick = options.onClick
     ? (evt, elements) => {
         const el = elements?.[0];
@@ -440,7 +450,7 @@ export async function renderChart(canvas, type, columns, rows, xCol, yCol, optio
   const Chart = await _getChart();
   if (token !== _editorToken) return;
   const config = _buildConfig(type, data.labels, data.values, xLabel, yLabel, onClick,
-    options.numberFormat || 'number');
+    options.numberFormat || 'number', unit);
   _decorateCanvas(canvas, type, data, xLabel, yLabel);
   _editorChart = new Chart(canvas, config);
   _editorCanvas = canvas;
@@ -460,7 +470,8 @@ export async function renderWidgetChart(canvas, chartRef, type, columns, rows, x
   const data = _extractData(columns, rows, xCol, yCol);
   if (!data) return;
   const xLabel = options.xLabel || xCol;
-  const yLabel = options.yLabel || yCol;
+  const unit = typeof options.unit === 'string' ? options.unit.trim() : '';
+  const yLabel = _axisTitle(options.yLabel || yCol, unit);
   const onClick = options.onClick
     ? (evt, elements) => {
         const el = elements?.[0];
@@ -472,7 +483,7 @@ export async function renderWidgetChart(canvas, chartRef, type, columns, rows, x
   const Chart = await _getChart();
   if (chartRef._renderToken !== token) return;
   const config = _buildConfig(type, data.labels, data.values, xLabel, yLabel, onClick,
-    options.numberFormat || 'number');
+    options.numberFormat || 'number', unit);
   _decorateCanvas(canvas, type, data, xLabel, yLabel);
   chartRef.instance = new Chart(canvas, config);
   chartRef._canvas = canvas;

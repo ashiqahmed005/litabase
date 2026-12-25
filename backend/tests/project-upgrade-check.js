@@ -29,6 +29,7 @@ const MIGRATIONS = [
   'migrations/018-dashboard-draft-fingerprint.sql',
   'migrations/019-project-dashboard-publications.sql',
   'migrations/020-dashboard-chart-revisions.sql',
+  'migrations/021-agent-grants.sql',
 ];
 const MIGRATION_012 = fs.readFileSync(
   path.join(__dirname, '../src/db/migrations/012-projects.sql'), 'utf8'
@@ -56,6 +57,9 @@ const MIGRATION_019 = fs.readFileSync(
 ).replace(/\r\n/g, '\n');
 const MIGRATION_020 = fs.readFileSync(
   path.join(__dirname, '../src/db/migrations/020-dashboard-chart-revisions.sql'), 'utf8'
+).replace(/\r\n/g, '\n');
+const MIGRATION_021 = fs.readFileSync(
+  path.join(__dirname, '../src/db/migrations/021-agent-grants.sql'), 'utf8'
 ).replace(/\r\n/g, '\n');
 
 const adminId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -362,7 +366,7 @@ async function check() {
 
     db = require('../src/db');
     await db.migrate();
-    assert.equal((await db.query('SELECT count(*) FROM litabase_migrations')).rows[0].count, '20');
+    assert.equal((await db.query('SELECT count(*) FROM litabase_migrations')).rows[0].count, '21');
     const ledger12 = (await db.query('SELECT filename,checksum FROM litabase_migrations WHERE version=12')).rows[0];
     assert.equal(ledger12.filename, 'migrations/012-projects.sql');
     assert.equal(ledger12.checksum, checksum(MIGRATION_012));
@@ -390,6 +394,10 @@ async function check() {
     const ledger20 = (await db.query('SELECT filename,checksum FROM litabase_migrations WHERE version=20')).rows[0];
     assert.equal(ledger20.filename, 'migrations/020-dashboard-chart-revisions.sql');
     assert.equal(ledger20.checksum, checksum(MIGRATION_020));
+    const ledger21 = (await db.query('SELECT filename,checksum FROM litabase_migrations WHERE version=21')).rows[0];
+    assert.equal(ledger21.filename, 'migrations/021-agent-grants.sql');
+    assert.equal(ledger21.checksum, checksum(MIGRATION_021));
+    assert.equal((await db.query("SELECT to_regclass('agent_grants') AS agents")).rows[0].agents, 'agent_grants');
     assert.deepEqual(await legacySnapshot(sql => db.query(sql)), beforeLegacy);
     assert.equal((await db.query('SELECT count(*) FROM dashboard_revisions')).rows[0].count, '2');
     assert.equal((await db.query('SELECT count(*) FROM chart_revisions')).rows[0].count, '1');

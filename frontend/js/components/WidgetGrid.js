@@ -33,14 +33,12 @@ export class WidgetGrid extends Component {
     this._charts   = new Map(); // widgetId → { instance: Chart | null }
     this._sortable = null;
     this._onDocClick = (e) => {
-      this._root?.querySelectorAll('.widget-menu.open').forEach(menu => {
-        if (!menu.contains(e.target)) menu.classList.remove('open');
-      });
+      this._closeMenus({ except: e.target?.closest?.('.widget-menu') });
     };
     this._onDocKey = (e) => {
-      if (e.key === 'Escape') {
-        this._root?.querySelectorAll('.widget-menu.open').forEach(m => m.classList.remove('open'));
-      }
+      if (e.key !== 'Escape' || !this._root?.querySelector('.widget-menu.open')) return;
+      e.preventDefault();
+      this._closeMenus({ restoreFocus: true });
     };
   }
 
@@ -53,17 +51,20 @@ export class WidgetGrid extends Component {
 
   // Override update to destroy charts + sortable before swapping DOM.
   update() {
-    const activeHandle = document.activeElement?.closest?.('.widget-resize-handle');
-    const focusWidgetId = activeHandle?.closest('.widget-card')?.dataset.widgetId || null;
+    const active = document.activeElement;
+    const focusWidgetId = active?.closest?.('.widget-card')?.dataset.widgetId || null;
+    const focusSelector = active?.closest?.('.widget-resize-handle')
+      ? '.widget-resize-handle'
+      : active?.closest?.('.widget-menu') ? '.widget-menu-btn' : null;
     this._destroyCharts();
     this._sortable?.destroy();
     this._sortable = null;
     super.update();
     this._postRender();
-    if (focusWidgetId) {
+    if (focusWidgetId && focusSelector) {
       const card = [...this._root.querySelectorAll('.widget-card')]
         .find(el => el.dataset.widgetId === focusWidgetId);
-      card?.querySelector('.widget-resize-handle')?.focus({ preventScroll: true });
+      card?.querySelector(focusSelector)?.focus({ preventScroll: true });
     }
   }
 
@@ -73,6 +74,28 @@ export class WidgetGrid extends Component {
     this._sortable = null;
     document.removeEventListener('click', this._onDocClick);
     document.removeEventListener('keydown', this._onDocKey);
+  }
+
+  _closeMenus({ restoreFocus = false, except = null } = {}) {
+    let restoreTarget = null;
+    this._root?.querySelectorAll('.widget-menu.open').forEach(menu => {
+      if (except && menu.contains(except)) return;
+      const hadFocus = menu.contains(document.activeElement);
+      menu.classList.remove('open');
+      const button = menu.querySelector('.widget-menu-btn');
+      button?.setAttribute('aria-expanded', 'false');
+      if (restoreFocus && hadFocus) restoreTarget = button;
+    });
+    restoreTarget?.focus({ preventScroll: true });
+  }
+
+  _openMenu(menuWrap, { focusFirst = false } = {}) {
+    this._closeMenus();
+    menuWrap.classList.add('open');
+    menuWrap.querySelector('.widget-menu-btn')?.setAttribute('aria-expanded', 'true');
+    if (focusFirst) {
+      menuWrap.querySelector('[role="menuitem"]:not(:disabled)')?.focus({ preventScroll: true });
+    }
   }
 
   _menuEl(w, size, index, total) {
@@ -95,37 +118,79 @@ export class WidgetGrid extends Component {
     );
     sizeSelect.value = size;
 
-    const item = (label, onClick, extraClass = '') =>
+    let menuWrap;
+    const item = (label, action, extraClass = '') =>
       h('button', {
         type: 'button', class: `widget-menu-item ${extraClass}`, role: 'menuitem',
-        onClick: (e) => { e.stopPropagation(); menuWrap.classList.remove('open'); onClick?.(); },
-      }, label);
-
-    const menuWrap = h('div', { class: 'widget-menu' },
-      h('button', {
-        type: 'button', class: 'widget-menu-btn', 'aria-label': 'Widget menu',
-        'aria-haspopup': 'true',
         onClick: (e) => {
           e.stopPropagation();
-          const isOpen = menuWrap.classList.contains('open');
-          this._root?.querySelectorAll('.widget-menu.open').forEach(m => m.classList.remove('open'));
-          menuWrap.classList.toggle('open', !isOpen);
+          const button = menuWrap.querySelector('.widget-menu-btn');
+          this._closeMenus();
+          button?.focus({ preventScroll: true });
+          action?.();
         },
-      }, icon('more', { size: 16 })),
-      h('div', { class: 'widget-menu-pop', role: 'menu' },
-        h('div', { class: 'widget-menu-size' }, h('span', {}, 'Size'), sizeSelect),
-        !isText && this.props.onRefresh ? item('Refresh', () => this.props.onRefresh(w.id)) : null,
-        !isText && this.props.onReview ? item('Revisions', () => this.props.onReview(w)) : null,
-        this.props.onEdit ? item('Edit', () => this.props.onEdit(w)) : null,
-        this.props.onReorder && index > 0
-          ? item('Move earlier', () => this.props.onReorder(w.id, index - 1))
-          : null,
-        this.props.onReorder && index < total - 1
-          ? item('Move later', () => this.props.onReorder(w.id, index + 1))
-          : null,
-        item('Remove', () => this.props.onDelete(w.id), 'widget-menu-item--danger'),
-      ),
+      }, label);
+
+    const popupId = `widget-menu-pop-${w.id}`;
+    const menuButton = h('button', {
+      type: 'button', class: 'widget-menu-btn', 'aria-label': 'Widget menu',
+      'aria-haspopup': 'true', 'aria-expanded': 'false', 'aria-controls': popupId,
+      onClick: (e) => {
+        e.stopPropagation();
+        const willOpen = !menuWrap.classList.contains('open');
+        if (willOpen) this._openMenu(menuWrap, { focusFirst: e.detail === 0 });
+        else this._closeMenus();
+      },
+      onKeyDown: (e) => {
+        if (e.key !== 'ArrowDown') return;
+        e.preventDefault();
+        e.stopPropagation();
+        this._openMenu(menuWrap, { focusFirst: true });
+      },
+    }, icon('more', { size: 16 }));
+
+    const menuPop = h('div', {
+      class: 'widget-menu-pop', role: 'menu', id: popupId, 'aria-label': 'Widget actions',
+      onKeyDown: (e) => {
+        if (e.target?.closest?.('select')) return;
+        const items = [...menuWrap.querySelectorAll('[role="menuitem"]:not(:disabled)')];
+        if (!items.length) return;
+        const current = items.indexOf(document.activeElement);
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          items[(current + 1) % items.length].focus();
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          items[(current - 1 + items.length) % items.length].focus();
+        } else if (e.key === 'Home') {
+          e.preventDefault();
+          items[0].focus();
+        } else if (e.key === 'End') {
+          e.preventDefault();
+          items[items.length - 1].focus();
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          this._closeMenus({ restoreFocus: true });
+        } else if (e.key === 'Tab') {
+          this._closeMenus();
+        }
+      },
+    },
+      h('div', { class: 'widget-menu-size' }, h('span', {}, 'Size'), sizeSelect),
+      !isText && this.props.onRefresh ? item('Refresh', () => this.props.onRefresh(w.id)) : null,
+      !isText && this.props.onReview ? item('Revisions', () => this.props.onReview(w)) : null,
+      this.props.onEdit ? item('Edit', () => this.props.onEdit(w)) : null,
+      this.props.onReorder && index > 0
+        ? item('Move earlier', () => this.props.onReorder(w.id, index - 1))
+        : null,
+      this.props.onReorder && index < total - 1
+        ? item('Move later', () => this.props.onReorder(w.id, index + 1))
+        : null,
+      item('Remove', () => this.props.onDelete(w.id), 'widget-menu-item--danger'),
     );
+
+    menuWrap = h('div', { class: 'widget-menu' }, menuButton, menuPop);
     return menuWrap;
   }
 
@@ -146,7 +211,7 @@ export class WidgetGrid extends Component {
       class: 'widget-resize-handle',
       role: 'button',
       tabindex: '0',
-      'aria-label': 'Resize widget. Use arrow keys to change width and height.',
+      'aria-label': `Resize widget. Current width ${_clamp(layout.cols || startCols, MIN_COLS, MAX_COLS)} of 12 columns. Use arrow keys to change width and height.`,
       onKeyDown: (e) => {
         const currentCols = layout.cols || startCols;
         const currentH = Number(layout.h) || contentEl()?.offsetHeight || 280;
@@ -228,7 +293,7 @@ export class WidgetGrid extends Component {
           this._menuEl(w, size, index, widgets.length),
         ),
         h('div', { class: 'widget-body' },
-          h('div', { class: 'widget-content widget-loading', id: `widget-content-${w.id}` }, 'Loading…'),
+          h('div', { class: 'widget-content widget-loading', id: `widget-content-${w.id}`, 'aria-busy': 'true' }, 'Loading…'),
         ),
         h('div', { class: 'widget-footer' },
           h('div', { class: 'widget-stat', id: `widget-stat-${w.id}` }),
@@ -267,7 +332,11 @@ export class WidgetGrid extends Component {
     const content = this._root?.querySelector(`#widget-content-${widgetId}`);
     const meta = this._root?.querySelector(`#widget-meta-${widgetId}`);
     const stat = this._root?.querySelector(`#widget-stat-${widgetId}`);
-    if (content) { content.className = 'widget-content widget-loading'; content.textContent = 'Loading…'; }
+    if (content) {
+      content.className = 'widget-content widget-loading';
+      content.textContent = 'Loading…';
+      content.setAttribute('aria-busy', 'true');
+    }
     if (meta) meta.textContent = '';
     if (stat) stat.replaceChildren();
     this.props.onLoadData(widget, this._charts);

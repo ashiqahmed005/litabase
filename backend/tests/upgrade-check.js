@@ -33,7 +33,8 @@ async function check() {
     const pinned = await id('SELECT revision_id AS id FROM widgets');
     assert.ok(pinned);
     assert.equal((await db.query('SELECT * FROM query_revisions')).rowCount, 1);
-    assert.equal((await db.query('SELECT * FROM litabase_migrations')).rowCount, 20);
+    assert.equal((await db.query('SELECT * FROM litabase_migrations')).rowCount, 21);
+    assert.equal((await db.query("SELECT to_regclass('agent_grants') AS agents")).rows[0].agents, 'agent_grants');
     assert.equal((await db.query("SELECT to_regclass('charts') AS charts")).rows[0].charts, 'charts');
     assert.equal((await db.query('SELECT count(*) FROM dashboard_revisions')).rows[0].count, '1');
     assert.equal((await db.query('SELECT count(*) FROM chart_revisions')).rows[0].count, '1');
@@ -87,9 +88,9 @@ async function check() {
     await db.query("INSERT INTO admin_events(actor,action,target,detail) VALUES (NULL,'query.run.scheduled','test-schedule','{}')");
     await db.query("DELETE FROM admin_events WHERE actor IS NULL AND action='query.run.scheduled' AND target='test-schedule'");
     // A previous release cannot run against a newer metadata history.
-    await db.query("INSERT INTO litabase_migrations(version,filename,checksum) VALUES (21,'future.sql','test')");
+    await db.query("INSERT INTO litabase_migrations(version,filename,checksum) VALUES (22,'future.sql','test')");
     await assert.rejects(db.migrate(), /newer than this release/);
-    await db.query('DELETE FROM litabase_migrations WHERE version=21');
+    await db.query('DELETE FROM litabase_migrations WHERE version=22');
     await db.migrate();
     await db.query("UPDATE litabase_migrations SET checksum='changed'");
     await assert.rejects(db.migrate(), /Migration history mismatch/);

@@ -642,6 +642,7 @@ function _renderPreviewResult(state, ctrl, card, result) {
         {
           xLabel: chartConfig.x_label || chartConfig.x_column || columns[0],
           yLabel: chartConfig.y_label || chartConfig.y_column || columns[1],
+          unit: typeof chartConfig.unit === 'string' ? chartConfig.unit.trim() : '',
           numberFormat: chartConfig.number_format === 'compact' ? 'compact' : 'number',
         },
       );

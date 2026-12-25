@@ -47,6 +47,7 @@ function renderWidget(widget, result, root) {
       xColumn, yColumn, {
         xLabel: config.x_label || xColumn,
         yLabel: config.y_label || yColumn,
+        unit: typeof config.unit === 'string' ? config.unit.trim() : '',
         numberFormat: config.number_format === 'compact' ? 'compact' : 'number',
       });
     content.replaceChildren(
