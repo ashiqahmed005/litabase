@@ -5,6 +5,16 @@ import { h } from './core/dom.js';
 import { renderMetricCard, renderTextCard } from './core/cardDisplay.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const EMBED_MESSAGES = Object.freeze({
+  boot: 'litabase-embed-boot',
+  ready: 'litabase-embed-ready',
+  error: 'litabase-embed-error',
+});
+
+function notifyHost(windowRef, type, payload) {
+  const parent = windowRef?.parent;
+  if (parent && parent !== windowRef) parent.postMessage({ type, ...payload }, '*');
+}
 
 async function request(path, token, fetchImpl) {
   const response = await fetchImpl('/api/embed/' + path, {
@@ -102,9 +112,10 @@ async function loadWidgets(widgets, resourcePath, token, root, fetchImpl) {
 
 export async function startEmbeddedDashboard({
   documentRef = document,
-  locationRef = window.location,
-  historyRef = window.history,
-  fetchImpl = window.fetch.bind(window),
+  windowRef = window,
+  locationRef = windowRef.location,
+  historyRef = windowRef.history,
+  fetchImpl = windowRef.fetch.bind(windowRef),
 } = {}) {
   const root = documentRef.getElementById('embed-root');
   if (!root) return;
@@ -113,9 +124,12 @@ export async function startEmbeddedDashboard({
   const match = /^\/embed\/([0-9a-f-]{36})\/([0-9a-f-]{36})\/?$/i.exec(locationRef.pathname);
   const grantId = match?.[1];
   const dashboardId = match?.[2];
+  notifyHost(windowRef, EMBED_MESSAGES.boot, { grantId, dashboardId });
   if (!UUID.test(grantId || '') || !UUID.test(dashboardId || '') || !token || token.length > 2048) {
+    const message = 'This embed link is invalid or expired.';
     root.setAttribute('aria-busy', 'false');
-    root.replaceChildren(h('p', { class: 'embed-status', role: 'alert' }, 'This embed link is invalid or expired.'));
+    root.replaceChildren(h('p', { class: 'embed-status', role: 'alert' }, message));
+    notifyHost(windowRef, EMBED_MESSAGES.error, { grantId, dashboardId, message });
     return;
   }
 
@@ -135,10 +149,15 @@ export async function startEmbeddedDashboard({
     root.setAttribute('aria-busy', 'false');
     root.replaceChildren(header, widgets.length ? grid
       : h('p', { class: 'embed-status' }, 'This dashboard has no published widgets.'));
+    notifyHost(windowRef, EMBED_MESSAGES.ready, { grantId, dashboardId });
     await loadWidgets(widgets, resourcePath, token, grid, fetchImpl);
   } catch (error) {
+    const message = error && typeof error.message === 'string'
+      ? error.message
+      : 'Unable to load this embedded dashboard.';
     root.setAttribute('aria-busy', 'false');
-    root.replaceChildren(h('p', { class: 'embed-status', role: 'alert' }, error.message));
+    root.replaceChildren(h('p', { class: 'embed-status', role: 'alert' }, message));
+    notifyHost(windowRef, EMBED_MESSAGES.error, { grantId, dashboardId, message });
   }
 }
 

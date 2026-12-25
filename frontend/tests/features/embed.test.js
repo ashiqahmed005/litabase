@@ -144,4 +144,53 @@ describe('embedded dashboard cards', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
     expect(document.querySelector('[role="alert"]').textContent).toContain('invalid or expired');
   });
+
+  it('notifies the host about shell boot and ready state', async () => {
+    const parent = { postMessage: vi.fn() };
+    const fetchImpl = vi.fn(() => response({ name: 'Empty', widgets: [] }));
+    await startEmbeddedDashboard({
+      documentRef: document,
+      windowRef: { parent },
+      locationRef: { hash: '#secret', pathname: `/embed/${grantId}/${dashboardId}`, search: '' },
+      historyRef: { replaceState: vi.fn() },
+      fetchImpl,
+    });
+    expect(parent.postMessage).toHaveBeenNthCalledWith(1, {
+      type: 'litabase-embed-boot',
+      grantId,
+      dashboardId,
+    }, '*');
+    expect(parent.postMessage).toHaveBeenNthCalledWith(2, {
+      type: 'litabase-embed-ready',
+      grantId,
+      dashboardId,
+    }, '*');
+  });
+
+  it('notifies the host when the embedded dashboard request fails', async () => {
+    const parent = { postMessage: vi.fn() };
+    const fetchImpl = vi.fn(() => Promise.resolve({
+      ok: false,
+      json: () => Promise.resolve({ error: 'Invalid or expired embed capability' }),
+    }));
+    await startEmbeddedDashboard({
+      documentRef: document,
+      windowRef: { parent },
+      locationRef: { hash: '#secret', pathname: `/embed/${grantId}/${dashboardId}`, search: '' },
+      historyRef: { replaceState: vi.fn() },
+      fetchImpl,
+    });
+    expect(parent.postMessage).toHaveBeenNthCalledWith(1, {
+      type: 'litabase-embed-boot',
+      grantId,
+      dashboardId,
+    }, '*');
+    expect(parent.postMessage).toHaveBeenNthCalledWith(2, {
+      type: 'litabase-embed-error',
+      grantId,
+      dashboardId,
+      message: 'Invalid or expired embed capability',
+    }, '*');
+    expect(document.querySelector('[role="alert"]').textContent).toContain('Invalid or expired');
+  });
 });

@@ -6,5 +6,6 @@
 !frontend/vite.config.js
 !frontend/css/**
 !frontend/js/**
+!frontend/sdk/**
 !frontend/partials/**
 !frontend/public/**

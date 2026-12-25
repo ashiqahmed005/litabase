@@ -19,6 +19,7 @@ A lightweight self-hosted BI dashboard inspired from metabase. Connect to your d
 - **Saved queries** — name, describe, and reuse queries across dashboards
 - **Data models** — save reusable SQL datasets with optional field lists, shared with authorized connection users and reopenable in the editor
 - **Dashboards** — drag-and-drop widget grid with bar, line, pie, scatter, and table charts
+- **Embedding SDK** — mount signed, read-only dashboards in host applications with a zero-dependency browser module and custom element
 - **Scheduled reports** — cron-based email delivery with HTML + CSV attachments
 - **Threshold alerts** — monitor a saved query revision and email the owner when a numeric condition first becomes true
 - **Role-based access** — Admin / Editor / Viewer permissions
@@ -49,6 +50,7 @@ litabase/
 │       └── db/             Pool, migration, schema.sql
 │
 ├── frontend/               Vanilla JS, no framework dependencies
+│   ├── sdk/                Browser embedding SDK (ES module, zero dependencies)
 │   └── js/
 │       ├── framework/      Signals, reactive Component base class
 │       ├── core/           Router, HTTP client, DOM builder (h()), store, sqlBuilder
@@ -56,6 +58,7 @@ litabase/
 │       ├── components/     DashboardGrid, QueryList, …
 │       └── features/       auth · connections · editor · builder · queries · models · dashboard · schedules · alerts · widgets
 │
+├── examples/embed-sample/  Runnable host application for the embedding SDK
 ├── docker-compose.yml       Base Compose config
 ├── docker-compose.dev.yml   Dev overrides (native node + hot-reload)
 ├── docker-compose.prod.yml  Prod overrides (Docker-only, nginx frontend)
@@ -217,6 +220,65 @@ if [ "$setup_status" -ne 0 ]; then exit "$setup_status"; fi
 The script creates or reuses the `ClickHouse Demo` connection, four saved queries, and a `ClickHouse Sales Demo` dashboard with revenue trend, category revenue, regional sales, and sales-status widgets. It leaves existing dashboards untouched. The API URL defaults to `http://localhost:3000/api`; set `LITABASE_API_URL` or `CLICKHOUSE_DEMO_HOST` if your local setup uses different addresses.
 
 Stop all development containers, including the optional ClickHouse service, with `./dev.sh stop`.
+
+---
+
+## Embedding SDK
+
+Signed dashboard embeds ship with a zero-dependency browser SDK at
+[`frontend/sdk/litabase-embed.js`](frontend/sdk/litabase-embed.js).
+The frontend build publishes it at `/sdk/litabase-embed.js`; the bundled Nginx
+serves that public asset with `Access-Control-Allow-Origin: *` so host pages can
+import it cross-origin. Host applications can also copy or bundle the single ES
+module and serve it from their own origin. It validates signed links before
+mounting and renders the authorized dashboard in a least-privilege iframe
+sandbox with `referrerpolicy="no-referrer"`.
+
+```html
+<div id="dashboard"></div>
+<script type="module">
+  import { mountDashboard } from 'https://litabase.example.com/sdk/litabase-embed.js';
+
+  const mounted = mountDashboard(document.getElementById('dashboard'), {
+    link: signedEmbedLink, // https://litabase.example.com/embed/<grant>/<dashboard>#<token>
+    allowedOrigins: ['https://litabase.example.com'],
+    title: 'Authorized dashboard',
+    height: 720,
+  });
+
+  // Later: mounted.destroy()
+</script>
+```
+
+The module also registers the `<litabase-dashboard>` custom element:
+
+```html
+<litabase-dashboard
+  link="https://litabase.example.com/embed/..."
+  allowed-origins="https://litabase.example.com"
+  title="Authorized dashboard"
+  height="720"
+></litabase-dashboard>
+```
+
+Or pass structured credentials with `mountDashboard(container, { baseUrl, grantId,
+dashboardId, token, allowedOrigins, title, height, loading })`/the matching
+attributes (`allowed-origins` is whitespace-separated). The SDK rejects
+non-HTTPS base origins (localhost HTTP is allowed for local development),
+invalid UUIDs, malformed tokens, credentials in URLs, and query parameters.
+Pass `allowedOrigins` in host applications to pin which Litabase origins are
+accepted instead of mounting an arbitrary valid-looking link. It never writes the
+token to browser storage or query parameters; the embed shell keeps the token
+only in the frame URL fragment and removes it from the address bar before
+requesting data. Mounts wait for an origin- and source-checked ready handshake
+from the embed shell before emitting `litabase-load` with `{ grantId,
+dashboardId }`. Invalid custom-element configuration, a shell load failure, or an
+error response emits `litabase-error` with `{ message, ... }` and calls `onError`
+when supplied.
+
+Only exact HTTPS origins listed in `EMBED_ALLOWED_ORIGINS` can frame a signed
+dashboard. See [`examples/embed-sample`](examples/embed-sample) for a runnable
+sample host application that renders an authorized dashboard.
 
 ---
 
