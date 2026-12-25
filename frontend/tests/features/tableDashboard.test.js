@@ -481,7 +481,7 @@ describe('TableDashboardFeature', () => {
 
     const breakdown = cardByTitle('By region');
     expect([...field(breakdown, 'chart').options].map(option => option.value))
-      .toEqual(['line', 'bar', 'pie']);
+      .toEqual(['line', 'bar', 'pie', 'bar_horizontal']);
     setSelect(field(breakdown, 'chart'), 'pie');
     setSelect(field(breakdown, 'category'), 'category');
 

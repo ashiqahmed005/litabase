@@ -173,8 +173,15 @@ describe('saveRevision()', () => {
     expect(lockCall).toBeLessThan(widgetCall);
   });
 
-  it('creates a new chart revision when the chart definition changed without mutating older ones', async () => {
-    const changed = { ...dataWidget, title: 'Revenue renamed' };
+  it('creates a new chart revision with the complete advanced chart config without mutating older ones', async () => {
+    const advancedConfig = {
+      source_column: 'channel', target_column: 'stage', value_column: 'users',
+      x_label: 'Channel', y_label: 'Flow', number_format: 'compact',
+      show_legend: true, legend_position: 'bottom', show_grid: false,
+    };
+    const changed = {
+      ...dataWidget, title: 'Acquisition flow', chart_type: 'sankey', chart_config: advancedConfig,
+    };
     let placement = 0;
     const client = makeClient([
       ...TX,
@@ -211,8 +218,8 @@ describe('saveRevision()', () => {
     }));
     const insertedChart = client.query.mock.calls.find(([sql]) => sql.includes('INSERT INTO chart_revisions'));
     expect(insertedChart[1].slice(0, 8)).toEqual([
-      'ch1', 2, 'q1', 'qr1', 'Revenue renamed', 'bar',
-      JSON.stringify({ x_column: 'region' }), 'u1',
+      'ch1', 2, 'q1', 'qr1', 'Acquisition flow', 'sankey',
+      JSON.stringify(advancedConfig), 'u1',
     ]);
     expect(placement).toBe(1);
     expect(client.query.mock.calls.some(([sql]) => sql.includes('UPDATE chart_revisions'))).toBe(false);
@@ -383,6 +390,7 @@ describe('restoreRevision()', () => {
     dashboard = cleanDashboard,
     latestRevision = revision,
     currentWidgets = cleanWidgets,
+    savedPlacements = placements,
     autoRevision = false,
     published = false,
   } = {}) {
@@ -402,7 +410,7 @@ describe('restoreRevision()', () => {
         return { rows: revokedHistorical && connectionChecks === 2 ? [{ forbidden: 1 }] : [] };
       }],
       [/SELECT \* FROM dashboard_revisions WHERE id=\$1 AND dashboard_id=\$2/, { rows: [revision], rowCount: 1 }],
-      [/FROM dashboard_revision_placements p LEFT JOIN chart_revisions cr/, { rows: placements }],
+      [/FROM dashboard_revision_placements p LEFT JOIN chart_revisions cr/, { rows: savedPlacements }],
       [/SELECT \* FROM widgets WHERE dashboard_id=\$1/, { rows: currentWidgets, rowCount: currentWidgets.length }],
       [/SELECT \* FROM dashboard_revisions WHERE dashboard_id=\$1 ORDER BY revision DESC LIMIT 1/, {
         rows: [latestRevision], rowCount: 1,
@@ -472,6 +480,40 @@ describe('restoreRevision()', () => {
     expect(client.query.mock.calls.some(([sql]) => sql.includes('INSERT INTO dashboard_revisions'))).toBe(false);
     expect(client.query.mock.calls.some(([sql]) => sql.includes('UPDATE dashboard_revisions'))).toBe(false);
     expect(client.release).not.toHaveBeenCalled();
+  });
+
+  it('restores advanced matrix and flow chart configs into the editable draft', async () => {
+    const advancedConfig = {
+      source_column: 'channel', target_column: 'stage', value_column: 'users',
+      x_label: 'Channel', y_label: 'Flow', number_format: 'compact',
+      show_legend: true, legend_position: 'bottom', show_grid: false,
+    };
+    const advancedWidget = {
+      id: 'w3', dashboard_id: 'd1', query_id: 'q3', revision_id: 'qr3',
+      chart_id: 'ch3', chart_revision_id: 'cr3', title: 'Acquisition flow',
+      chart_type: 'sankey', chart_config: advancedConfig, position: { order: 0 },
+    };
+    const advancedPlacement = {
+      id: 'p3', widget_id: 'w3', text_title: null, text_content: null,
+      position: { order: 0 }, created_at: 't3', chart_revision_id: 'cr3',
+      chart_id: 'ch3', chart_revision: '1', query_id: 'q3',
+      query_revision_id: 'qr3', title: 'Acquisition flow', chart_type: 'sankey',
+      chart_config: advancedConfig, connection_id: 'c1',
+    };
+    const client = makeClient(handlers({
+      currentWidgets: [advancedWidget],
+      savedPlacements: [advancedPlacement],
+    }));
+    const restored = await repo.restoreRevision('d1', 'dr1', { expected_draft_version: 5 }, user, client);
+
+    expect(restored).toEqual(expect.objectContaining({
+      dashboard_id: 'd1', revision_id: 'dr1', revision: 1, draft_version: 7,
+    }));
+    const chartUpdate = client.query.mock.calls.find(([sql]) => /UPDATE widgets\s+SET query_id=\$3/.test(sql));
+    expect(chartUpdate[1].slice(0, 8)).toEqual([
+      'w3', 'd1', 'q3', 'qr3', 'ch3', 'cr3', 'Acquisition flow', 'sankey',
+    ]);
+    expect(chartUpdate[1][8]).toBe(JSON.stringify(advancedConfig));
   });
 
   it('automatically snapshots unsaved draft changes before restoring older configuration', async () => {

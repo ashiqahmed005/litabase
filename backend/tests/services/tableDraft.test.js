@@ -106,6 +106,30 @@ it('previews totals that match the full filtered input and keeps the SQL self-co
   expect(windowedTotal.rows).toEqual(fullWindowed.rows);
 });
 
+it('renders single-series advanced chart cards for trend and breakdown drafts', async () => {
+  const analysis = await sampleAnalysis();
+  const cards = buildSuggestions(analysis, sample, 'main', 'orders');
+  const trend = cards.find(card => card.kind === 'trend');
+  const breakdown = cards.find(card => card.kind === 'breakdown');
+  const area = renderCard(sample, {
+    schema: 'main', table: 'orders', analysis, card: { ...trend, chart_type: 'area' },
+  });
+  expect(area.chart_type).toBe('area');
+  expect(area.chart_config).toMatchObject({
+    x_column: 'month', y_column: 'value', x_label: 'Month',
+  });
+  expect(area.chart_config.y_columns).toBeUndefined();
+  const horizontal = renderCard(sample, {
+    schema: 'main', table: 'orders', analysis,
+    card: { ...breakdown, chart_type: 'bar_horizontal' },
+  });
+  expect(horizontal.chart_type).toBe('bar_horizontal');
+  expect(horizontal.chart_config).toMatchObject({
+    x_column: 'category', y_column: 'value', x_label: 'region',
+  });
+  expect((await runQuery(sample, horizontal.sql)).rows).toHaveLength(4);
+});
+
 it('never aggregates identifiers and offers limited row-count cards for identifier-only or empty tables', async () => {
   const filename = path.join(dir, 'sparse.db');
   const db = new Database(filename);
@@ -184,6 +208,18 @@ it('validates card definitions and escapes literal filters without backslash amb
   expect(() => cards(sample, {
     schema: 'main', table: 'orders', analysis,
     card: { ...base, chart_type: 'pie' },
+  })).toThrow(ValidationError);
+  expect(() => cards(sample, {
+    schema: 'main', table: 'orders', analysis,
+    card: { ...base, chart_type: 'combo' },
+  })).toThrow(ValidationError);
+  expect(() => cards(sample, {
+    schema: 'main', table: 'orders', analysis,
+    card: { ...base, kind: 'trend', chart_type: 'bar_horizontal' },
+  })).toThrow(ValidationError);
+  expect(() => cards(sample, {
+    schema: 'main', table: 'orders', analysis,
+    card: { ...base, kind: 'breakdown', chart_type: 'area', category_column: 'status' },
   })).toThrow(ValidationError);
   expect(() => cards(sample, {
     schema: 'main', table: 'orders', analysis,

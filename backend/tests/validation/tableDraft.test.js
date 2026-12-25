@@ -50,6 +50,16 @@ it('requires confirmation and rejects malformed draft identifiers or cards', () 
     ...body, cards: [{ ...card, chart_type: 'scatter' }],
   }).error).toBeDefined();
   expect(schemas.dashboardDraft.validate({
+    ...body, cards: [{ ...card, chart_type: 'combo' }],
+  }).error).toBeDefined();
+  expect(schemas.dashboardDraft.validate({
+    ...body,
+    cards: [
+      { ...card, id: 'trend-area', kind: 'trend', chart_type: 'area' },
+      { ...card, id: 'breakdown-horizontal', kind: 'breakdown', chart_type: 'bar_horizontal' },
+    ],
+  }).error).toBeUndefined();
+  expect(schemas.dashboardDraft.validate({
     ...body, cards: [{ ...card, measure: { column: 'amount', aggregation: 'median' } }],
   }).error).toBeDefined();
   expect(schemas.dashboardDraft.validate({

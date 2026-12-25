@@ -294,8 +294,8 @@ function renderCard(conn, { schema, table, analysis, card }) {
   const chartType = card.chart_type || defaultChart;
   const allowedCharts = {
     metric: ['metric'],
-    trend: ['line', 'bar'],
-    breakdown: ['line', 'bar', 'pie'],
+    trend: ['line', 'bar', 'area'],
+    breakdown: ['line', 'bar', 'pie', 'bar_horizontal'],
     detail: ['table'],
   }[kind];
   if (!allowedCharts.includes(chartType)) {
