@@ -52,6 +52,22 @@ function _extraColumnFromConfig(type, config = {}) {
   return '';
 }
 
+function _primaryColumns(type, config = {}) {
+  if (type === 'sankey') {
+    return {
+      x: config.source_column || config.x_column || '',
+      y: config.target_column || config.y_column || '',
+    };
+  }
+  if (type === 'heatmap' || type === 'cohort_heatmap') {
+    return {
+      x: config.x_column || '',
+      y: config.row_column || config.y_column || '',
+    };
+  }
+  return { x: config.x_column || '', y: config.y_column || '' };
+}
+
 function _optionalNumber(input) {
   if (!input) return null;
   const text = String(input.value ?? '').trim();
@@ -1194,10 +1210,12 @@ async function _openWidgetModal(widget = null) {
       const sourceConfig = isChart
         ? (preferredConfig || (sameQuery ? original?.chart_config : null))
         : null;
+      const configuredPrimary = sourceConfig
+        ? _primaryColumns(chartType, sourceConfig) : null;
       const preferredX = isChart
         ? (preferredConfig
-          ? (preferredConfig.x_column || '')
-          : (sameQuery ? original?.chart_config?.x_column : xColSelect.value))
+          ? configuredPrimary.x
+          : (sameQuery ? configuredPrimary.x : xColSelect.value))
         : undefined;
       const sourceSeries = sourceConfig
         ? (Array.isArray(sourceConfig.y_columns) && sourceConfig.y_columns.length
@@ -1211,8 +1229,8 @@ async function _openWidgetModal(widget = null) {
           : (sameQuery ? (original?.chart_config?.y_column || '') : '');
       } else {
         preferredY = preferredConfig
-          ? (preferredConfig.y_column || sourceSeries[0] || '')
-          : (sameQuery ? original?.chart_config?.y_column : (yColSelect.value || sourceSeries[0] || ''));
+          ? (configuredPrimary.y || sourceSeries[0] || '')
+          : (sameQuery ? (configuredPrimary.y || sourceSeries[0] || '') : (yColSelect.value || sourceSeries[0] || ''));
       }
       const preferredLine = isChart
         ? (sourceConfig

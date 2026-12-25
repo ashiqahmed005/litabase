@@ -631,6 +631,20 @@ function _resolveConfig(type, xCol, yCol, options, columns) {
   return normalizeChartConfig(type, merged, { columns });
 }
 
+function _clearEmptyChart(canvas) {
+  if (canvas.dataset?.emptyReason) delete canvas.dataset.emptyReason;
+  if (canvas.hasAttribute('title')) canvas.removeAttribute('title');
+}
+
+function _markEmptyChart(canvas, type, config) {
+  const definition = getChartDefinition(type);
+  const label = `${definition?.label || 'Chart'} has no chartable data for the selected columns.`;
+  canvas.setAttribute('role', 'img');
+  canvas.setAttribute('aria-label', label);
+  canvas.title = label;
+  if (config?.xColumn) canvas.dataset.emptyReason = 'missing-series';
+}
+
 function _decorateCanvas(canvas, type, data, config) {
   const definition = getChartDefinition(type);
   const readableType = definition?.label
@@ -908,10 +922,14 @@ function _pointHandler(data, chartConfig, options) {
 export async function renderChart(canvas, type, columns, rows, xCol, yCol, options = {}) {
   const token = ++_editorToken;
   _destroyEditorChart();
+  _clearEmptyChart(canvas);
   const chartConfig = _resolveConfig(type, xCol, yCol, options, columns);
   const data = extractChartData(columns, rows, chartConfig.xColumn, chartConfig.yColumns, chartConfig.yLabel);
   const svg = isSvgChartType(type);
-  if (!svg && !data) return;
+  if (!svg && !data) {
+    _markEmptyChart(canvas, type, chartConfig);
+    return;
+  }
   const onClick = svg ? options.onClick : _pointHandler(data, chartConfig, options);
   if (svg) {
     const visual = _mountSvgVisual(canvas, {}, type, columns, rows, chartConfig, data, onClick, true);
@@ -970,11 +988,15 @@ export async function renderWidgetChart(canvas, chartRef, type, columns, rows, x
     chartRef._view = { canvas, type, columns, rows, xCol, yCol, options };
     chartRef._window = null;
   }
+  _clearEmptyChart(canvas);
   const chartConfig = _resolveConfig(type, xCol, yCol, options, columns);
   const svg = isSvgChartType(type);
   const effectiveRows = supportsZoom(type) && chartRef._window ? _windowRows(rows, chartRef._window) : rows;
   const data = extractChartData(columns, effectiveRows, chartConfig.xColumn, chartConfig.yColumns, chartConfig.yLabel);
-  if (!svg && !data) return;
+  if (!svg && !data) {
+    _markEmptyChart(canvas, type, chartConfig);
+    return;
+  }
   const onClick = svg ? options.onClick : _pointHandler(data, chartConfig, options);
   if (svg) {
     const visual = _mountSvgVisual(canvas, chartRef, type, columns, rows, chartConfig, data, onClick, false);

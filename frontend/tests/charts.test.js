@@ -49,6 +49,36 @@ describe('chart drill-down point values', () => {
     expect(canvas.getAttribute('aria-label')).toContain('Bar chart showing Revenue by Sales region');
   });
 
+  it('marks the canvas when selected columns have no chartable series', async () => {
+    const canvas = document.createElement('canvas');
+    const chartRef = { instance: null };
+    await Charts.renderWidgetChart(canvas, chartRef, 'bar',
+      ['region'], [['North']], 'region', 'revenue');
+
+    expect(mocks.constructed).not.toHaveBeenCalled();
+    expect(canvas.getAttribute('role')).toBe('img');
+    expect(canvas.getAttribute('aria-label')).toContain('no chartable data');
+    expect(canvas.title).toContain('no chartable data');
+    expect(canvas.hidden).toBe(false);
+
+    await Charts.renderWidgetChart(canvas, chartRef, 'bar',
+      ['region', 'revenue'], [['North', 10]], 'region', 'revenue');
+    expect(mocks.constructed).toHaveBeenCalledTimes(1);
+    expect(canvas.hasAttribute('title')).toBe(false);
+    expect(canvas.dataset.emptyReason).toBeUndefined();
+    expect(canvas.getAttribute('aria-label')).toContain('Bar chart showing revenue by region');
+  });
+
+  it('marks the editor canvas for missing columns as well as widget canvases', async () => {
+    const canvas = document.createElement('canvas');
+    await Charts.renderChart(canvas, 'bar', ['region'], [['North']], 'region', 'revenue');
+
+    expect(mocks.constructed).not.toHaveBeenCalled();
+    expect(canvas.getAttribute('role')).toBe('img');
+    expect(canvas.getAttribute('aria-label')).toContain('no chartable data');
+    expect(canvas.title).toContain('no chartable data');
+  });
+
   it('adds a configured unit to chart axis titles, tooltips and pie legends', async () => {
     await Charts.renderWidgetChart(document.createElement('canvas'), { instance: null }, 'bar',
       ['month', 'revenue'], [['Jan', 1200]], 'month', 'revenue', {
@@ -186,6 +216,7 @@ describe('advanced chart types', () => {
     expect(mocks.config.data.datasets.map(dataset => dataset.label)).toEqual(['q1', 'q2']);
     expect(mocks.config.data.datasets[0].data).toEqual([10, null, 7]);
     expect(mocks.config.data.datasets[1].data).toEqual([5, null, 3]);
+    expect(mocks.config.data.datasets.map(dataset => dataset.fill)).toEqual(['stack', 'stack']);
     expect(mocks.config.options.scales.y.stacked).toBe(true);
     expect(mocks.config.options.scales.y.beginAtZero).toBe(true);
     expect(mocks.config.options.plugins.legend).toMatchObject({ display: true, position: 'right' });
@@ -212,6 +243,7 @@ describe('advanced chart types', () => {
     expect(mocks.config.type).toBe('line');
     expect(mocks.config.data.datasets[0].data).toEqual([25, null]);
     expect(mocks.config.data.datasets[1].data).toEqual([75, 100]);
+    expect(mocks.config.data.datasets.map(dataset => dataset.fill)).toEqual(['stack', 'stack']);
     expect(mocks.config.options.scales.y).toMatchObject({
       stacked: true, beginAtZero: true, min: 0, max: 100,
     });
@@ -219,6 +251,28 @@ describe('advanced chart types', () => {
     expect(mocks.config.options.plugins.tooltip.callbacks.label({
       dataset: { label: 'q2' }, parsed: { y: 75 },
     })).toBe('q2: 75%');
+  });
+
+  it('keeps a single-series area single-series for legends and tooltips', async () => {
+    await Charts.renderWidgetChart(document.createElement('canvas'), { instance: null }, 'area',
+      ['month', 'revenue'], [['Jan', 12], ['Feb', 15]], 'month', 'revenue', {
+        xLabel: 'Month', yLabel: 'Revenue',
+      });
+
+    expect(mocks.config.type).toBe('line');
+    expect(mocks.config.data.datasets).toHaveLength(1);
+    expect(mocks.config.data.datasets[0].fill).toBe(true);
+    expect(mocks.config.options.plugins.tooltip.displayColors).toBe(false);
+    expect(mocks.config.options.plugins.tooltip.callbacks.label({
+      chart: { config: { type: 'line' } },
+      label: 'Jan', dataset: { label: 'Revenue' }, parsed: { y: 12 }, dataIndex: 0,
+    })).toBe('Jan: 12');
+    expect(normalizeChartConfig('area', {
+      x_column: 'month', y_column: 'revenue',
+    }, { columns: ['month', 'revenue'] }).multiSeries).toBe(false);
+    expect(normalizeChartConfig('area', {
+      x_column: 'month', y_column: 'revenue', y_columns: ['revenue', 'target'],
+    }, { columns: ['month', 'revenue', 'target'] }).multiSeries).toBe(true);
   });
 
   it('renders grouped vs stacked bars with the expected stacking flags', async () => {
