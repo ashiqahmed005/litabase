@@ -15,6 +15,36 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
   process.exit(1);
 }
 
+function parseAllowedOrigins(value) {
+  const origins = String(value || '').trim().split(/\s+/).filter(Boolean);
+  if (!origins.length) {
+    throw new Error('LITABASE_ORIGINS must contain at least one Litabase origin.');
+  }
+  for (const origin of origins) {
+    let url;
+    try {
+      url = new URL(origin);
+    } catch {
+      throw new Error(`Invalid Litabase origin: ${origin}`);
+    }
+    const localHttp = url.protocol === 'http:' &&
+      ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+    if (url.origin !== origin || url.username || url.password || url.search || url.hash ||
+        url.pathname !== '/' || (url.protocol !== 'https:' && !localHttp)) {
+      throw new Error(`Litabase origin must be an exact HTTPS origin (localhost HTTP allowed): ${origin}`);
+    }
+  }
+  return origins;
+}
+
+let allowedOrigins;
+try {
+  allowedOrigins = parseAllowedOrigins(process.env.LITABASE_ORIGINS || 'http://localhost:5173');
+} catch (error) {
+  console.error(error.message);
+  process.exit(1);
+}
+
 const tempDir = mkdtempSync(path.join(tmpdir(), 'litabase-embed-sample-'));
 const keyPath = path.join(tempDir, 'key.pem');
 const certPath = path.join(tempDir, 'cert.pem');
@@ -36,6 +66,9 @@ try {
   process.exit(1);
 }
 
+const configBody = Buffer.from(
+  `window.__LITABASE_EMBED_CONFIG__ = Object.freeze({ allowedOrigins: ${JSON.stringify(allowedOrigins)} });\n`,
+);
 const routes = new Map([
   ['/examples/embed-sample/', {
     file: 'examples/embed-sample/index.html',
@@ -43,6 +76,10 @@ const routes = new Map([
   }],
   ['/examples/embed-sample/app.js', {
     file: 'examples/embed-sample/app.js',
+    type: 'text/javascript; charset=utf-8',
+  }],
+  ['/examples/embed-sample/config.js', {
+    body: configBody,
     type: 'text/javascript; charset=utf-8',
   }],
   ['/examples/embed-sample/styles.css', {
@@ -91,7 +128,7 @@ const server = createServer({
     return;
   }
 
-  const body = readFileSync(path.join(repoRoot, route.file));
+  const body = route.body || readFileSync(path.join(repoRoot, route.file));
   response.writeHead(200, {
     'Content-Type': route.type,
     'Content-Length': body.length,

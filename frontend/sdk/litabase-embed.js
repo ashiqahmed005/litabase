@@ -9,6 +9,10 @@ const DEFAULT_HEIGHT = 640;
 const MIN_HEIGHT = 120;
 const MAX_HEIGHT = 5000;
 const ELEMENT_NAME = 'litabase-dashboard';
+const FRAME_BOOT_GRACE_MS = 500;
+const MESSAGE_BOOT = 'litabase-embed-boot';
+const MESSAGE_READY = 'litabase-embed-ready';
+const MESSAGE_ERROR = 'litabase-embed-error';
 
 export const EMBED_SDK_VERSION = '1.0.0';
 export const LITABASE_EMBED_ELEMENT = ELEMENT_NAME;
@@ -147,12 +151,30 @@ function normalizeLoading(value) {
   return value;
 }
 
+function normalizeAllowedOrigins(value) {
+  if (value === undefined || value === null) return null;
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new EmbedSdkError('allowedOrigins must be a non-empty array of Litabase origins.');
+  }
+  return new Set(value.map(origin => {
+    try {
+      return normalizeBaseUrl(origin);
+    } catch {
+      throw new EmbedSdkError('allowedOrigins must contain only valid Litabase origins.');
+    }
+  }));
+}
+
 export function mountDashboard(target, options = {}) {
   if (!target || typeof target.replaceChildren !== 'function' || !target.ownerDocument) {
     throw new EmbedSdkError('Embed target must be an element.');
   }
   options ??= {};
   const config = resolveTarget(options);
+  const allowedOrigins = normalizeAllowedOrigins(options.allowedOrigins);
+  if (allowedOrigins && !allowedOrigins.has(config.baseUrl)) {
+    throw new EmbedSdkError('Signed embed link origin is not allowed.');
+  }
   const title = normalizeTitle(options.title);
   const height = normalizeHeight(options.height);
   const loading = normalizeLoading(options.loading);
@@ -175,18 +197,75 @@ export function mountDashboard(target, options = {}) {
   iframe.style.background = 'transparent';
 
   let destroyed = false;
-  const handleLoad = event => {
-    if (destroyed) return;
-    const detail = { grantId: config.grantId, dashboardId: config.dashboardId };
-    const EventCtor = documentRef.defaultView?.CustomEvent || CustomEvent;
-    target.dispatchEvent(new EventCtor('litabase-load', {
+  let booted = false;
+  let loaded = false;
+  let errored = false;
+  let bootTimer = null;
+  const windowRef = documentRef.defaultView || (typeof window !== 'undefined' ? window : null);
+  const EventCtor = documentRef.defaultView?.CustomEvent || CustomEvent;
+  const targetDetail = { grantId: config.grantId, dashboardId: config.dashboardId };
+  const emitError = (message, event) => {
+    if (destroyed || loaded || errored) return;
+    errored = true;
+    const detail = { ...targetDetail, message };
+    target.dispatchEvent(new EventCtor('litabase-error', {
       bubbles: true,
       composed: true,
       detail,
     }));
-    if (typeof options.onLoad === 'function') options.onLoad(event, detail);
+    if (typeof options.onError === 'function') options.onError(event, detail);
   };
-  iframe.addEventListener('load', handleLoad);
+  const handleMessage = event => {
+    if (destroyed || !windowRef) return;
+    if (event.source !== iframe.contentWindow || event.origin !== config.baseUrl) return;
+    const data = event.data;
+    if (!data || typeof data !== 'object') return;
+    if (String(data.grantId || '').toLowerCase() !== config.grantId ||
+        String(data.dashboardId || '').toLowerCase() !== config.dashboardId) {
+      return;
+    }
+    if (data.type === MESSAGE_BOOT) {
+      booted = true;
+      if (bootTimer) {
+        clearTimeout(bootTimer);
+        bootTimer = null;
+      }
+      return;
+    }
+    if (data.type === MESSAGE_READY) {
+      if (loaded || errored) return;
+      loaded = true;
+      booted = true;
+      if (bootTimer) {
+        clearTimeout(bootTimer);
+        bootTimer = null;
+      }
+      target.dispatchEvent(new EventCtor('litabase-load', {
+        bubbles: true,
+        composed: true,
+        detail: { ...targetDetail },
+      }));
+      if (typeof options.onLoad === 'function') options.onLoad(event, { ...targetDetail });
+      return;
+    }
+    if (data.type === MESSAGE_ERROR) {
+      const message = typeof data.message === 'string' && data.message.trim()
+        ? data.message.trim().slice(0, 300)
+        : 'Unable to load this embedded dashboard.';
+      emitError(message, event);
+    }
+  };
+  const handleFrameLoad = event => {
+    if (destroyed || booted || loaded || errored || bootTimer) return;
+    bootTimer = setTimeout(() => {
+      bootTimer = null;
+      if (!destroyed && !booted && !loaded) {
+        emitError('Unable to load this embedded dashboard.', event);
+      }
+    }, FRAME_BOOT_GRACE_MS);
+  };
+  iframe.addEventListener('load', handleFrameLoad);
+  windowRef?.addEventListener?.('message', handleMessage);
   target.replaceChildren(iframe);
 
   return {
@@ -194,7 +273,10 @@ export function mountDashboard(target, options = {}) {
     destroy() {
       if (destroyed) return;
       destroyed = true;
-      iframe.removeEventListener('load', handleLoad);
+      if (bootTimer) clearTimeout(bootTimer);
+      bootTimer = null;
+      iframe.removeEventListener('load', handleFrameLoad);
+      windowRef?.removeEventListener?.('message', handleMessage);
       iframe.remove();
     },
   };
@@ -204,7 +286,8 @@ const BaseElement = typeof HTMLElement === 'undefined' ? class {} : HTMLElement;
 
 export class LitabaseDashboardElement extends BaseElement {
   static get observedAttributes() {
-    return ['link', 'base-url', 'grant-id', 'dashboard-id', 'token', 'title', 'height', 'loading'];
+    return ['link', 'base-url', 'grant-id', 'dashboard-id', 'token', 'allowed-origins',
+      'title', 'height', 'loading'];
   }
 
   #mounted = null;
@@ -228,6 +311,9 @@ export class LitabaseDashboardElement extends BaseElement {
   get token() { return this.getAttribute('token') || ''; }
   set token(value) { this.#reflect('token', value); }
 
+  get allowedOrigins() { return this.getAttribute('allowed-origins') || ''; }
+  set allowedOrigins(value) { this.#reflect('allowed-origins', value); }
+
   get title() { return this.getAttribute('title') || ''; }
   set title(value) { this.#reflect('title', value); }
 
@@ -250,9 +336,31 @@ export class LitabaseDashboardElement extends BaseElement {
     this.#teardown();
   }
 
-  attributeChangedCallback(_name, oldValue, newValue) {
+  attributeChangedCallback(name, oldValue, newValue) {
     if (oldValue === newValue || !this.isConnected) return;
+    if (name === 'title' || name === 'height' || name === 'loading') {
+      this.#updateFrameOption(name);
+      return;
+    }
     this.#render();
+  }
+
+  #updateFrameOption(name) {
+    if (!this.#mounted) return;
+    try {
+      if (name === 'title') {
+        this.#mounted.iframe.setAttribute('title', normalizeTitle(this.getAttribute('title')));
+      } else if (name === 'height') {
+        const height = normalizeHeight(this.getAttribute('height'));
+        this.#mounted.iframe.setAttribute('height', String(height));
+        this.#mounted.iframe.style.height = `${height}px`;
+      } else if (name === 'loading') {
+        this.#mounted.iframe.setAttribute('loading', normalizeLoading(this.getAttribute('loading')));
+      }
+    } catch (error) {
+      this.#teardown();
+      this.#showError(error);
+    }
   }
 
   #readOptions() {
@@ -270,8 +378,10 @@ export class LitabaseDashboardElement extends BaseElement {
     if (hasLink && hasStructured) {
       throw new EmbedSdkError('Use either link or base-url, grant-id, dashboard-id, and token.');
     }
+    const allowedOrigins = this.getAttribute('allowed-origins');
     return {
       ...(hasLink ? { link } : parts),
+      ...(allowedOrigins ? { allowedOrigins: allowedOrigins.split(/\s+/).filter(Boolean) } : {}),
       title: this.getAttribute('title') || undefined,
       height: this.getAttribute('height') || undefined,
       loading: this.getAttribute('loading') || undefined,

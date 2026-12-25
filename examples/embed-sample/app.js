@@ -1,6 +1,10 @@
 import { mountDashboard } from '/sdk/litabase-embed.js';
 
-export function initEmbedSample({ documentRef = document, windowRef = window } = {}) {
+export function initEmbedSample({
+  documentRef = document,
+  windowRef = window,
+  allowedOrigins,
+} = {}) {
   const root = documentRef.getElementById('embed-sample');
   if (!root || root.dataset.initialized === 'true') return null;
   root.dataset.initialized = 'true';
@@ -12,6 +16,9 @@ export function initEmbedSample({ documentRef = document, windowRef = window } =
   const status = root.querySelector('#embed-status');
   const empty = root.querySelector('#embed-empty');
   const stage = root.querySelector('#embed-stage');
+  const configuredOrigins = allowedOrigins
+    ?? windowRef.__LITABASE_EMBED_CONFIG__?.allowedOrigins
+    ?? [];
   let mounted = null;
 
   const frameHeight = () => (
@@ -21,6 +28,7 @@ export function initEmbedSample({ documentRef = document, windowRef = window } =
   const onSubmit = event => {
     event.preventDefault();
     error.textContent = '';
+    status.textContent = '';
     const link = input.value.trim();
     if (!link) {
       error.textContent = 'Paste a signed embed link to render a dashboard.';
@@ -31,11 +39,15 @@ export function initEmbedSample({ documentRef = document, windowRef = window } =
     try {
       const next = mountDashboard(stage, {
         link,
+        allowedOrigins: configuredOrigins,
         title: 'Authorized Litabase dashboard',
         height: frameHeight(),
         loading: 'eager',
         onLoad: () => {
-          status.textContent = 'Dashboard frame loaded.';
+          status.textContent = 'Dashboard loaded.';
+        },
+        onError: (_event, detail) => {
+          status.textContent = detail?.message || 'Unable to load this embedded dashboard.';
         },
       });
       mounted?.destroy();

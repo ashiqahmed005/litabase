@@ -227,18 +227,21 @@ Stop all development containers, including the optional ClickHouse service, with
 
 Signed dashboard embeds ship with a zero-dependency browser SDK at
 [`frontend/sdk/litabase-embed.js`](frontend/sdk/litabase-embed.js).
-The frontend build copies it to `/sdk/litabase-embed.js`, and host applications
-can also copy or bundle the single ES module directly. It validates signed links
-before mounting and renders the authorized dashboard in a least-privilege iframe
+The frontend build publishes it at `/sdk/litabase-embed.js`; the bundled Nginx
+serves that public asset with `Access-Control-Allow-Origin: *` so host pages can
+import it cross-origin. Host applications can also copy or bundle the single ES
+module and serve it from their own origin. It validates signed links before
+mounting and renders the authorized dashboard in a least-privilege iframe
 sandbox with `referrerpolicy="no-referrer"`.
 
 ```html
 <div id="dashboard"></div>
 <script type="module">
-  import { mountDashboard } from '/sdk/litabase-embed.js';
+  import { mountDashboard } from 'https://litabase.example.com/sdk/litabase-embed.js';
 
   const mounted = mountDashboard(document.getElementById('dashboard'), {
     link: signedEmbedLink, // https://litabase.example.com/embed/<grant>/<dashboard>#<token>
+    allowedOrigins: ['https://litabase.example.com'],
     title: 'Authorized dashboard',
     height: 720,
   });
@@ -250,18 +253,28 @@ sandbox with `referrerpolicy="no-referrer"`.
 The module also registers the `<litabase-dashboard>` custom element:
 
 ```html
-<litabase-dashboard link="https://litabase.example.com/embed/..." title="Authorized dashboard" height="720"></litabase-dashboard>
+<litabase-dashboard
+  link="https://litabase.example.com/embed/..."
+  allowed-origins="https://litabase.example.com"
+  title="Authorized dashboard"
+  height="720"
+></litabase-dashboard>
 ```
 
 Or pass structured credentials with `mountDashboard(container, { baseUrl, grantId,
-dashboardId, token, title, height, loading })`/the matching attributes. The SDK
-rejects non-HTTPS base origins (localhost HTTP is allowed for local development),
-invalid UUIDs, malformed tokens, credentials in URLs, and query parameters. It
-never writes the token to browser storage or query parameters; the embed shell
-keeps the token only in the frame URL fragment and removes it from the address
-bar before requesting data. Mounts emit `litabase-load` with `{ grantId,
-dashboardId }`; invalid custom-element configuration renders an accessible
-fallback and emits `litabase-error`.
+dashboardId, token, allowedOrigins, title, height, loading })`/the matching
+attributes (`allowed-origins` is whitespace-separated). The SDK rejects
+non-HTTPS base origins (localhost HTTP is allowed for local development),
+invalid UUIDs, malformed tokens, credentials in URLs, and query parameters.
+Pass `allowedOrigins` in host applications to pin which Litabase origins are
+accepted instead of mounting an arbitrary valid-looking link. It never writes the
+token to browser storage or query parameters; the embed shell keeps the token
+only in the frame URL fragment and removes it from the address bar before
+requesting data. Mounts wait for an origin- and source-checked ready handshake
+from the embed shell before emitting `litabase-load` with `{ grantId,
+dashboardId }`. Invalid custom-element configuration, a shell load failure, or an
+error response emits `litabase-error` with `{ message, ... }` and calls `onError`
+when supplied.
 
 Only exact HTTPS origins listed in `EMBED_ALLOWED_ORIGINS` can frame a signed
 dashboard. See [`examples/embed-sample`](examples/embed-sample) for a runnable

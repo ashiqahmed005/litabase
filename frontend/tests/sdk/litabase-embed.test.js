@@ -68,8 +68,16 @@ describe('embedding SDK link validation', () => {
   });
 });
 
+function dispatchFrameMessage(iframe, data, options = {}) {
+  window.dispatchEvent(new MessageEvent('message', {
+    data: { grantId, dashboardId, ...data },
+    origin: options.origin ?? baseUrl,
+    source: options.source ?? iframe.contentWindow,
+  }));
+}
+
 describe('mountDashboard', () => {
-  it('mounts a sandboxed, no-referrer iframe and reports safe load details', () => {
+  it('mounts a sandboxed, no-referrer iframe and reports verified ready details', () => {
     const target = document.createElement('div');
     document.body.append(target);
     target.textContent = 'Replace me';
@@ -98,14 +106,87 @@ describe('mountDashboard', () => {
     expect(iframe.getAttribute('src')).not.toContain('?');
 
     iframe.dispatchEvent(new Event('load'));
+    expect(events).toEqual([]);
+    expect(onLoad).not.toHaveBeenCalled();
+
+    dispatchFrameMessage(iframe, { type: 'litabase-embed-ready' }, { origin: 'https://evil.example.com' });
+    dispatchFrameMessage(iframe, { type: 'litabase-embed-ready' }, { source: window });
+    dispatchFrameMessage(iframe, { type: 'litabase-embed-ready', dashboardId: '33333333-3333-4333-8333-333333333333' });
+    expect(events).toEqual([]);
+    expect(onLoad).not.toHaveBeenCalled();
+
+    dispatchFrameMessage(iframe, { type: 'litabase-embed-ready' });
     expect(events).toEqual([{ grantId, dashboardId }]);
     expect(onLoad).toHaveBeenCalledTimes(1);
     expect(onLoad.mock.calls[0][1]).toEqual({ grantId, dashboardId });
 
     mounted.destroy();
     expect(target.querySelector('iframe')).toBeNull();
-    iframe.dispatchEvent(new Event('load'));
+    dispatchFrameMessage(iframe, { type: 'litabase-embed-ready' });
     expect(onLoad).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports an error when a frame loads without the embed shell handshake and forwards verified shell errors', () => {
+    vi.useFakeTimers();
+    try {
+      const target = document.createElement('div');
+      document.body.append(target);
+      const onError = vi.fn();
+      const errors = [];
+      target.addEventListener('litabase-error', event => errors.push(event.detail));
+
+      const mounted = mountDashboard(target, { link, onError });
+      mounted.iframe.dispatchEvent(new Event('load'));
+      vi.advanceTimersByTime(499);
+      expect(errors).toEqual([]);
+      vi.advanceTimersByTime(1);
+      expect(errors).toEqual([{
+        grantId,
+        dashboardId,
+        message: 'Unable to load this embedded dashboard.',
+      }]);
+      expect(onError).toHaveBeenCalledTimes(1);
+      expect(onError.mock.calls[0][1]).toEqual(errors[0]);
+      mounted.destroy();
+
+      const secondTarget = document.createElement('div');
+      document.body.append(secondTarget);
+      const secondErrors = [];
+      secondTarget.addEventListener('litabase-error', event => secondErrors.push(event.detail));
+      const second = mountDashboard(secondTarget, { link });
+      dispatchFrameMessage(second.iframe, {
+        type: 'litabase-embed-error',
+        message: 'Invalid or expired embed capability',
+      });
+      expect(secondErrors).toEqual([{
+        grantId,
+        dashboardId,
+        message: 'Invalid or expired embed capability',
+      }]);
+      second.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('pins allowed Litabase origins when configured', () => {
+    const target = document.createElement('div');
+    document.body.append(target);
+
+    expect(() => mountDashboard(target, {
+      link,
+      allowedOrigins: ['https://other.example.com'],
+    })).toThrow('origin is not allowed');
+    expect(() => mountDashboard(target, { link, allowedOrigins: [] })).toThrow('non-empty array');
+    expect(() => mountDashboard(target, {
+      link,
+      allowedOrigins: ['http://litabase.example.com'],
+    })).toThrow('valid Litabase origins');
+    expect(target.children).toHaveLength(0);
+
+    const mounted = mountDashboard(target, { link, allowedOrigins: [baseUrl] });
+    expect(mounted.iframe.getAttribute('src')).toBe(link);
+    mounted.destroy();
   });
 
   it('accepts structured credentials and rejects ambiguous or invalid options before replacing content', () => {
@@ -164,8 +245,25 @@ describe('litabase-dashboard custom element', () => {
     expect(structured.iframe.getAttribute('src')).toBe(link);
     expect(structured.iframe.getAttribute('loading')).toBe('lazy');
 
+    element.title = 'Updated dashboard';
+    element.height = '900';
+    element.loading = 'lazy';
+    expect(element.iframe).toBe(iframe);
+    expect(iframe.getAttribute('title')).toBe('Updated dashboard');
+    expect(iframe.getAttribute('height')).toBe('900');
+    expect(iframe.style.height).toBe('900px');
+    expect(iframe.getAttribute('loading')).toBe('lazy');
+    expect(element.querySelectorAll('iframe')).toHaveLength(1);
+
+    element.allowedOrigins = 'https://other.example.com';
+    expect(element.iframe).toBeNull();
+    expect(element.querySelector('[role="alert"]').textContent).toContain('origin is not allowed');
+    element.allowedOrigins = baseUrl;
+    expect(element.iframe).not.toBeNull();
+    const pinnedFrame = element.iframe;
+
     element.link = `${baseUrl}/embed/${grantId}/${dashboardId}#renewed-token`;
-    expect(element.iframe).not.toBe(iframe);
+    expect(element.iframe).not.toBe(pinnedFrame);
     expect(element.iframe.getAttribute('src')).toContain('#renewed-token');
     expect(element.querySelectorAll('iframe')).toHaveLength(1);
   });

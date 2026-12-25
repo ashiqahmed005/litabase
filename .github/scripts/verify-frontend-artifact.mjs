@@ -178,7 +178,20 @@ async function verifyExtractedArtifact(outputDir) {
       throw new Error(`Artifact is incomplete: referenced asset ${reference} is empty or not a file`);
     }
   }
-  return { assets: [...references], indexHtml: indexPath };
+  const sdkPath = path.join(resolvedOutputDir, 'sdk', 'litabase-embed.js');
+  let sdkStat;
+  try {
+    sdkStat = await stat(sdkPath);
+  } catch (error) {
+    if (error && error.code === 'ENOENT') {
+      throw new Error('Artifact is missing sdk/litabase-embed.js');
+    }
+    throw error;
+  }
+  if (!sdkStat.isFile() || sdkStat.size === 0) {
+    throw new Error('Artifact sdk/litabase-embed.js is empty or not a file');
+  }
+  return { assets: [...references], indexHtml: indexPath, sdk: sdkPath };
 }
 
 export async function verifyArtifact({
@@ -249,7 +262,7 @@ export async function verifyArtifact({
     await writeFile(archivePath, zipBytes);
     await extractArchive(archivePath, resolvedOutputDir);
     const verified = await verifyExtractedArtifact(resolvedOutputDir);
-    log(`Verified ${artifactNameToVerify} index.html and ${verified.assets.length} referenced assets`);
+    log(`Verified ${artifactNameToVerify} index.html, ${verified.assets.length} referenced assets and sdk/litabase-embed.js`);
     return { ...verified, digest: downloadedDigest };
   } finally {
     await rm(tempDir, { recursive: true, force: true });

@@ -447,8 +447,13 @@ and deny framing for normal routes.
 Host applications can use the zero-dependency browser SDK at
 `/sdk/litabase-embed.js` (`mountDashboard`, `parseSignedEmbedLink`, and the
 `<litabase-dashboard>` custom element) to validate signed links and mount the
-read-only dashboard frame. See the [Embedding SDK](README.md#embedding-sdk)
-section and the [sample host application](examples/embed-sample).
+read-only dashboard frame. The bundled Nginx serves this public asset with
+`Access-Control-Allow-Origin: *` so host pages can import it cross-origin; host
+applications should also pin accepted origins with `allowedOrigins` /
+`allowed-origins`. The SDK emits `litabase-load` only after an origin- and
+source-checked ready message from the embed shell. See the
+[Embedding SDK](README.md#embedding-sdk) section and the
+[sample host application](examples/embed-sample).
 
 ### Connected agents (MCP)
 
