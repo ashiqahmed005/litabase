@@ -1,5 +1,5 @@
 import { defineConfig } from 'vite';
-import { readFileSync } from 'fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import path from 'path';
 
@@ -24,8 +24,41 @@ function htmlPartials() {
   };
 }
 
+// Publish the standalone embedding SDK at a stable /sdk/ path in dev and builds.
+function embedSdkAsset() {
+  const source = path.resolve(__dirname, 'sdk/litabase-embed.js');
+  return {
+    name: 'embed-sdk-asset',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        if (req.url?.split('?')[0] !== '/sdk/litabase-embed.js') return next();
+        if (!existsSync(source)) {
+          res.statusCode = 500;
+          res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+          res.end('Embedding SDK source is missing.');
+          return;
+        }
+        res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+        res.end(readFileSync(source));
+      });
+    },
+    writeBundle(options) {
+      if (!existsSync(source)) {
+        throw new Error(`Embedding SDK source not found at ${source}. Ensure frontend/sdk/ is included in the build context.`);
+      }
+      const outDir = options.dir || path.resolve(__dirname, 'dist');
+      const target = path.join(outDir, 'sdk', 'litabase-embed.js');
+      mkdirSync(path.dirname(target), { recursive: true });
+      copyFileSync(source, target);
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [htmlPartials()],
+  plugins: [htmlPartials(), embedSdkAsset()],
   server: {
     proxy: {
       '/api': {

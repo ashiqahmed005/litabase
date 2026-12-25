@@ -41,6 +41,11 @@ async function check(action) {
   const script = new URL(html.match(/src="([^"]+\.js)"/)[1], base);
   assert.equal(script.origin, base);
   assert.match((await fetch(script)).headers.get('content-type'), /javascript/);
+  const sdk = await fetch(base + '/sdk/litabase-embed.js');
+  assert.equal(sdk.status, 200);
+  assert.match(sdk.headers.get('content-type'), /javascript/);
+  assert.equal(sdk.headers.get('access-control-allow-origin'), '*');
+  assert.match(await sdk.text(), /mountDashboard/);
   const body = {email:'owner@example.org', password:process.env.TEST_PASSWORD};
   const fs = require('node:fs');
   const file = '.' + process.env.COMPOSE_PROJECT_NAME + '-private/keys.env';

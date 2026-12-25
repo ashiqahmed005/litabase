@@ -17,6 +17,7 @@ const VALID_FILES = {
   'index.html': VALID_INDEX,
   'assets/app.js': 'console.log("ok");\n',
   'assets/app.css': 'body { color: #111; }\n',
+  'sdk/litabase-embed.js': 'export const EMBED_SDK_VERSION = "1.0.0";\n',
 };
 
 async function makeArtifact(t, files = VALID_FILES) {
@@ -282,6 +283,26 @@ test('fails when index.html does not reference both JavaScript and CSS assets', 
   await assert.rejects(
     verifyArtifact(verifierOptions(artifact, queue, delays)),
     /does not reference a CSS asset/i,
+  );
+  assert.deepEqual(delays, []);
+});
+
+test('fails when the artifact is missing the embedding SDK', async (t) => {
+  const artifact = await makeArtifact(t, {
+    'index.html': VALID_INDEX,
+    'assets/app.js': 'console.log("ok");\n',
+    'assets/app.css': 'body { color: #111; }\n',
+  });
+  const queue = createFetchQueue([
+    metadataResponse(artifact),
+    redirectResponse(),
+    blobResponse(artifact.buffer),
+  ]);
+  const delays = [];
+
+  await assert.rejects(
+    verifyArtifact(verifierOptions(artifact, queue, delays)),
+    /missing sdk\/litabase-embed\.js/i,
   );
   assert.deepEqual(delays, []);
 });
