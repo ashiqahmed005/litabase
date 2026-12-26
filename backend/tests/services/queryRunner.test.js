@@ -551,14 +551,38 @@ describe('table catalog paging', () => {
     expect(query.sql).toContain('LIMIT 10 OFFSET 0');
   });
 
+  it('builds keyset cursor clauses for every catalog dialect', () => {
+    const postgres = buildTablePageQuery(connections.postgres, {
+      search: 'orders', limit: 10, after: { schema: 'public', name: 'orders' },
+    });
+    expect(postgres.values).toEqual(['orders', 'public', 'orders']);
+    expect(postgres.sql).toContain('AND (table_schema, table_name) > ($2, $3)');
+    expect(postgres.sql).toContain('ORDER BY table_schema, table_name');
+
+    for (const [type, column] of [['mysql', 'table_name'], ['sqlite', 'name'], ['clickhouse', 'name']]) {
+      const query = buildTablePageQuery(connections[type], {
+        limit: 5, after: { schema: 'main', name: 'orders' },
+      });
+      expect(query.values).toEqual(['orders']);
+      expect(query.sql).toContain(`AND ${column} > ?`);
+      expect(query.after).toEqual({ schema: 'main', name: 'orders' });
+    }
+  });
+
   it.each([
     [{ search: 12 }, 'Table search must be a string'],
     [{ search: 'x'.repeat(201) }, 'Table search must be 200 characters or fewer'],
     [{ search: 'bad\0term' }, 'Table search contains invalid characters'],
     [{ limit: 0 }, 'Invalid table page size'],
     [{ offset: -1 }, 'Invalid table page offset'],
+    [{ after: { name: '' } }, 'Invalid table page cursor'],
   ])('rejects invalid page options %p', (options, message) => {
     expect(() => buildTablePageQuery(connections.postgres, options)).toThrow(message);
+  });
+
+  it('rejects a PostgreSQL cursor without a schema', () => {
+    expect(() => buildTablePageQuery(connections.postgres, { after: { name: 'orders' } }))
+      .toThrow('Invalid table page cursor');
   });
 
   it('pages and searches a SQLite catalog beyond the legacy row cap', async () => {
@@ -623,6 +647,12 @@ describe('table catalog paging', () => {
           { schema: 'main', name: 'orders_c', type: 'table' },
           { schema: 'main', name: 'orders_v', type: 'view' },
         ]);
+      await expect(listTablesPage(connection, {
+        limit: 2, after: { schema: 'main', name: 'orders_b' },
+      })).resolves.toEqual([
+        { schema: 'main', name: 'orders_c', type: 'table' },
+        { schema: 'main', name: 'orders_v', type: 'view' },
+      ]);
     } finally {
       fs.rmSync(filename, { force: true });
     }

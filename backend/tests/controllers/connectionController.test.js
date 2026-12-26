@@ -101,7 +101,7 @@ describe('test()', () => {
 
     expect(runQuery).toHaveBeenCalledWith(conn, 'SELECT 1 AS test');
     expect(listTablesPage).toHaveBeenCalledWith(conn, {
-      search: '', offset: 0, limit: 1000,
+      search: '', offset: 0, limit: 1000, deadline: expect.any(Number),
     });
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
       success: true,
@@ -127,7 +127,7 @@ describe('tables()', () => {
     await ctrl.tables({ params: { id: 'c1' } }, res);
 
     expect(listTablesPage).toHaveBeenCalledWith(conn, {
-      search: '', offset: 0, limit: 1000,
+      search: '', offset: 0, limit: 1000, deadline: expect.any(Number),
     });
     expect(res.json).toHaveBeenCalledWith({
       tables: [{ schema: 'public', name: 'orders', type: 'table' }],
@@ -140,22 +140,71 @@ describe('tables()', () => {
       schema: 'analytics', name: `table_${index}`, type: 'table',
     }));
     all[5200] = { schema: 'public', name: 'select', type: 'table' };
-    listTablesPage.mockImplementation((_connection, { offset, limit }) =>
-      Promise.resolve(all.slice(offset, offset + limit)));
+    listTablesPage.mockImplementation((_connection, { after, limit }) => {
+      const start = after
+        ? all.findIndex(row => row.schema === after.schema && row.name === after.name) + 1
+        : 0;
+      return Promise.resolve(all.slice(start, start + limit));
+    });
 
     const res = makeRes();
     await ctrl.tables({ params: { id: 'c1' } }, res);
 
     expect(listTablesPage).toHaveBeenCalledTimes(6);
     expect(listTablesPage).toHaveBeenNthCalledWith(1, conn, {
-      search: '', offset: 0, limit: 1000,
+      search: '', offset: 0, limit: 1000, deadline: expect.any(Number),
     });
+    expect(listTablesPage.mock.calls[0][1]).not.toHaveProperty('after');
     expect(listTablesPage).toHaveBeenNthCalledWith(6, conn, {
-      search: '', offset: 5000, limit: 1000,
+      search: '', offset: 0, limit: 1000, deadline: expect.any(Number),
+      after: { schema: 'analytics', name: 'table_4999' },
     });
+    const deadlines = listTablesPage.mock.calls.map(call => call[1].deadline);
+    expect(deadlines.every(deadline => deadline === deadlines[0])).toBe(true);
     const { tables } = res.json.mock.calls[0][0];
     expect(tables).toHaveLength(5201);
     expect(tables.at(-1)).toEqual({ schema: 'public', name: 'select', type: 'table' });
+  });
+
+  it('uses a keyset cursor so an earlier deletion between pages does not skip a table', async () => {
+    connRepo.findById.mockResolvedValue(conn);
+    const catalog = Array.from({ length: 1002 }, (_, index) => ({
+      schema: 'public', name: `t${String(index).padStart(4, '0')}`, type: 'table',
+    }));
+    listTablesPage.mockImplementation((_connection, { after, limit }) => {
+      if (!after) {
+        const batch = catalog.slice(0, limit);
+        catalog.shift();
+        return Promise.resolve(batch);
+      }
+      const index = catalog.findIndex(row => row.schema === after.schema && row.name === after.name);
+      return Promise.resolve(catalog.slice(index + 1, index + 1 + limit));
+    });
+
+    const res = makeRes();
+    await ctrl.tables({ params: { id: 'c1' } }, res);
+
+    expect(listTablesPage).toHaveBeenCalledTimes(2);
+    expect(listTablesPage.mock.calls[1][1].after).toEqual({
+      schema: 'public', name: 't0999',
+    });
+    const { tables } = res.json.mock.calls[0][0];
+    expect(tables).toHaveLength(1002);
+    expect(tables.slice(-2).map(row => row.name)).toEqual(['t1000', 't1001']);
+  });
+
+  it('bounds full catalog scans by entry count', async () => {
+    connRepo.findById.mockResolvedValue(conn);
+    listTablesPage.mockImplementation((_connection, { after }) => {
+      const start = after ? Number(after.name.slice(1)) + 1 : 0;
+      return Promise.resolve(Array.from({ length: 1000 }, (_, index) => ({
+        schema: 'public', name: `t${start + index}`, type: 'table',
+      })));
+    });
+
+    await expect(ctrl.tables({ params: { id: 'c1' } }, makeRes()))
+      .rejects.toMatchObject({ statusCode: 413 });
+    expect(listTablesPage).toHaveBeenCalledTimes(51);
   });
 
   it('pages through the catalog and applies hidden tables before deciding the next offset', async () => {

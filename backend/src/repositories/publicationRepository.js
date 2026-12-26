@@ -1,6 +1,7 @@
 const db = require('../db');
 const projectRepo = require('./projectRepository');
 const projectPublications = require('./projectPublicationRepository');
+const { ForbiddenError } = require('../errors/AppError');
 
 async function history(dashboard, widget, userId) {
   const projectSource = projectRepo.sourceAccessSql('d.project_id', 'r.connection_id', '$3');
@@ -22,10 +23,38 @@ async function history(dashboard, widget, userId) {
 }
 
 async function publish(dashboard, widget, revision, expected, client, userId) {
-  await client.query(
-    'SELECT id FROM dashboards WHERE id=$1 FOR UPDATE',
+  const locked = await client.query(
+    'SELECT id, project_id FROM dashboards WHERE id=$1 FOR UPDATE',
     [dashboard]
   );
+  const lockedDashboard = locked.rows?.[0];
+  if (lockedDashboard?.project_id) {
+    const shared = await client.query(
+      `SELECT 1 FROM project_dashboard_publications WHERE dashboard_id=$1
+       UNION ALL SELECT 1 FROM dashboard_grants WHERE dashboard_id=$1
+       UNION ALL SELECT 1 FROM schedules WHERE dashboard_id=$1
+       UNION ALL SELECT 1 FROM delivery_grants WHERE dashboard_id=$1
+       UNION ALL SELECT 1 FROM dashboard_embed_grants
+         WHERE dashboard_id=$1 AND revoked_at IS NULL AND expires_at>NOW()
+       LIMIT 1`,
+      [dashboard]
+    );
+    if (shared.rows?.length) {
+      throw new ForbiddenError('Withdraw dashboard shares before changing this publication history.');
+    }
+    const missingSource = await client.query(
+      `SELECT 1 FROM widgets w
+       JOIN query_revisions q ON q.id=w.revision_id
+       JOIN dashboards d ON d.id=w.dashboard_id
+       WHERE w.dashboard_id=$1 AND COALESCE(w.chart_type, 'table') <> 'text'
+         AND NOT (${projectRepo.sourceAccessSql('d.project_id', 'q.connection_id', '$2')})
+       LIMIT 1`,
+      [dashboard, userId]
+    );
+    if (missingSource.rows?.length) {
+      throw new ForbiddenError('Source access is required for this dashboard history');
+    }
+  }
   const nextSource = projectRepo.sourceAccessSql('d.project_id', 'r.connection_id', '$5');
   const previousSource = projectRepo.sourceAccessSql('d.project_id', 'old.connection_id', '$5');
   const { rows } = await client.query(

@@ -81,6 +81,45 @@ it('locks the dashboard before updating its published widget', async () => {
   expect(calls[0]).toContain('FROM dashboards WHERE id=$1 FOR UPDATE');
   expect(calls[1]).toContain('UPDATE widgets w SET revision_id=r.id');
 });
+it('freezes project publication while dashboard shares remain', async () => {
+  client.query.mockImplementation(async sql => {
+    if (sql.includes('FOR UPDATE')) return { rows: [{ id: 'd', project_id: 'p' }] };
+    if (sql.includes('project_dashboard_publications')) return { rows: [{ shared: 1 }] };
+    return { rows: [] };
+  });
+  await expect(publication.publish('d','w','next','prior',client,'u'))
+    .rejects.toMatchObject({ statusCode: 403 });
+  expect(client.query.mock.calls.some(([sql]) => sql.includes('UPDATE widgets'))).toBe(false);
+});
+it('requires source access for every pinned widget on a project publication', async () => {
+  client.query.mockImplementation(async sql => {
+    if (sql.includes('FOR UPDATE')) return { rows: [{ id: 'd', project_id: 'p' }] };
+    if (sql.includes('project_dashboard_publications')) return { rows: [] };
+    if (sql.includes('COALESCE(w.chart_type')) return { rows: [{ missing: 1 }] };
+    return { rows: [] };
+  });
+  await expect(publication.publish('d','w','next','prior',client,'u'))
+    .rejects.toMatchObject({ statusCode: 403 });
+  expect(client.query.mock.calls.some(([sql]) => sql.includes('UPDATE widgets'))).toBe(false);
+});
+it('publishes a project revision after checking shares and all pinned widget sources', async () => {
+  const calls = [];
+  client.query.mockImplementation(async (sql, params) => {
+    calls.push({ sql, params });
+    if (sql.includes('FOR UPDATE')) return { rows: [{ id: 'd', project_id: 'p' }] };
+    if (sql.includes('project_dashboard_publications')) return { rows: [] };
+    if (sql.includes('COALESCE(w.chart_type')) return { rows: [] };
+    if (sql.includes('UPDATE widgets')) return { rows: [{ revision_id: 'next' }] };
+    return { rows: [] };
+  });
+  await expect(publication.publish('d','w','next','prior',client,'u'))
+    .resolves.toEqual({ revision_id: 'next' });
+  expect(calls[0].sql).toContain('FOR UPDATE');
+  expect(calls[1].sql).toContain('project_dashboard_publications');
+  expect(calls[2].sql).toContain('COALESCE(w.chart_type');
+  expect(calls[2].params).toEqual(['d', 'u']);
+  expect(calls[3].sql).toContain('UPDATE widgets');
+});
 it('scopes widget revision history and publishing to legacy or project source access', async () => {
   db.query.mockResolvedValue({ rows: [] });
   await publication.history('d','w','u');

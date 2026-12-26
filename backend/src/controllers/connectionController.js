@@ -20,6 +20,8 @@ const TABLE_PAGE_MAX_LIMIT = 100;
 const TABLE_PAGE_SCAN_SIZE = 500;
 const TABLE_PAGE_SCAN_LIMIT = 5000;
 const TABLE_FULL_SCAN_SIZE = 1000;
+const TABLE_FULL_SCAN_LIMIT = 50_000;
+const TABLE_FULL_SCAN_TIMEOUT_MS = 30_000;
 const TABLE_SEARCH_MAX_LENGTH = 200;
 
 function _hasOwn(source, key) {
@@ -125,19 +127,31 @@ async function _allVisibleTables(conn) {
   const hidden = new Set(normalizeHiddenTables(conn).map(item =>
     JSON.stringify([item.schema, item.table])));
   const tables = [];
-  let offset = 0;
+  const deadline = Date.now() + TABLE_FULL_SCAN_TIMEOUT_MS;
+  let after = null;
+  let scanned = 0;
   while (true) {
     const batch = await listTablesPage(conn, {
       search: '',
-      offset,
+      offset: 0,
       limit: TABLE_FULL_SCAN_SIZE,
+      deadline,
+      ...(after ? { after } : {}),
     });
     if (!Array.isArray(batch) || !batch.length) break;
+    scanned += batch.length;
+    if (scanned > TABLE_FULL_SCAN_LIMIT) {
+      throw new AppError(
+        `Table catalog exceeds the ${TABLE_FULL_SCAN_LIMIT} table scan limit; use the paged table list`,
+        413
+      );
+    }
     for (const row of batch) {
       const key = JSON.stringify([resolveSchema(conn, row.schema), row.name]);
       if (!hidden.has(key)) tables.push(row);
     }
-    offset += batch.length;
+    const last = batch[batch.length - 1];
+    after = { schema: last.schema, name: last.name };
     if (batch.length < TABLE_FULL_SCAN_SIZE) break;
   }
   return tables;

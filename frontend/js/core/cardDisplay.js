@@ -81,12 +81,13 @@ export function formatMetricNumber(value, numberFormat = 'number', currencyCode 
       : { maximumSignificantDigits: 15 };
     return new Intl.NumberFormat(undefined, options).format(numeric);
   }
-  if (typeof value === 'string' && NUMERIC_TEXT.test(value.trim())) {
-    value = Number(value.trim());
+  if (typeof value === 'string') {
+    const text = value.trim();
+    if (!NUMERIC_TEXT.test(text) || !Number.isFinite(Number(text))) return String(value ?? '');
+    return formatNumber(text, format, normalizeCurrencyCode(currencyCode));
   }
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric)) return String(value ?? '');
-  return formatNumber(numeric, format, normalizeCurrencyCode(currencyCode));
+  if (typeof value !== 'number' || !Number.isFinite(value)) return String(value ?? '');
+  return formatNumber(value, format, normalizeCurrencyCode(currencyCode));
 }
 
 export function formatMetricDisplay(value, config = {}) {
@@ -95,7 +96,8 @@ export function formatMetricDisplay(value, config = {}) {
   const formatted = formatMetricNumber(value, numberFormat, config.currency_code);
   const unit = typeof config.unit === 'string' ? config.unit.trim() : '';
   if (!unit) return formatted;
-  return unit === '%' ? `${formatted}%` : `${formatted} ${unit}`;
+  if (unit === '%') return numberFormat === 'percent' ? formatted : `${formatted}%`;
+  return `${formatted} ${unit}`;
 }
 
 export function skippedFilterMessage(result) {

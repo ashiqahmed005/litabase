@@ -837,14 +837,28 @@ function normalizeTablePageOptions(options = {}) {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_TABLE_PAGE_ROWS) {
     throw new AppError('Invalid table page size', 400);
   }
-  return { search, offset, limit };
+  let after = null;
+  if (options.after !== undefined && options.after !== null) {
+    const cursor = options.after;
+    if (!cursor || typeof cursor !== 'object' || Array.isArray(cursor)
+      || typeof cursor.name !== 'string' || !cursor.name
+      || (cursor.schema !== undefined && cursor.schema !== null && typeof cursor.schema !== 'string')) {
+      throw new AppError('Invalid table page cursor', 400);
+    }
+    after = { schema: typeof cursor.schema === 'string' ? cursor.schema : '', name: cursor.name };
+  }
+  return { search, offset, limit, after };
 }
 
 function buildTablePageQuery(connection, options = {}) {
   getConnector(connection.type);
-  const { search, offset, limit } = normalizeTablePageOptions(options);
+  const { search, offset, limit, after } = normalizeTablePageOptions(options);
+  if (after && connection.type === 'postgres' && !after.schema) {
+    throw new AppError('Invalid table page cursor', 400);
+  }
   const values = [];
   let searchClause = '';
+  let cursorClause = '';
   let base;
   let order;
 
@@ -921,12 +935,26 @@ function buildTablePageQuery(connection, options = {}) {
       throw new AppError(`Unsupported connection type: ${connection.type}`, 400);
   }
 
+  if (after) {
+    if (connection.type === 'postgres') {
+      values.push(after.schema, after.name);
+      cursorClause = ` AND (table_schema, table_name) > ($${values.length - 1}, $${values.length})`;
+    } else if (connection.type === 'mysql') {
+      values.push(after.name);
+      cursorClause = ' AND table_name > ?';
+    } else {
+      values.push(after.name);
+      cursorClause = ' AND name > ?';
+    }
+  }
+
   return {
-    sql: `${base}${searchClause}${order}\nLIMIT ${limit} OFFSET ${offset}`,
+    sql: `${base}${searchClause}${cursorClause}${order}\nLIMIT ${limit} OFFSET ${offset}`,
     values,
     search,
     offset,
     limit,
+    after,
   };
 }
 

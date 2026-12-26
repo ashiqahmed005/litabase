@@ -1,4 +1,10 @@
 const NUMERIC_TEXT = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+const NUMBER_FORMATS = ['number', 'compact', 'currency', 'currency_compact', 'percent', 'date'];
+
+function normalizeCurrencyCode(value) {
+  const text = typeof value === 'string' ? value.trim().toUpperCase() : '';
+  return /^[A-Z]{3}$/.test(text) ? text : 'USD';
+}
 
 function escapeHtml(value) {
   if (value == null) return '';
@@ -44,17 +50,49 @@ function formatNumericText(text, numberFormat) {
   return `${sign}${grouped}${fractionPart ? `.${fractionPart}` : ''}`;
 }
 
-function formatMetricNumber(value, numberFormat = 'number') {
-  if (typeof value === 'string' && NUMERIC_TEXT.test(value.trim())) {
-    const formatted = formatNumericText(value.trim(), numberFormat);
-    if (formatted != null) return formatted;
+function formatMetricNumber(value, numberFormat = 'number', currencyCode = 'USD') {
+  const format = NUMBER_FORMATS.includes(numberFormat) ? numberFormat : 'number';
+  if (typeof value === 'string' && NUMERIC_TEXT.test(value.trim())
+    && Number.isFinite(Number(value.trim()))) {
+    const text = value.trim();
+    if (format === 'number' || format === 'compact') {
+      const formatted = formatNumericText(text, format);
+      if (formatted != null) return formatted;
+    } else if (format === 'percent') {
+      return `${new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 }).format(text)}%`;
+    } else if (format === 'currency' || format === 'currency_compact') {
+      return new Intl.NumberFormat('en-US', {
+        style: 'currency',
+        currency: normalizeCurrencyCode(currencyCode),
+        ...(format === 'currency_compact'
+          ? { notation: 'compact', maximumSignificantDigits: 3 }
+          : { maximumFractionDigits: 2 }),
+      }).format(text);
+    }
   }
   const numeric = Number(value);
   if (!Number.isFinite(numeric)) return String(value ?? '');
-  if (numberFormat === 'compact') {
+  if (format === 'compact') {
     return new Intl.NumberFormat('en-US', {
       notation: 'compact', maximumSignificantDigits: 3,
     }).format(numeric);
+  }
+  if (format === 'percent') {
+    return `${new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 }).format(numeric)}%`;
+  }
+  if (format === 'currency' || format === 'currency_compact') {
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: normalizeCurrencyCode(currencyCode),
+      ...(format === 'currency_compact'
+        ? { notation: 'compact', maximumSignificantDigits: 3 }
+        : { maximumFractionDigits: 2 }),
+    }).format(numeric);
+  }
+  if (format === 'date') {
+    const date = new Date(numeric);
+    if (Number.isNaN(date.getTime())) return String(value ?? '');
+    return new Intl.DateTimeFormat('en-US', { dateStyle: 'medium' }).format(date);
   }
   const options = Number.isSafeInteger(numeric)
     ? { maximumFractionDigits: 0 }
@@ -63,11 +101,13 @@ function formatMetricNumber(value, numberFormat = 'number') {
 }
 
 function formatMetricDisplay(value, config = {}) {
-  const numberFormat = config.number_format === 'compact' ? 'compact' : 'number';
-  const formatted = formatMetricNumber(value, numberFormat);
+  const numberFormat = NUMBER_FORMATS.includes(config.number_format)
+    ? config.number_format : 'number';
+  const formatted = formatMetricNumber(value, numberFormat, config.currency_code);
   const unit = typeof config.unit === 'string' ? config.unit.trim() : '';
   if (!unit) return formatted;
-  return unit === '%' ? `${formatted}%` : `${formatted} ${unit}`;
+  if (unit === '%') return numberFormat === 'percent' ? formatted : `${formatted}%`;
+  return `${formatted} ${unit}`;
 }
 
 function resolveMetric(result, config = {}) {

@@ -115,6 +115,28 @@ describe('cardDisplay', () => {
       { ...preciseConfig, unit: '%' }).display).toContain('1.2300');
   });
 
+  it('preserves fractional precision for currency numeric strings', () => {
+    const expected = new Intl.NumberFormat(undefined, {
+      style: 'currency', currency: 'USD', maximumFractionDigits: 2,
+    }).format('90071992547409.93');
+    expect(formatMetricNumber('90071992547409.93', 'currency', 'USD')).toBe(expected);
+    expect(formatMetricNumber('90071992547409.93', 'currency', 'USD')).toContain('.93');
+    const resolved = resolveMetric(
+      result({ columns: ['revenue'], rows: [['90071992547409.93']] }),
+      { y_column: 'revenue', number_format: 'currency', currency_code: 'USD' },
+    );
+    expect(resolved.value).toBe('90071992547409.93');
+    expect(resolved.display).toContain('.93');
+  });
+
+  it('does not duplicate the percent suffix for percent-formatted metrics', () => {
+    expect(formatMetricDisplay(12.34, { number_format: 'percent', unit: '%' }))
+      .toBe(`${new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(12.34)}%`);
+    expect(formatMetricDisplay('12.5', { number_format: 'percent', unit: '%' }))
+      .toBe('12.5%');
+    expect(formatMetricDisplay(12.5, { number_format: 'percent', unit: '%' })).not.toContain('%%');
+  });
+
   it('rejects duplicate metric output columns instead of picking the first', () => {
     const resolved = resolveMetric({ columns: ['revenue', 'revenue'], rows: [[1, 2]] }, config);
     expect(resolved.state).toBe('error');
