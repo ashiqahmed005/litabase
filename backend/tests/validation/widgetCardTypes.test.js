@@ -43,6 +43,23 @@ describe('widget card validation', () => {
     expect(error).toBeUndefined();
   });
 
+  it('accepts every documented metric number format and normalizes currency codes', () => {
+    for (const number_format of ['number', 'compact', 'currency', 'currency_compact', 'percent', 'date']) {
+      const result = widgetAdd.validate({
+        query_id: '00000000-0000-4000-8000-000000000001',
+        chart_type: 'metric',
+        chart_config: { y_column: 'revenue', number_format, currency_code: 'eur' },
+      });
+      expect(result.error).toBeUndefined();
+      expect(result.value.chart_config.currency_code).toBe('EUR');
+    }
+    expect(widgetAdd.validate({
+      query_id: '00000000-0000-4000-8000-000000000001',
+      chart_type: 'metric',
+      chart_config: { y_column: 'revenue', currency_code: 'EURO' },
+    }).error).toBeDefined();
+  });
+
   it('allows partial existing widget updates and rejects empty updates', () => {
     expect(widgetUpdate.validate({ title: 'New title' }).error).toBeUndefined();
     expect(widgetUpdate.validate({ chart_config: { content: 'New note' } }).error).toBeUndefined();

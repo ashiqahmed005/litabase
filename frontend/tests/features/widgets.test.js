@@ -264,6 +264,23 @@ describe('WidgetsFeature', () => {
     expect(content.textContent).toContain('fallback table');
     expect(mocks.renderTable).toHaveBeenCalledWith(
       expect.any(HTMLElement), ['region', 'revenue'], [['001', 10]],
+      { caption: 'Revenue by region data table' },
+    );
+  });
+
+  it('passes widget titles to table captions and chart accessible names', async () => {
+    WidgetsFeature.render([widget]);
+    await vi.waitFor(() => expect(mocks.renderWidgetChart).toHaveBeenCalled());
+    expect(mocks.renderWidgetChart.mock.calls.at(-1).at(-1)).toMatchObject({
+      chartTitle: 'Revenue by region',
+    });
+
+    mocks.renderTable.mockClear();
+    WidgetsFeature.render([{ ...widget, id: 'table-1', title: 'Orders table', chart_type: 'table' }]);
+    await vi.waitFor(() => expect(mocks.renderTable).toHaveBeenCalled());
+    expect(mocks.renderTable).toHaveBeenCalledWith(
+      expect.any(HTMLElement), ['region', 'revenue'], [['001', 10]],
+      { caption: 'Orders table data table' },
     );
   });
 
@@ -624,6 +641,43 @@ describe('WidgetsFeature', () => {
       'dashboard-1', 'widget-1', {
         title: 'Gross revenue', chart_type: 'metric', query_id: 'query-1',
         chart_config: { y_column: 'revenue', unit: '%', number_format: 'number' },
+      },
+    ));
+  });
+
+  it('saves metric currency format and uppercased currency code', async () => {
+    const metric = {
+      ...widget, chart_type: 'metric', query_name: 'Revenue by region',
+      chart_config: {
+        y_column: 'revenue', unit: '', number_format: 'currency', currency_code: 'EUR',
+      },
+    };
+    WidgetsFeature.render([metric]);
+    await mocks.gridProps.onEdit(metric);
+    const [, content] = Modal.open.mock.calls.at(-1);
+    const formatSelect = content.querySelector('#widget-metric-number-format');
+    const currencyGroup = content.querySelector('#widget-metric-currency-group');
+    const currencyInput = content.querySelector('#widget-metric-currency-code');
+    expect(formatSelect.value).toBe('currency');
+    expect(currencyGroup.classList.contains('hidden')).toBe(false);
+    expect(currencyInput.value).toBe('EUR');
+
+    formatSelect.value = 'number';
+    formatSelect.dispatchEvent(new Event('change'));
+    expect(currencyGroup.classList.contains('hidden')).toBe(true);
+
+    formatSelect.value = 'currency_compact';
+    formatSelect.dispatchEvent(new Event('change'));
+    expect(currencyGroup.classList.contains('hidden')).toBe(false);
+    currencyInput.value = ' gbp ';
+    content.querySelector('#widget-save-btn').click();
+
+    await vi.waitFor(() => expect(mocks.updateWidget).toHaveBeenCalledWith(
+      'dashboard-1', 'widget-1', {
+        title: 'Revenue by region', chart_type: 'metric', query_id: 'query-1',
+        chart_config: {
+          y_column: 'revenue', unit: '', number_format: 'currency_compact', currency_code: 'GBP',
+        },
       },
     ));
   });

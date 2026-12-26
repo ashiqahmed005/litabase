@@ -2,6 +2,7 @@ const dashRepo = require('../repositories/dashboardRepository');
 const revisionRepo = require('../repositories/dashboardRevisionRepository');
 const projectRepo = require('../repositories/projectRepository');
 const { ValidationError, NotFoundError } = require('../errors/AppError');
+const { CHART_NUMBER_FORMATS } = require('../validation/schemas');
 
 function validateWidgetDefinition(widget) {
   const chartType = widget.chart_type || 'table';
@@ -21,8 +22,12 @@ function validateWidgetDefinition(widget) {
   if (config.unit != null && (typeof config.unit !== 'string' || config.unit.trim().length > 16)) {
     throw new ValidationError('unit must be 16 characters or fewer');
   }
-  if (config.number_format != null && !['number', 'compact'].includes(config.number_format)) {
-    throw new ValidationError('number_format must be number or compact');
+  if (config.number_format != null && !CHART_NUMBER_FORMATS.includes(config.number_format)) {
+    throw new ValidationError(`number_format must be one of ${CHART_NUMBER_FORMATS.join(', ')}`);
+  }
+  if (config.currency_code != null
+    && (typeof config.currency_code !== 'string' || !/^[A-Za-z]{3}$/.test(config.currency_code.trim()))) {
+    throw new ValidationError('currency_code must be a 3-letter ISO 4217 code');
   }
   if (chartType === 'metric') {
     const column = typeof config.y_column === 'string' ? config.y_column.trim() : '';

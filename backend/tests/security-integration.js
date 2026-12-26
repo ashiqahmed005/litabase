@@ -621,8 +621,39 @@ async function verify(port, password, cert) {
       db.query('INSERT INTO widgets(dashboard_id,query_id) VALUES($1,$2)', [projectDash.id, projectBQuery.id]),
       /Widget query must belong to the dashboard project/
     );
-    assert.deepEqual((await api('get',
-      'dashboards/' + projectDash.id + '/widgets/' + projectWidget.id + '/revisions', admin).expect(200)).body, []);
+    const projectHistory = (await api('get',
+      'dashboards/' + projectDash.id + '/widgets/' + projectWidget.id + '/revisions', admin).expect(200)).body;
+    assert.equal(projectHistory.length, 1);
+    assert.equal(projectHistory[0].published, true);
+
+    const projectPublishQuery = (await api('post', 'queries', editor).send({
+      connection_id, name: 'Publish source', sql_text: 'SELECT 1 AS n', project_id: projectA.id,
+    }).expect(201)).body;
+    const projectPublishDash = (await api('post', 'dashboards', editor)
+      .send({ name: 'Publish history', project_id: projectA.id }).expect(201)).body;
+    const projectPublishWidget = (await api('post',
+      'dashboards/' + projectPublishDash.id + '/widgets', editor)
+      .send({ query_id: projectPublishQuery.id }).expect(201)).body;
+    const publishPath = 'dashboards/' + projectPublishDash.id + '/widgets/'
+      + projectPublishWidget.id + '/revisions';
+    await api('put', 'queries/' + projectPublishQuery.id, editor)
+      .send({ sql_text: 'SELECT 2 AS n' }).expect(200);
+    const projectPublishHistory = (await api('get', publishPath, admin).expect(200)).body;
+    assert.deepEqual(projectPublishHistory.map(row => row.revision), [2, 1]);
+    const currentRevision = projectPublishHistory.find(row => row.revision === 1);
+    const nextRevision = projectPublishHistory.find(row => row.revision === 2);
+    assert.equal(currentRevision.published, true);
+    assert.equal(nextRevision.published, false);
+    await api('put', publishPath, editor)
+      .send({ revision: nextRevision.id, expected: currentRevision.id }).expect(403);
+    await api('put', publishPath, admin)
+      .send({ revision: nextRevision.id, expected: currentRevision.id }).expect(200);
+    const projectPublishRun = await api('post',
+      'queries/' + projectPublishQuery.id + '/run', editor)
+      .send({ widget_id: projectPublishWidget.id }).expect(200);
+    assert.deepEqual(projectPublishRun.body.rows, [[2]]);
+    await api('delete', 'dashboards/' + projectPublishDash.id, editor).expect(200);
+    await api('delete', 'queries/' + projectPublishQuery.id, editor).expect(200);
 
     // Versioned pages and charts: transaction, immutability, retention and access checks.
     const revisionPath = 'dashboards/' + projectDash.id + '/revisions';
@@ -953,8 +984,8 @@ async function verify(port, password, cert) {
     await api('get', 'admin', viewer).expect(403);
     await api('get', 'admin', editor).expect(403);
     const roster = (await api('get', 'admin', admin).expect(200)).body;
-    // Two publish/rollback pairs, including the in-flight delivery check.
-    assert.equal(roster.events.filter(e => e.action === 'publish').length, 4);
+    // Two publish/rollback pairs, the in-flight delivery check, and the project widget publish.
+    assert.equal(roster.events.filter(e => e.action === 'publish').length, 5);
     assert.doesNotMatch(JSON.stringify(roster), /password_hash|password_encrypted|sql_text|digest/);
     const me = roster.accounts.find(u => u.role === 'admin');
     const member = roster.accounts.find(u => u.role === 'viewer');

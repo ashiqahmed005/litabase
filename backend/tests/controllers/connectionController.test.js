@@ -94,13 +94,15 @@ describe('test()', () => {
   it('runs a test query and returns success with tables', async () => {
     connRepo.findById.mockResolvedValue(conn);
     runQuery.mockResolvedValue({});
-    listTables.mockResolvedValue([{ schema: 'public', name: 'users', type: 'table' }]);
+    listTablesPage.mockResolvedValue([{ schema: 'public', name: 'users', type: 'table' }]);
 
     const res = makeRes();
     await ctrl.test({ params: { id: 'c1' } }, res);
 
     expect(runQuery).toHaveBeenCalledWith(conn, 'SELECT 1 AS test');
-    expect(listTables).toHaveBeenCalledWith(conn);
+    expect(listTablesPage).toHaveBeenCalledWith(conn, {
+      search: '', offset: 0, limit: 1000,
+    });
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
       success: true,
       tables: [{ schema: 'public', name: 'users', type: 'table' }],
@@ -119,15 +121,41 @@ describe('tables()', () => {
 
   it('returns table metadata for the connection', async () => {
     connRepo.findById.mockResolvedValue(conn);
-    listTables.mockResolvedValue([{ schema: 'public', name: 'orders', type: 'table' }]);
+    listTablesPage.mockResolvedValue([{ schema: 'public', name: 'orders', type: 'table' }]);
 
     const res = makeRes();
     await ctrl.tables({ params: { id: 'c1' } }, res);
 
-    expect(listTables).toHaveBeenCalledWith(conn);
+    expect(listTablesPage).toHaveBeenCalledWith(conn, {
+      search: '', offset: 0, limit: 1000,
+    });
     expect(res.json).toHaveBeenCalledWith({
       tables: [{ schema: 'public', name: 'orders', type: 'table' }],
     });
+  });
+
+  it('scans past 5000 catalog entries on the unpaged route', async () => {
+    connRepo.findById.mockResolvedValue(conn);
+    const all = Array.from({ length: 5201 }, (_, index) => ({
+      schema: 'analytics', name: `table_${index}`, type: 'table',
+    }));
+    all[5200] = { schema: 'public', name: 'select', type: 'table' };
+    listTablesPage.mockImplementation((_connection, { offset, limit }) =>
+      Promise.resolve(all.slice(offset, offset + limit)));
+
+    const res = makeRes();
+    await ctrl.tables({ params: { id: 'c1' } }, res);
+
+    expect(listTablesPage).toHaveBeenCalledTimes(6);
+    expect(listTablesPage).toHaveBeenNthCalledWith(1, conn, {
+      search: '', offset: 0, limit: 1000,
+    });
+    expect(listTablesPage).toHaveBeenNthCalledWith(6, conn, {
+      search: '', offset: 5000, limit: 1000,
+    });
+    const { tables } = res.json.mock.calls[0][0];
+    expect(tables).toHaveLength(5201);
+    expect(tables.at(-1)).toEqual({ schema: 'public', name: 'select', type: 'table' });
   });
 
   it('pages through the catalog and applies hidden tables before deciding the next offset', async () => {
@@ -367,7 +395,7 @@ describe('columns()', () => {
       hidden_columns: [{ schema: 'public', table: 'orders', column: 'card_number' }],
     };
     connRepo.findById.mockResolvedValue(restricted);
-    listTables.mockResolvedValue([
+    listTablesPage.mockResolvedValue([
       { schema: 'public', name: 'orders', type: 'table' },
       { schema: 'public', name: 'secrets', type: 'table' },
     ]);

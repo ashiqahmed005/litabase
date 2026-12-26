@@ -71,13 +71,32 @@ it('binds publication to the dashboard, widget and reviewed prior revision', asy
   expect(await publication.publish('d','w','next','prior',client,'u')).toBeUndefined();
   expect(client.query).toHaveBeenCalledWith(expect.stringContaining('w.revision_id=$4'),['d','w','next','prior','u']);
 });
-it('locks the legacy dashboard before updating its published widget', async () => {
+it('locks the dashboard before updating its published widget', async () => {
   const calls = [];
   const lockClient = { query: jest.fn(async sql => {
     calls.push(sql);
     return { rows: [], rowCount: 1 };
   }) };
   await publication.publish('d','w','next','prior',lockClient,'u');
-  expect(calls[0]).toContain('FROM dashboards WHERE id=$1 AND project_id IS NULL FOR UPDATE');
+  expect(calls[0]).toContain('FROM dashboards WHERE id=$1 FOR UPDATE');
   expect(calls[1]).toContain('UPDATE widgets w SET revision_id=r.id');
+});
+it('scopes widget revision history and publishing to legacy or project source access', async () => {
+  db.query.mockResolvedValue({ rows: [] });
+  await publication.history('d','w','u');
+  const historySql = db.query.mock.calls.at(-1)[0];
+  expect(historySql).toContain('d.project_id IS NULL');
+  expect(historySql).toContain('connection_grants');
+  expect(historySql).toContain('d.project_id IS NOT NULL');
+  expect(historySql).toContain('project_source_grants');
+
+  client.query.mockResolvedValue({ rows: [], rowCount: 1 });
+  await publication.publish('d','w','next','prior',client,'u');
+  const publishSql = client.query.mock.calls.at(-1)[0];
+  expect(publishSql).toContain('d.project_id IS NULL');
+  expect(publishSql).toContain('d.project_id IS NOT NULL');
+  expect(publishSql).toContain('project_source_grants');
+  expect(publishSql).toContain('old.connection_id');
+  expect(client.query).toHaveBeenLastCalledWith(expect.stringContaining('project_source_grants'),
+    ['d','w','next','prior','u']);
 });

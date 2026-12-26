@@ -198,6 +198,10 @@ function _widgetFormEl(queries, widget = null) {
   );
   metricFormatSelect.value = NUMBER_FORMATS.includes(chartConfig.number_format)
     ? chartConfig.number_format : 'number';
+  const metricCurrencyInput = h('input', {
+    class: 'form-input', id: 'widget-metric-currency-code', maxlength: 3,
+    placeholder: 'USD', value: chartConfig.currency_code || 'USD',
+  });
 
   const textContentInput = h('textarea', {
     class: 'form-input', id: 'widget-text-content', rows: 5,
@@ -343,6 +347,10 @@ function _widgetFormEl(queries, widget = null) {
           h('label', { for: 'widget-metric-number-format' }, 'Value format'),
           metricFormatSelect,
         ),
+      ),
+      h('div', { class: 'form-group hidden', id: 'widget-metric-currency-group' },
+        h('label', { for: 'widget-metric-currency-code' }, 'Currency code'),
+        metricCurrencyInput,
       ),
     ),
     h('div', { id: 'widget-text-settings', class: 'hidden' },
@@ -797,9 +805,13 @@ async function _loadWidgetDataInner(widget, chartsMap) {
     const dashboardFilters = normalizeDashboardFilters(Store.getDashboardFilters());
     const result = await enqueueWidget(() => stale() ? null : QueryService.runSaved(widget.query_id, widget.id, dashboardFilters));
     if (stale() || !result) return 'stale';
+    const widgetTitle = typeof widget.title === 'string' ? widget.title.trim() : '';
+    const tableCaption = widgetTitle
+      ? `${widgetTitle} data table`
+      : (widget.query_name ? `${widget.query_name} data table` : 'Table data');
     if (cardType === 'table') {
       container.className = 'widget-content widget-table-wrap';
-      Charts.renderTable(container, result.columns, result.rows);
+      Charts.renderTable(container, result.columns, result.rows, { caption: tableCaption });
     } else if (cardType === 'metric') {
       container.className = 'widget-content widget-metric-wrap';
       renderMetricCard(container, widget, result);
@@ -827,6 +839,7 @@ async function _loadWidgetDataInner(widget, chartsMap) {
             yLabel: normalized.yLabel,
             unit: normalized.unit,
             numberFormat: normalized.numberFormat,
+            chartTitle: widgetTitle || widget.query_name || '',
             ...(canDrillDown ? { onClick: (point) => _openWidgetDrilldown(widget, point, dashboardFilters) } : {}),
           },
         );
@@ -836,6 +849,7 @@ async function _loadWidgetDataInner(widget, chartsMap) {
           dataAlternative = Charts.chartDataAlternative(result.columns, result.rows, {
             summary: `View chart data for ${widget.title || 'this widget'}`,
             columns: chartDataColumns(widget.chart_type, cfg, result.columns),
+            caption: widgetTitle ? `${widgetTitle} data table` : 'Chart data table',
           });
           container.appendChild(dataAlternative);
         }
@@ -851,7 +865,9 @@ async function _loadWidgetDataInner(widget, chartsMap) {
           h('p', { class: 'form-hint' }, 'Chart unavailable; showing the data as a table.'),
           h('div', { class: 'widget-chart-fallback-table' }),
         );
-        Charts.renderTable(fallbackHost.lastChild, result.columns, result.rows);
+        Charts.renderTable(fallbackHost.lastChild, result.columns, result.rows, {
+          caption: widgetTitle ? `${widgetTitle} data table` : 'Chart data table',
+        });
         container.replaceChildren(fallbackHost);
       }
     }
@@ -945,6 +961,8 @@ async function _openWidgetModal(widget = null) {
   const metricColumnSelect = formEl.querySelector('#widget-metric-col');
   const metricUnitInput = formEl.querySelector('#widget-metric-unit');
   const metricFormatSelect = formEl.querySelector('#widget-metric-number-format');
+  const metricCurrencyInput = formEl.querySelector('#widget-metric-currency-code');
+  const metricCurrencyGroup = formEl.querySelector('#widget-metric-currency-group');
   const valueColSelect = formEl.querySelector('#widget-value-col');
   const extraColGroup = formEl.querySelector('#widget-extra-col-group');
   const extraColLabel = formEl.querySelector('#widget-extra-col-label');
@@ -1079,6 +1097,13 @@ async function _openWidgetModal(widget = null) {
     }
   }
 
+  function _syncMetricFormatControls() {
+    const metric = chartTypeSelect.value === 'metric';
+    const format = metricFormatSelect?.value;
+    const showCurrency = metric && (format === 'currency' || format === 'currency_compact');
+    metricCurrencyGroup?.classList.toggle('hidden', !showCurrency);
+  }
+
   function _syncChartSettingControls() {
     const chartType = chartTypeSelect.value;
     const chart = isChartCardType(chartType);
@@ -1198,6 +1223,7 @@ async function _openWidgetModal(widget = null) {
     metricSettings.classList.toggle('hidden', !isMetric);
     textSettings.classList.toggle('hidden', !isText);
     _syncChartSettingControls();
+    _syncMetricFormatControls();
     if (versionPanel) {
       const chartBacked = Boolean(widget?.chart_id) && widget.chart_type !== 'text';
       versionPanel.classList.toggle('hidden', !chartBacked || isText);
@@ -1396,6 +1422,7 @@ async function _openWidgetModal(widget = null) {
     metricFormatSelect.value = NUMBER_FORMATS.includes(config.number_format)
       ? config.number_format : 'number';
     currencyInput.value = config.currency_code || 'USD';
+    metricCurrencyInput.value = config.currency_code || 'USD';
     histogramBinsInput.value = config.histogram_bins ?? 10;
     referenceValueInput.value = config.reference_value != null ? String(config.reference_value) : '';
     referenceLabelInput.value = config.reference_label || '';
@@ -1472,6 +1499,7 @@ async function _openWidgetModal(widget = null) {
   });
   showLegendSelect?.addEventListener('change', _syncChartSettingControls);
   numberFormatSelect?.addEventListener('change', _syncChartSettingControls);
+  metricFormatSelect?.addEventListener('change', _syncMetricFormatControls);
   chartTypeSelect.addEventListener('change', () => { latestPreferredConfig = null; });
   legendPositionSelect?.addEventListener('change', () => { legendPositionTouched = true; });
   if (versionPanel && widget?.chart_id && widget.chart_type !== 'text') {
@@ -1536,11 +1564,17 @@ async function _openWidgetModal(widget = null) {
       if (!metricColumnSelect.value || !loadedColumns.includes(metricColumnSelect.value)) {
         return Toast.error('Select a metric field from the current query result');
       }
+      const metricFormat = NUMBER_FORMATS.includes(metricFormatSelect.value)
+        ? metricFormatSelect.value : 'number';
       chartConfig = {
         y_column: metricColumnSelect.value,
         unit: metricUnitInput.value.trim(),
-        number_format: NUMBER_FORMATS.includes(metricFormatSelect.value) ? metricFormatSelect.value : 'number',
+        number_format: metricFormat,
       };
+      if (metricFormat === 'currency' || metricFormat === 'currency_compact') {
+        const code = (metricCurrencyInput?.value || '').trim().toUpperCase();
+        chartConfig.currency_code = /^[A-Z]{3}$/.test(code) ? code : 'USD';
+      }
     } else if (chartType !== 'table') {
       if (!queryId) return Toast.error('Select a saved query');
       if (!_columnsAreCurrent(queryId)) {

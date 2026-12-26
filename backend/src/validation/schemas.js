@@ -219,7 +219,8 @@ const textCardConfig = Joi.object({
 const metricCardConfig = Joi.object({
   y_column: Joi.string().trim().min(1).max(200).required(),
   unit: Joi.string().trim().allow('').max(16),
-  number_format: Joi.string().valid('number', 'compact'),
+  number_format: Joi.string().valid(...CHART_NUMBER_FORMATS),
+  currency_code: Joi.string().trim().uppercase().pattern(/^[A-Z]{3}$/),
 }).unknown(true);
 const chartColumn = Joi.string().trim().min(1).max(200);
 const chartCardConfig = Joi.object({
@@ -383,6 +384,7 @@ const agentGrantEnable = Joi.object({
 }).required();
 
 module.exports = {
+  CHART_NUMBER_FORMATS,
   register, login, invite, grant,
   projectCreate, projectUpdate, projectMember, projectPublication,
   connectionCreate, connectionUpdate, connectionPreview, tableVisibility,

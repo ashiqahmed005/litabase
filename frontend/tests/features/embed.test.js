@@ -83,6 +83,10 @@ describe('embedded dashboard cards', () => {
     const content = document.querySelector('.embed-widget-content');
     expect(content.textContent).toContain('The source limited this result');
     expect(content.querySelector('canvas')).toBeNull();
+    await vi.waitFor(() => expect(chartMocks.renderTable).toHaveBeenCalledWith(
+      expect.any(HTMLElement), result.columns, result.rows,
+      { caption: 'Revenue data table' },
+    ));
   });
 
   it('renders advanced multi-series chart configs in embeds', async () => {
@@ -124,12 +128,17 @@ describe('embedded dashboard cards', () => {
         xLabel: 'month',
         yLabel: '',
         numberFormat: 'number',
+        chartTitle: 'Revenue vs target',
       }),
     );
     expect(chartMocks.chartDataAlternative).toHaveBeenCalledWith(
       result.columns,
       result.rows,
-      { summary: 'View chart data', columns: ['month', 'revenue', 'target'] },
+      {
+        summary: 'View chart data',
+        columns: ['month', 'revenue', 'target'],
+        caption: 'Revenue vs target data table',
+      },
     );
   });
 

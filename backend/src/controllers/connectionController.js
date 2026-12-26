@@ -1,7 +1,7 @@
 const connRepo = require('../repositories/connectionRepository');
 const adminRepo = require('../repositories/adminRepository');
 const { encrypt } = require('../services/crypto');
-const { runQuery, listTables, listTablesPage, listColumns, listSchema, quoteIdentifier } = require('../services/queryRunner');
+const { runQuery, listTablesPage, listColumns, listSchema, quoteIdentifier } = require('../services/queryRunner');
 const {
   resolveSchema,
   normalizeHiddenTables,
@@ -19,6 +19,7 @@ const TABLE_PAGE_DEFAULT_LIMIT = 25;
 const TABLE_PAGE_MAX_LIMIT = 100;
 const TABLE_PAGE_SCAN_SIZE = 500;
 const TABLE_PAGE_SCAN_LIMIT = 5000;
+const TABLE_FULL_SCAN_SIZE = 1000;
 const TABLE_SEARCH_MAX_LENGTH = 200;
 
 function _hasOwn(source, key) {
@@ -120,6 +121,28 @@ async function _pagedTables(conn, options) {
   };
 }
 
+async function _allVisibleTables(conn) {
+  const hidden = new Set(normalizeHiddenTables(conn).map(item =>
+    JSON.stringify([item.schema, item.table])));
+  const tables = [];
+  let offset = 0;
+  while (true) {
+    const batch = await listTablesPage(conn, {
+      search: '',
+      offset,
+      limit: TABLE_FULL_SCAN_SIZE,
+    });
+    if (!Array.isArray(batch) || !batch.length) break;
+    for (const row of batch) {
+      const key = JSON.stringify([resolveSchema(conn, row.schema), row.name]);
+      if (!hidden.has(key)) tables.push(row);
+    }
+    offset += batch.length;
+    if (batch.length < TABLE_FULL_SCAN_SIZE) break;
+  }
+  return tables;
+}
+
 async function list(req, res) {
   res.json(await connRepo.findAll(req.user, req.query?.project_id));
 }
@@ -141,7 +164,7 @@ async function test(req, res) {
   if (!conn) throw new NotFoundError('Connection not found');
 
   await runQuery(conn, 'SELECT 1 AS test');
-  const tables = filterTables(conn, await listTables(conn));
+  const tables = await _allVisibleTables(conn);
   res.json({
     success: true,
     message: tables.length ? `Connection successful. Found ${tables.length} table${tables.length === 1 ? '' : 's'}.` : 'Connection successful. No tables found.',
@@ -159,7 +182,7 @@ async function tables(req, res) {
     return;
   }
 
-  const items = filterTables(conn, await listTables(conn));
+  const items = await _allVisibleTables(conn);
   res.json({ tables: items });
 }
 

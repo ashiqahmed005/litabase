@@ -139,6 +139,29 @@ describe('addWidget()', () => {
       query_id: 'q1', chart_type: 'line',
       chart_config: { x_column: 'month', y_column: 'total', number_format: 'scientific' },
     } }, makeRes())).rejects.toBeInstanceOf(ValidationError);
+    await expect(ctrl.addWidget({ params: { id: 'd1' }, body: {
+      query_id: 'q1', chart_type: 'bar',
+      chart_config: {
+        x_column: 'month', y_column: 'total', number_format: 'currency', currency_code: 'EURO',
+      },
+    } }, makeRes())).rejects.toBeInstanceOf(ValidationError);
+  });
+
+  it('accepts all documented number formats and currency codes on widgets', async () => {
+    dashRepo.addWidget.mockResolvedValue(widget);
+    for (const chartType of ['bar', 'metric']) {
+      for (const numberFormat of ['number', 'compact', 'currency', 'currency_compact', 'percent', 'date']) {
+        await ctrl.addWidget({ params: { id: 'd1' }, body: {
+          query_id: 'q1',
+          chart_type: chartType,
+          chart_config: {
+            x_column: 'month', y_column: 'total',
+            number_format: numberFormat, currency_code: 'EUR',
+          },
+        } }, makeRes());
+      }
+    }
+    expect(dashRepo.addWidget).toHaveBeenCalledTimes(12);
   });
 
   it('adds a text card without a saved query and returns 201', async () => {
