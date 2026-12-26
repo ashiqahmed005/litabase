@@ -1,0 +1,77 @@
+name: Bug report
+description: Something in Litabase does not work as documented
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. **Do not report security problems here.** Use the
+        private route described in [SECURITY.md](https://github.com/ashiqahmed005/litabase/blob/main/SECURITY.md) instead.
+
+        Use synthetic data. Never paste passwords, tokens, connection strings or real data.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: A clear, short description of the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The exact clicks or requests, starting from a clean state if possible.
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. See ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect instead?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Litabase version or commit
+      description: A release tag or the short commit SHA you are running.
+      placeholder: "e.g. e5905ad"
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How do you run Litabase?
+      options:
+        - Docker Compose (production)
+        - Docker image from GHCR
+        - Local development (./dev.sh)
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: source
+    attributes:
+      label: Data source involved
+      multiple: true
+      options:
+        - PostgreSQL
+        - MySQL
+        - SQLite
+        - ClickHouse
+        - None or not relevant
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and device
+      description: Only for UI problems.
+      placeholder: "e.g. Firefox 140 on Android, 390 px wide, dark theme"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs, errors and screenshots
+      description: Redact secrets, hostnames and personal data first.
+      render: shell
