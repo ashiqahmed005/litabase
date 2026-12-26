@@ -3,12 +3,10 @@
 All notable changes to Litabase are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
-the project aims to follow [Semantic Versioning](https://semver.org/) once
-tagged releases begin. Litabase has not published a tagged release yet, so
-everything below is unreleased and was assembled from the merged pull requests
-on `main`. Entries will be reviewed and finalized when `v0.1.0` is cut.
+the project follows [Semantic Versioning](https://semver.org/) from `v0.1.0`.
+The `0.1.0` entry was assembled from the merged pull requests on `main`.
 
-## [Unreleased]
+## [0.1.0] - 2026-12-26
 
 ### Added
 
@@ -41,7 +39,9 @@ on `main`. Entries will be reviewed and finalized when `v0.1.0` is cut.
 - **Frontend design system:** design tokens, light and dark themes, an inline SVG
   icon set, lazy-loaded theme-aware charts and accessible chart data tables (#101).
 - **Operations:** setup validation and an interrupted-migration rehearsal for
-  installs (#98, #99), and an internal Docker release bundle.
+  installs (#98, #99), the internal Docker release bundle, versioned release
+  metadata, release/upgrade guides (`RELEASING.md`, `UPGRADING.md`) and a
+  reproducible upgrade smoke test.
 - **Documentation:** API and deployment reference (#74), the LITA-323 usability
   trial protocol and execution packet (#100, #102).
 - **Community files:** `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`,
@@ -76,4 +76,4 @@ on `main`. Entries will be reviewed and finalized when `v0.1.0` is cut.
 - Rate limits cover login, query runs, metadata, alerts, embeds and MCP agent
   requests.
 
-[Unreleased]: https://github.com/ashiqahmed005/litabase/commits/main
+[0.1.0]: https://github.com/ashiqahmed005/litabase/releases/tag/v0.1.0

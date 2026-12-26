@@ -62,6 +62,7 @@ cd backend
 npm ci
 npm test                 # Jest
 npm run test:coverage
+npm run test:upgrade     # disposable PostgreSQL upgrade smoke test (Docker required)
 
 # Frontend
 cd frontend
@@ -97,6 +98,9 @@ for the exact commands.
 - **Migrations are append-only.** Add a new numbered file in
   `backend/src/db/migrations/` and register it in `backend/src/db/index.js`. Never
   edit a migration that has been released. Make migrations safe to re-run.
+- **Release and upgrade docs:** update `RELEASING.md`, `UPGRADING.md` and
+  `docker/release/README.md` when deployment, migration or upgrade behavior
+  changes, and run `npm run test:upgrade` from `backend/` for migration changes.
 - **Data sources are read-only.** Do not add a code path that writes to a user's
   source database.
 - **Authorization is checked on every request.** New routes need an explicit role
