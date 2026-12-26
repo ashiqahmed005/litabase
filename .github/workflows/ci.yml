@@ -52,6 +52,9 @@ jobs:
       - name: Database permissions, TLS and credential migration
         run: node tests/security-integration.js
 
+      - name: Upgrade smoke test
+        run: npm run test:upgrade
+
       - name: PostgreSQL 14 legacy reader qualification
         run: LITABASE_TEST_PG=14 node tests/security-integration.js
 
@@ -91,6 +94,10 @@ jobs:
 
       - name: Test frontend artifact verifier
         run: node --test .github/scripts/verify-frontend-artifact.test.mjs
+        working-directory: .
+
+      - name: Test release metadata verifier
+        run: node --test .github/scripts/verify-release.test.mjs
         working-directory: .
 
       - name: Install dependencies

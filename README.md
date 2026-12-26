@@ -436,7 +436,12 @@ All API routes are served below `/api`.
 |---|---|---|
 | **CI** | Push / PR → `main` | Backend tests + coverage · Frontend tests + coverage + build |
 | **Docker** | Push → `main` or `v*.*.*` tag | Build backend image, push to GHCR |
-| **Release** | Push `v*.*.*` tag | Create GitHub release with auto-generated notes |
+| **Release** | Push `v*.*.*` tag | Verify version/changelog, run upgrade smoke test, create GitHub release |
+
+See [RELEASING.md](./RELEASING.md) for the maintainer release process and
+[UPGRADING.md](./UPGRADING.md) for operator upgrade, backup, migration and
+rollback steps. Migration changes can be checked locally with
+`cd backend && npm run test:upgrade`.
 
 To rehearse a fresh production Compose installation, run
 `sh backend/tests/clean-install.sh` with Git, Node.js, OpenSSL, Docker, and
