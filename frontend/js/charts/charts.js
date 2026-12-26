@@ -241,13 +241,16 @@ function _barDatasets(data, config, theme) {
 // ── Chart builders (Strategy pattern) ──────────────────────────────────────
 // Adding a chart type = adding a registry entry and one builder.
 
+const MAX_PIE_LEGEND_ITEMS = 12;
+
 function _pieBuilder({ data, config, onClick, theme }) {
   const base = _commonOptions(onClick, config, theme);
   const legend = _legendOptions(config, theme, {
     generateLabels: chart => {
       const dataset = chart.data.datasets[0];
       const controller = chart.getDatasetMeta(0)?.controller;
-      return chart.data.labels.map((label, i) => {
+      const labels = chart.data.labels;
+      const visible = labels.slice(0, MAX_PIE_LEGEND_ITEMS).map((label, i) => {
         const style = controller?.getStyle?.(i);
         const fill = style?.backgroundColor
           ?? dataset.backgroundColor[i % dataset.backgroundColor.length];
@@ -262,8 +265,28 @@ function _pieBuilder({ data, config, onClick, theme }) {
           index: i,
         };
       });
+      if (labels.length > MAX_PIE_LEGEND_ITEMS) {
+        visible.push({
+          text: `+${labels.length - MAX_PIE_LEGEND_ITEMS} more (see data table)`,
+          fillStyle: 'transparent',
+          strokeStyle: 'transparent',
+          lineWidth: 0,
+          fontColor: theme.subtext || theme.text,
+          hidden: false,
+          index: null,
+        });
+      }
+      return visible;
     },
   });
+  legend.onClick = (event, item, legendInstance) => {
+    if (!Number.isInteger(item?.index)) return;
+    const chart = legendInstance?.chart;
+    if (chart?.toggleDataVisibility) {
+      chart.toggleDataVisibility(item.index);
+      chart.update();
+    }
+  };
   return {
     type: 'pie',
     data: {
@@ -636,16 +659,17 @@ function _clearEmptyChart(canvas) {
   if (canvas.hasAttribute('title')) canvas.removeAttribute('title');
 }
 
-function _markEmptyChart(canvas, type, config) {
+function _markEmptyChart(canvas, type, config, chartTitle = '') {
   const definition = getChartDefinition(type);
-  const label = `${definition?.label || 'Chart'} has no chartable data for the selected columns.`;
+  const prefix = chartTitle ? `${chartTitle}: ` : '';
+  const label = `${prefix}${definition?.label || 'Chart'} has no chartable data for the selected columns.`;
   canvas.setAttribute('role', 'img');
   canvas.setAttribute('aria-label', label);
   canvas.title = label;
   if (config?.xColumn) canvas.dataset.emptyReason = 'missing-series';
 }
 
-function _decorateCanvas(canvas, type, data, config) {
+function _decorateCanvas(canvas, type, data, config, chartTitle = '') {
   const definition = getChartDefinition(type);
   const readableType = definition?.label
     || (type ? String(type).replace(/_/g, ' ').replace(/^\w/, char => char.toUpperCase()) : 'Chart');
@@ -653,11 +677,12 @@ function _decorateCanvas(canvas, type, data, config) {
   const subject = data.series.length > 1
     ? `${data.series.length} series by ${config.xLabel || 'category'}`
     : `${config.yLabel || data.series[0]?.column || 'values'} by ${config.xLabel || 'category'}`;
+  const prefix = chartTitle ? `${chartTitle}: ` : '';
   canvas.setAttribute('aria-label',
-    `${readableType} showing ${subject} with ${data.labels.length} data points. A data table is available below.`);
+    `${prefix}${readableType} showing ${subject} with ${data.labels.length} data points. A data table is available below.`);
 }
 
-function _svgAriaLabel(type, config, columns, rows) {
+function _svgAriaLabel(type, config, columns, rows, chartTitle = '') {
   const definition = getChartDefinition(type);
   const readableType = definition?.label || 'Chart';
   const count = Array.isArray(rows) ? rows.length : 0;
@@ -666,10 +691,11 @@ function _svgAriaLabel(type, config, columns, rows) {
     : config.matrix
       ? `${config.rowColumn || 'rows'} by ${config.xColumn || 'columns'} (${config.valueColumn || 'value'})`
       : `${config.yLabel || config.yColumn || config.valueColumn || 'values'} by ${config.xLabel || 'category'}`;
-  return `${readableType} showing ${subject} with ${count} data points. A data table is available below.`;
+  const prefix = chartTitle ? `${chartTitle}: ` : '';
+  return `${prefix}${readableType} showing ${subject} with ${count} data points. A data table is available below.`;
 }
 
-function _mountSvgVisual(canvas, chartRef, type, columns, rows, chartConfig, data, onClick, isEditor) {
+function _mountSvgVisual(canvas, chartRef, type, columns, rows, chartConfig, data, onClick, isEditor, chartTitle = '') {
   const definition = getChartDefinition(type);
   const theme = _theme();
   const visual = renderSvgVisual({
@@ -678,7 +704,7 @@ function _mountSvgVisual(canvas, chartRef, type, columns, rows, chartConfig, dat
     theme, onPoint: onClick,
     label: `${definition?.label || 'Chart'}`,
   });
-  const label = _svgAriaLabel(type, chartConfig, columns, rows);
+  const label = _svgAriaLabel(type, chartConfig, columns, rows, chartTitle);
   visual.setAttribute('aria-label', label);
   visual.querySelector('svg')?.setAttribute('aria-label', label);
   const host = canvas.parentElement;
@@ -756,7 +782,7 @@ function _compareValues(a, b) {
 }
 
 export function renderTable(container, columns, rows, options = {}) {
-  const { pageSize = 25, filterPlaceholder = 'Filter rows…' } = options;
+  const { pageSize = 25, filterPlaceholder = 'Filter rows…', caption = '' } = options;
   container.replaceChildren();
 
   if (!rows.length) {
@@ -791,6 +817,9 @@ export function renderTable(container, columns, rows, options = {}) {
   );
 
   const table = h('table', { class: 'data-table' });
+  if (typeof caption === 'string' && caption.trim()) {
+    table.appendChild(h('caption', { class: 'sr-only' }, caption.trim()));
+  }
   const thead = table.createTHead();
   const headerRow = thead.insertRow();
   const tbody = table.createTBody();
@@ -887,13 +916,15 @@ export function renderTable(container, columns, rows, options = {}) {
   container.appendChild(wrap);
 }
 
-export function chartDataAlternative(columns, rows, { summary = 'View chart data', columns: selectedColumns } = {}) {
+export function chartDataAlternative(
+  columns, rows, { summary = 'View chart data', columns: selectedColumns, caption = '' } = {}
+) {
   const wanted = selectedColumns?.length ? selectedColumns : columns;
   const indexes = wanted.map(column => columns.indexOf(column)).filter(index => index >= 0);
   const altColumns = indexes.length ? indexes.map(index => columns[index]) : columns;
   const altRows = indexes.length ? rows.map(row => indexes.map(index => row[index])) : rows;
   const host = h('div', { class: 'chart-data-table' });
-  renderTable(host, altColumns, altRows, { pageSize: 10 });
+  renderTable(host, altColumns, altRows, { pageSize: 10, caption: caption || summary });
   return h('details', { class: 'chart-data-alternative' },
     h('summary', {}, `${summary} (${altRows.length} ${altRows.length === 1 ? 'row' : 'rows'})`),
     host,
@@ -924,18 +955,19 @@ export async function renderChart(canvas, type, columns, rows, xCol, yCol, optio
   _destroyEditorChart();
   _clearEmptyChart(canvas);
   const chartConfig = _resolveConfig(type, xCol, yCol, options, columns);
+  const chartTitle = typeof options.chartTitle === 'string' ? options.chartTitle.trim() : '';
   const data = extractChartData(columns, rows, chartConfig.xColumn, chartConfig.yColumns, chartConfig.yLabel);
   const svg = isSvgChartType(type);
   if (!svg && !data) {
-    _markEmptyChart(canvas, type, chartConfig);
+    _markEmptyChart(canvas, type, chartConfig, chartTitle);
     return;
   }
   const onClick = svg ? options.onClick : _pointHandler(data, chartConfig, options);
   if (svg) {
-    const visual = _mountSvgVisual(canvas, {}, type, columns, rows, chartConfig, data, onClick, true);
+    const visual = _mountSvgVisual(canvas, {}, type, columns, rows, chartConfig, data, onClick, true, chartTitle);
     if (!visual) return;
     canvas.setAttribute('role', 'img');
-    canvas.setAttribute('aria-label', _svgAriaLabel(type, chartConfig, columns, rows));
+    canvas.setAttribute('aria-label', _svgAriaLabel(type, chartConfig, columns, rows, chartTitle));
     _editorCanvas = canvas;
     _registerLive(canvas, () => renderChart(canvas, type, columns, rows, xCol, yCol, options));
     return;
@@ -954,7 +986,7 @@ export async function renderChart(canvas, type, columns, rows, xCol, yCol, optio
       }
     : undefined;
   const config = _buildConfig(type, data, chartConfig, wrappedClick, { columns, rows });
-  _decorateCanvas(canvas, type, data, chartConfig);
+  _decorateCanvas(canvas, type, data, chartConfig, chartTitle);
   chartInstance = new Chart(canvas, config);
   _editorChart = chartInstance;
   _editorCanvas = canvas;
@@ -990,18 +1022,19 @@ export async function renderWidgetChart(canvas, chartRef, type, columns, rows, x
   }
   _clearEmptyChart(canvas);
   const chartConfig = _resolveConfig(type, xCol, yCol, options, columns);
+  const chartTitle = typeof options.chartTitle === 'string' ? options.chartTitle.trim() : '';
   const svg = isSvgChartType(type);
   const effectiveRows = supportsZoom(type) && chartRef._window ? _windowRows(rows, chartRef._window) : rows;
   const data = extractChartData(columns, effectiveRows, chartConfig.xColumn, chartConfig.yColumns, chartConfig.yLabel);
   if (!svg && !data) {
-    _markEmptyChart(canvas, type, chartConfig);
+    _markEmptyChart(canvas, type, chartConfig, chartTitle);
     return;
   }
   const onClick = svg ? options.onClick : _pointHandler(data, chartConfig, options);
   if (svg) {
-    const visual = _mountSvgVisual(canvas, chartRef, type, columns, rows, chartConfig, data, onClick, false);
+    const visual = _mountSvgVisual(canvas, chartRef, type, columns, rows, chartConfig, data, onClick, false, chartTitle);
     if (!visual) return;
-    _decorateCanvas(canvas, type, data || { series: [], labels: rows }, chartConfig);
+    _decorateCanvas(canvas, type, data || { series: [], labels: rows }, chartConfig, chartTitle);
     chartRef._canvas = canvas;
     _registerLive(canvas, () => renderWidgetChart(canvas, chartRef, type, columns, rows, xCol, yCol,
       { ...options, __preserveView: true }));
@@ -1021,7 +1054,7 @@ export async function renderWidgetChart(canvas, chartRef, type, columns, rows, x
       }
     : undefined;
   const config = _buildConfig(type, data, chartConfig, wrappedClick, { columns, rows: effectiveRows });
-  _decorateCanvas(canvas, type, data, chartConfig);
+  _decorateCanvas(canvas, type, data, chartConfig, chartTitle);
   chartInstance = new Chart(canvas, config);
   chartRef.instance = chartInstance;
   chartRef._canvas = canvas;

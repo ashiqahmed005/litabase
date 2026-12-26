@@ -568,14 +568,17 @@ function _destroyChart(ctrl) {
   }
 }
 
-function _showPreviewChartFallback(ctrl, visual, columns, rows) {
+function _showPreviewChartFallback(ctrl, visual, columns, rows, title = '') {
   _destroyChart(ctrl);
   const fallbackHost = h('div', { class: 'tdraft-preview-table' });
   visual.replaceChildren(
     h('p', { class: 'form-hint' }, 'Chart preview is unavailable; showing the preview data.'),
     fallbackHost,
   );
-  Charts.renderTable(fallbackHost, columns, rows, { pageSize: 10 });
+  const caption = typeof title === 'string' && title.trim()
+    ? `${title.trim()} data table`
+    : 'Preview chart data table';
+  Charts.renderTable(fallbackHost, columns, rows, { pageSize: 10, caption });
 }
 
 function _renderPreviewResult(state, ctrl, card, result) {
@@ -609,6 +612,8 @@ function _renderPreviewResult(state, ctrl, card, result) {
   const chartConfig = result?.chart_config && typeof result.chart_config === 'object'
     ? result.chart_config
     : {};
+  const cardTitle = typeof card.title === 'string' ? card.title.trim() : '';
+  const dataTableCaption = cardTitle ? `${cardTitle} data table` : 'Preview data table';
   if (!rows.length) {
     visual.append(h('p', { class: 'tdraft-preview-empty', role: 'status' },
       result?.kind === 'metric' || result?.chart_type === 'metric'
@@ -655,12 +660,13 @@ function _renderPreviewResult(state, ctrl, card, result) {
           yLabel: normalized.yLabel,
           unit: normalized.unit,
           numberFormat: normalized.numberFormat,
+          chartTitle: cardTitle || 'Preview chart',
         },
       );
       const chartToken = ctrl.chartRef?._renderToken;
       Promise.resolve(pendingChart).catch(() => {
         if (ctrl.destroyed || !visual.isConnected || ctrl.chartRef?._renderToken !== chartToken) return;
-        _showPreviewChartFallback(ctrl, visual, columns, rows);
+        _showPreviewChartFallback(ctrl, visual, columns, rows, cardTitle);
       });
       visual.append(
         chartBox,
@@ -669,15 +675,15 @@ function _renderPreviewResult(state, ctrl, card, result) {
           dataHost,
         ),
       );
-      Charts.renderTable(dataHost, columns, rows, { pageSize: 10 });
+      Charts.renderTable(dataHost, columns, rows, { pageSize: 10, caption: dataTableCaption });
     } catch {
-      _showPreviewChartFallback(ctrl, visual, columns, rows);
+      _showPreviewChartFallback(ctrl, visual, columns, rows, cardTitle);
     }
   } else {
     visual.classList.add('tdraft-preview-table-wrap');
     const tableHost = h('div', { class: 'tdraft-preview-table' });
     visual.append(tableHost);
-    Charts.renderTable(tableHost, columns, rows, { pageSize: 10 });
+    Charts.renderTable(tableHost, columns, rows, { pageSize: 10, caption: dataTableCaption });
   }
   const sqlDetails = h('details', { class: 'tdraft-preview-sql' },
     h('summary', {}, 'Inspect generated SQL'),

@@ -584,7 +584,7 @@ describe rights within one project. They confer no access to another project.
 | Publish or replace a project publication | Review every data source | No | No | No |
 | Open dashboard results | Source access required | Project publications, own drafts with source access | Project publications | Directly shared publication only |
 | Inspect schema or SQL, query, export query results | Source access required | Source access required | No | No |
-| Schedule delivery | All pinned sources required | Own dashboard, delivery grant and all pinned sources | No | No |
+| Schedule delivery | Legacy dashboards only (all pinned sources required) | Legacy dashboards only (own dashboard, delivery grant and all pinned sources) | No | No |
 
 **Source access** requires an active link between the project and connection
 and an explicit authorization for that user to use that connection in that

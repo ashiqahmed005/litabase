@@ -347,6 +347,44 @@ describe('runSchedule()', () => {
     expect(csvAttachment.content).toBe('metric,value\nrevenue,0.00049\n');
   });
 
+  it('formats currency KPI values exactly without losing cent precision', async () => {
+    const kpiWidget = {
+      ...widget, widget_id: 'kpi-currency', title: 'Revenue', chart_type: 'metric',
+      chart_config: { y_column: 'revenue', number_format: 'currency', currency_code: 'eur' },
+      delivery_input: [],
+    };
+    scheduleRepo.findWidgetsForDashboard.mockResolvedValue([kpiWidget]);
+    runQuery.mockResolvedValue({
+      columns: ['revenue'], rows: [['90071992547409.93']], rowCount: 1,
+    });
+
+    await runScheduled(sched);
+
+    const { html, csvAttachment } = sendReport.mock.calls[0][0];
+    expect(html).toContain('90,071,992,547,409.93');
+    expect(html).not.toContain('90,071,992,547,409.94');
+    expect(csvAttachment.content).toContain('90,071,992,547,409.93');
+    expect(csvAttachment.content).not.toContain('90,071,992,547,409.94');
+  });
+
+  it('does not duplicate the percent suffix for percent-formatted KPIs', async () => {
+    const kpiWidget = {
+      ...widget, widget_id: 'kpi-percent', title: 'Rate', chart_type: 'metric',
+      chart_config: { y_column: 'rate', number_format: 'percent', unit: '%' },
+      delivery_input: [],
+    };
+    scheduleRepo.findWidgetsForDashboard.mockResolvedValue([kpiWidget]);
+    runQuery.mockResolvedValue({ columns: ['rate'], rows: [['12.5']], rowCount: 1 });
+
+    await runScheduled(sched);
+
+    const { html, csvAttachment } = sendReport.mock.calls[0][0];
+    expect(html).toContain('>12.5%<');
+    expect(html).not.toContain('%%');
+    expect(csvAttachment.content).toContain('12.5%');
+    expect(csvAttachment.content).not.toContain('%%');
+  });
+
   it('renders a safe KPI helper state when the metric result is invalid', async () => {
     const kpiWidget = {
       ...widget, widget_id: 'kpi-2', title: 'Revenue', chart_type: 'metric',

@@ -19,6 +19,47 @@ describe('cardDisplay', () => {
     expect(MAX_TEXT_LENGTH).toBe(10000);
   });
 
+  it('formats every documented number format and currency code', () => {
+    expect(formatMetricDisplay(1234.5, { number_format: 'currency', currency_code: 'eur' }))
+      .toBe(new Intl.NumberFormat(undefined, {
+        style: 'currency', currency: 'EUR', maximumFractionDigits: 2,
+      }).format(1234.5));
+    expect(formatMetricDisplay(1250000, { number_format: 'currency_compact', currency_code: 'GBP' }))
+      .toBe(new Intl.NumberFormat(undefined, {
+        style: 'currency', currency: 'GBP', notation: 'compact', maximumSignificantDigits: 3,
+      }).format(1250000));
+    expect(formatMetricDisplay(12.34, { number_format: 'percent' }))
+      .toBe(`${new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(12.34)}%`);
+    const stamp = Date.UTC(2026, 2, 15, 12);
+    expect(formatMetricDisplay(stamp, { number_format: 'date' }))
+      .toBe(new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(stamp)));
+    expect(formatMetricDisplay('1234.5', { number_format: 'currency', currency_code: '???' }))
+      .toBe(new Intl.NumberFormat(undefined, {
+        style: 'currency', currency: 'USD', maximumFractionDigits: 2,
+      }).format(1234.5));
+  });
+
+  it('labels metric cards and states with the widget title and context', () => {
+    const container = document.createElement('div');
+    const widget = { title: 'Revenue KPI', query_name: 'Sales', chart_config: config };
+    renderMetricCard(container, widget, result({ rows: [['Web', 0]] }));
+    expect(container.querySelector('.metric-card--value')?.getAttribute('aria-label'))
+      .toBe('Revenue KPI: revenue from Sales');
+
+    renderMetricCard(container, widget, result({ rows: [] }));
+    expect(container.querySelector('.metric-card--missing')?.getAttribute('aria-label'))
+      .toBe('Revenue KPI: revenue from Sales');
+    renderMetricCard(container, widget, result({ truncated: true }));
+    expect(container.querySelector('.metric-card--incomplete')?.getAttribute('aria-label'))
+      .toBe('Revenue KPI: revenue from Sales');
+    renderMetricCard(container, widget, result({ rows: [['Web', 'bad']] }));
+    expect(container.querySelector('.metric-card--error')?.getAttribute('aria-label'))
+      .toBe('Revenue KPI: revenue from Sales');
+
+    renderMetricCard(container, { ...widget, title: '', query_name: '' }, result({ rows: [['Web', 0]] }));
+    expect(container.querySelector('.metric-card--value')?.getAttribute('aria-label')).toBe('revenue');
+  });
+
   it('resolves a valid zero KPI without treating it as missing', () => {
     const resolved = resolveMetric(result({ rows: [['Web', 0]] }), config);
     expect(resolved).toMatchObject({ state: 'value', value: 0, field: 'revenue' });
@@ -72,6 +113,28 @@ describe('cardDisplay', () => {
     expect(digits(resolved.display)).toContain('9007199254740993');
     expect(resolveMetric(result({ columns: ['revenue'], rows: [['1.2300']] }),
       { ...preciseConfig, unit: '%' }).display).toContain('1.2300');
+  });
+
+  it('preserves fractional precision for currency numeric strings', () => {
+    const expected = new Intl.NumberFormat(undefined, {
+      style: 'currency', currency: 'USD', maximumFractionDigits: 2,
+    }).format('90071992547409.93');
+    expect(formatMetricNumber('90071992547409.93', 'currency', 'USD')).toBe(expected);
+    expect(formatMetricNumber('90071992547409.93', 'currency', 'USD')).toContain('.93');
+    const resolved = resolveMetric(
+      result({ columns: ['revenue'], rows: [['90071992547409.93']] }),
+      { y_column: 'revenue', number_format: 'currency', currency_code: 'USD' },
+    );
+    expect(resolved.value).toBe('90071992547409.93');
+    expect(resolved.display).toContain('.93');
+  });
+
+  it('does not duplicate the percent suffix for percent-formatted metrics', () => {
+    expect(formatMetricDisplay(12.34, { number_format: 'percent', unit: '%' }))
+      .toBe(`${new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(12.34)}%`);
+    expect(formatMetricDisplay('12.5', { number_format: 'percent', unit: '%' }))
+      .toBe('12.5%');
+    expect(formatMetricDisplay(12.5, { number_format: 'percent', unit: '%' })).not.toContain('%%');
   });
 
   it('rejects duplicate metric output columns instead of picking the first', () => {

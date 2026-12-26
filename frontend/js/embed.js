@@ -42,12 +42,14 @@ function renderWidget(widget, result, root) {
     if (result.truncated && type !== 'metric') content.append(h('p', { class: 'embed-widget-note', role: 'status' },
       'The source limited this result; only the returned rows are shown.'));
   };
+  const widgetTitle = typeof widget.title === 'string' ? widget.title.trim() : '';
+  const tableCaption = widgetTitle ? `${widgetTitle} data table` : 'Table data';
   if (type === 'metric') {
     content.className = 'embed-widget-content widget-metric-wrap';
     renderMetricCard(content, widget, result);
   } else if (!isChartCardType(type)) {
     content.className = 'embed-widget-content widget-table-wrap';
-    Charts.renderTable(content, result.columns, result.rows);
+    Charts.renderTable(content, result.columns, result.rows, { caption: tableCaption });
   } else {
     content.className = 'embed-widget-content widget-chart-wrap';
     const canvas = document.createElement('canvas');
@@ -66,6 +68,7 @@ function renderWidget(widget, result, root) {
         yLabel: normalized.yLabel,
         unit: normalized.unit,
         numberFormat: normalized.numberFormat,
+        chartTitle: widgetTitle,
       });
     content.replaceChildren(
       h('div', { class: 'chart-canvas-host' }, canvas),
@@ -73,13 +76,14 @@ function renderWidget(widget, result, root) {
         ? [Charts.chartDataAlternative(result.columns, result.rows, {
             summary: 'View chart data',
             columns: chartDataColumns(type, config, result.columns),
+            caption: widgetTitle ? `${widgetTitle} data table` : 'Chart data table',
           })]
         : []),
     );
     Promise.resolve(chartPromise).catch(() => {
       if (!content.isConnected) return;
       content.className = 'embed-widget-content widget-table-wrap';
-      Charts.renderTable(content, result.columns, result.rows);
+      Charts.renderTable(content, result.columns, result.rows, { caption: tableCaption });
       addTruncatedNote();
     });
   }

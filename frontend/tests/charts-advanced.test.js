@@ -73,6 +73,17 @@ describe('Phase B-D formatting and data transforms', () => {
     expect(formatNumber(Date.UTC(2026, 0, 15), 'date')).toMatch(/2026/);
   });
 
+  it('preserves exact currency decimals and avoids a duplicate percent suffix', () => {
+    expect(formatNumber('90071992547409.93', 'currency', 'USD')).toBe(
+      new Intl.NumberFormat(undefined, {
+        style: 'currency', currency: 'USD', maximumFractionDigits: 2,
+      }).format('90071992547409.93')
+    );
+    expect(formatNumber('90071992547409.93', 'currency', 'USD')).toContain('.93');
+    expect(formatNumber(25, 'percent', 'USD', '%')).toBe('25%');
+    expect(formatNumber(25, 'number', 'USD', '%')).toBe('25%');
+  });
+
   it('computes histogram bins and puts the maximum in the final bin', () => {
     const { bins, min, max } = histogramBins([0, 12, 28, 44, 60, 76, 92], 5);
     expect(min).toBe(0);

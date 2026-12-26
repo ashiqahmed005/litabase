@@ -174,6 +174,55 @@ describe('chart drill-down point values', () => {
     }
   });
 
+  it('prefixes chart accessible labels with the widget title', async () => {
+    const canvas = document.createElement('canvas');
+    await Charts.renderWidgetChart(canvas, { instance: null }, 'bar',
+      ['region', 'revenue'], [['North', 10]], 'region', 'revenue', {
+        chartTitle: 'Revenue by region',
+      });
+    expect(canvas.getAttribute('aria-label')).toMatch(/^Revenue by region: Bar chart showing/);
+
+    const emptyCanvas = document.createElement('canvas');
+    await Charts.renderWidgetChart(emptyCanvas, { instance: null }, 'bar',
+      ['region'], [['North']], 'region', 'revenue', {
+        chartTitle: 'Revenue by region',
+      });
+    expect(emptyCanvas.getAttribute('aria-label'))
+      .toMatch(/^Revenue by region: Bar chart has no chartable data/);
+    expect(emptyCanvas.title).toMatch(/^Revenue by region: /);
+  });
+
+  it('caps dense pie legends and points users to the data table', async () => {
+    const rows = Array.from({ length: 120 }, (_, index) => [`Category ${index + 1}`, index + 1]);
+    await Charts.renderWidgetChart(document.createElement('canvas'), { instance: null }, 'pie',
+      ['category', 'value'], rows, 'category', 'value');
+    const chart = {
+      data: mocks.config.data,
+      getDataVisibility: () => true,
+      getDatasetMeta: () => ({
+        controller: { getStyle: index => ({ backgroundColor: `fill-${index}`, borderColor: `stroke-${index}` }) },
+      }),
+    };
+    const legend = mocks.config.options.plugins.legend;
+    const items = legend.labels.generateLabels(chart);
+    expect(items).toHaveLength(13);
+    expect(items[11]).toMatchObject({ text: 'Category 12 (12)', index: 11 });
+    expect(items[12]).toMatchObject({
+      text: '+108 more (see data table)',
+      fillStyle: 'transparent',
+      strokeStyle: 'transparent',
+      index: null,
+    });
+
+    const toggleDataVisibility = vi.fn();
+    const update = vi.fn();
+    legend.onClick({}, items[12], { chart: { toggleDataVisibility, update } });
+    expect(toggleDataVisibility).not.toHaveBeenCalled();
+    legend.onClick({}, items[0], { chart: { toggleDataVisibility, update } });
+    expect(toggleDataVisibility).toHaveBeenCalledWith(0);
+    expect(update).toHaveBeenCalled();
+  });
+
   it('builds a visible data table alternative for the plotted columns', () => {
     const alt = Charts.chartDataAlternative(
       ['region', 'revenue', 'notes'],
@@ -183,8 +232,23 @@ describe('chart drill-down point values', () => {
     expect(alt.tagName).toBe('DETAILS');
     expect(alt.querySelector('summary').textContent).toBe('View chart data for Revenue (2 rows)');
     expect([...alt.querySelectorAll('thead th')].map(th => th.textContent)).toEqual(['region', 'revenue']);
+    expect(alt.querySelector('table caption')?.textContent).toBe('View chart data for Revenue');
     expect(alt.textContent).toContain('North');
     expect(alt.textContent).not.toContain('hidden');
+  });
+
+  it('renders an accessible caption for table widgets and chart data alternatives', () => {
+    const host = document.createElement('div');
+    Charts.renderTable(host, ['region', 'revenue'], [['North', 1200]], {
+      caption: 'Revenue by region data table',
+    });
+    expect(host.querySelector('table caption.sr-only')?.textContent).toBe('Revenue by region data table');
+
+    const alt = Charts.chartDataAlternative(
+      ['region', 'revenue'], [['North', 1200]],
+      { summary: 'View chart data', columns: ['region', 'revenue'], caption: 'Revenue by region data table' },
+    );
+    expect(alt.querySelector('table caption')?.textContent).toBe('Revenue by region data table');
   });
 });
 

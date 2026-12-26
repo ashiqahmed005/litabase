@@ -1,4 +1,5 @@
 import { h } from './dom.js';
+import { NUMBER_FORMATS, formatNumber, normalizeCurrencyCode } from '../charts/format.js';
 
 export const MAX_TEXT_LENGTH = 10000;
 
@@ -61,30 +62,42 @@ function numericStringIsSafe(text) {
   return Math.abs(numeric) <= Number.MAX_SAFE_INTEGER && significant.length <= 15;
 }
 
-export function formatMetricNumber(value, numberFormat = 'number') {
-  if (typeof value === 'string' && NUMERIC_TEXT.test(value.trim())) {
-    const formatted = formatNumericText(value.trim(), numberFormat);
-    if (formatted != null) return formatted;
+export function formatMetricNumber(value, numberFormat = 'number', currencyCode = 'USD') {
+  const format = NUMBER_FORMATS.includes(numberFormat) ? numberFormat : 'number';
+  if (format === 'number' || format === 'compact') {
+    if (typeof value === 'string' && NUMERIC_TEXT.test(value.trim())) {
+      const formatted = formatNumericText(value.trim(), format);
+      if (formatted != null) return formatted;
+    }
+    const numeric = Number(value);
+    if (!Number.isFinite(numeric)) return String(value ?? '');
+    if (format === 'compact') {
+      return new Intl.NumberFormat(undefined, {
+        notation: 'compact', maximumSignificantDigits: 3,
+      }).format(numeric);
+    }
+    const options = Number.isSafeInteger(numeric)
+      ? { maximumFractionDigits: 0 }
+      : { maximumSignificantDigits: 15 };
+    return new Intl.NumberFormat(undefined, options).format(numeric);
   }
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric)) return String(value ?? '');
-  if (numberFormat === 'compact') {
-    return new Intl.NumberFormat(undefined, {
-      notation: 'compact', maximumSignificantDigits: 3,
-    }).format(numeric);
+  if (typeof value === 'string') {
+    const text = value.trim();
+    if (!NUMERIC_TEXT.test(text) || !Number.isFinite(Number(text))) return String(value ?? '');
+    return formatNumber(text, format, normalizeCurrencyCode(currencyCode));
   }
-  const options = Number.isSafeInteger(numeric)
-    ? { maximumFractionDigits: 0 }
-    : { maximumSignificantDigits: 15 };
-  return new Intl.NumberFormat(undefined, options).format(numeric);
+  if (typeof value !== 'number' || !Number.isFinite(value)) return String(value ?? '');
+  return formatNumber(value, format, normalizeCurrencyCode(currencyCode));
 }
 
 export function formatMetricDisplay(value, config = {}) {
-  const numberFormat = config.number_format === 'compact' ? 'compact' : 'number';
-  const formatted = formatMetricNumber(value, numberFormat);
+  const numberFormat = NUMBER_FORMATS.includes(config.number_format)
+    ? config.number_format : 'number';
+  const formatted = formatMetricNumber(value, numberFormat, config.currency_code);
   const unit = typeof config.unit === 'string' ? config.unit.trim() : '';
   if (!unit) return formatted;
-  return unit === '%' ? `${formatted}%` : `${formatted} ${unit}`;
+  if (unit === '%') return numberFormat === 'percent' ? formatted : `${formatted}%`;
+  return `${formatted} ${unit}`;
 }
 
 export function skippedFilterMessage(result) {
@@ -175,6 +188,11 @@ export function renderMetricCard(container, widget, result) {
   const config = widget?.chart_config || {};
   const field = typeof config.y_column === 'string' ? config.y_column.trim() : '';
   const queryName = widget?.query_name || '';
+  const widgetTitle = typeof widget?.title === 'string' ? widget.title.trim() : '';
+  const contextLabel = queryName ? `${field} from ${queryName}` : field;
+  const accessibleLabel = widgetTitle
+    ? (contextLabel ? `${widgetTitle}: ${contextLabel}` : widgetTitle)
+    : (contextLabel || 'Metric');
   const context = metricContext(field, queryName);
   const skippedNotice = skippedFilterMessage(result);
   const filterNotice = skippedNotice
@@ -185,7 +203,7 @@ export function renderMetricCard(container, widget, result) {
   if (resolved.state === 'value') {
     container.replaceChildren(h('div', {
       class: 'metric-card metric-card--value', role: 'group',
-      'aria-label': queryName ? `${field} from ${queryName}` : field,
+      'aria-label': accessibleLabel,
     },
       h('div', { class: 'metric-value' }, resolved.display),
       context,
@@ -197,6 +215,7 @@ export function renderMetricCard(container, widget, result) {
   const role = resolved.state === 'error' ? 'alert' : 'status';
   container.replaceChildren(h('div', {
     class: `metric-card metric-card--${resolved.state}`, role,
+    'aria-label': accessibleLabel,
   },
     h('div', { class: 'metric-message' }, resolved.message),
     context,
