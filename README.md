@@ -312,6 +312,17 @@ Coverage is collected for `js/core/`, `js/framework/`, and `js/ui/`. Feature and
 
 ### Docker Compose
 
+Generate a `.env` with fresh, random secrets (recommended; it refuses to overwrite
+an existing file and writes it with mode 600):
+
+```bash
+sh scripts/init-env.sh --frontend-url https://your-domain.example.com
+```
+
+Back the file up: without `ENCRYPTION_KEY`, stored connection passwords cannot be
+decrypted. Never reuse the example values from `.env.example`. Or set the variables
+yourself:
+
 ```bash
 # Required env vars — set in shell or a .env file at the project root
 export POSTGRES_PASSWORD=<strong-password>
@@ -468,6 +479,15 @@ Dependabot opens weekly batched PRs for npm (backend + frontend) and GitHub Acti
 | `EMAIL_FROM` | No* | From address on report emails |
 
 *Required only if you use scheduled reports or threshold alerts.
+
+---
+
+## Community
+
+- **Contributing:** see [CONTRIBUTING.md](./CONTRIBUTING.md) for setup, checks and pull request rules.
+- **Security:** report vulnerabilities privately as described in [SECURITY.md](./SECURITY.md). Do not open public issues for them.
+- **Conduct:** participation is governed by the [Code of Conduct](./CODE_OF_CONDUCT.md).
+- **Changes:** see the [CHANGELOG](./CHANGELOG.md).
 
 ---
 

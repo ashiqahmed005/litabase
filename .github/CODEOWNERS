@@ -1,0 +1,9 @@
+# Default reviewer for everything. Add more owners as the maintainer group grows.
+*                          @ashiqahmed005
+
+# Security-sensitive areas always need an owner's review.
+/SECURITY.md               @ashiqahmed005
+/backend/src/middleware/   @ashiqahmed005
+/backend/src/db/migrations/ @ashiqahmed005
+/docker/                   @ashiqahmed005
+/.github/workflows/        @ashiqahmed005

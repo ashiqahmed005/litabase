@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/ashiqahmed005/litabase/security/advisories/new
+    about: Report security problems privately. Do not open a public issue.
+  - name: Documentation
+    url: https://github.com/ashiqahmed005/litabase/blob/main/README.md
+    about: Setup, configuration and deployment instructions.
+  - name: API reference
+    url: https://github.com/ashiqahmed005/litabase/blob/main/API.md
+    about: HTTP API contract and the permission model.
