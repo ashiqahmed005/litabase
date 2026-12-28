@@ -30,16 +30,18 @@ const authLimiter = makeLimiter({
 });
 
 // Per-user budget for running queries (falls back to IP before auth resolves).
+// A dashboard runs one query per card, so allow enough bursts for refreshes and
+// dashboard filters; services/execution still bounds concurrent source work.
 const queryRunLimiter = makeLimiter({
   windowMs: 60 * 1000,
-  max: parseInt(process.env.QUERY_RATE_LIMIT_MAX, 10) || 60,
+  max: parseInt(process.env.QUERY_RATE_LIMIT_MAX, 10) || 300,
   keyGenerator: (req) => req.user?.id || ipKeyGenerator(req.ip),
   message: 'Query rate limit exceeded, please slow down.',
 });
 
 const embedRunLimiter = makeLimiter({
   windowMs: 60 * 1000,
-  max: parseInt(process.env.EMBED_QUERY_RATE_LIMIT_MAX, 10) || 60,
+  max: parseInt(process.env.EMBED_QUERY_RATE_LIMIT_MAX, 10) || 300,
   keyGenerator: req => req.embedGrant?.id || ipKeyGenerator(req.ip),
   message: 'Embedded query rate limit exceeded, please slow down.',
 });

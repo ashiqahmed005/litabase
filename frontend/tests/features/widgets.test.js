@@ -23,10 +23,11 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../../js/components/WidgetGrid.js', () => ({
   WidgetGrid: class {
-    constructor(props) { mocks.gridProps = props; }
+    constructor(props) { this.props = props; mocks.gridProps = props; }
     mount(root) {
+      const props = this.props;
+      const widgets = props.widgets$.get() || [];
       queueMicrotask(() => {
-        const widgets = mocks.gridProps.widgets$.get() || [];
         widgets.forEach(widget => {
           for (const part of ['content', 'stat', 'meta']) {
             const id = `widget-${part}-${widget.id}`;
@@ -36,7 +37,7 @@ vi.mock('../../js/components/WidgetGrid.js', () => ({
               root.appendChild(element);
             }
           }
-          mocks.gridProps.onLoadData(widget, new Map());
+          props.onLoadData(widget, new Map());
         });
       });
     }
@@ -562,6 +563,20 @@ describe('WidgetsFeature', () => {
     expect(payload).toEqual({ title: null, chart_type: 'text', chart_config: { content: note } });
     expect(payload).not.toHaveProperty('query_id');
     expect(mocks.runSaved).not.toHaveBeenCalled();
+  });
+
+  it('does not run the previous dashboard widgets when rendering a replacement set', async () => {
+    WidgetsFeature.render([widget]);
+    await vi.waitFor(() => expect(mocks.runSaved).toHaveBeenCalledTimes(1));
+
+    mocks.runSaved.mockClear();
+    WidgetsFeature.render([{
+      ...widget, id: 'widget-2', query_id: 'query-2', title: 'Orders',
+    }]);
+    await vi.waitFor(() => expect(mocks.runSaved).toHaveBeenCalledTimes(1));
+
+    expect(mocks.runSaved).toHaveBeenCalledWith('query-2', 'widget-2', []);
+    expect(mocks.runSaved).not.toHaveBeenCalledWith('query-1', 'widget-1', expect.anything());
   });
 
   it('renders a text card safely without running a query or showing footer metrics', async () => {

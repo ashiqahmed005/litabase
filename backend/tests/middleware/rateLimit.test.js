@@ -1,7 +1,7 @@
 const express = require('express');
 const request = require('supertest');
 const { ipKeyGenerator } = require('express-rate-limit');
-const { makeLimiter, embedAccessLimiter, embedRunLimiter } = require('../../src/middleware/rateLimit');
+const { makeLimiter, queryRunLimiter, embedAccessLimiter, embedRunLimiter } = require('../../src/middleware/rateLimit');
 
 process.env.NODE_ENV = 'development'; // instances from the factory must NOT skip
 
@@ -24,6 +24,31 @@ describe('makeLimiter()', () => {
 
     expect(res.body).toEqual({ error: 'Slow down.' });
     expect(res.headers['ratelimit-limit']).toBeDefined();
+    expect(Number(res.headers['retry-after'])).toBeGreaterThan(0);
+  });
+
+  it('defaults query and embedded runs to 300 per minute for dashboard bursts', async () => {
+    const previousQuery = process.env.QUERY_RATE_LIMIT_MAX;
+    const previousEmbed = process.env.EMBED_QUERY_RATE_LIMIT_MAX;
+    delete process.env.QUERY_RATE_LIMIT_MAX;
+    delete process.env.EMBED_QUERY_RATE_LIMIT_MAX;
+    let defaults;
+    try {
+      jest.isolateModules(() => {
+        defaults = require('../../src/middleware/rateLimit');
+      });
+      const queryApp = buildApp(defaults.queryRunLimiter);
+      const queryRes = await request(queryApp).get('/ping').expect(200);
+      expect(queryRes.headers['ratelimit-limit']).toBe('300');
+      const embedApp = buildApp(defaults.embedRunLimiter);
+      const embedRes = await request(embedApp).get('/ping').expect(200);
+      expect(embedRes.headers['ratelimit-limit']).toBe('300');
+    } finally {
+      if (previousQuery === undefined) delete process.env.QUERY_RATE_LIMIT_MAX;
+      else process.env.QUERY_RATE_LIMIT_MAX = previousQuery;
+      if (previousEmbed === undefined) delete process.env.EMBED_QUERY_RATE_LIMIT_MAX;
+      else process.env.EMBED_QUERY_RATE_LIMIT_MAX = previousEmbed;
+    }
   });
 
   it('keys the bucket per user when keyGenerator uses req.user', async () => {

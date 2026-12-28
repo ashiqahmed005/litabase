@@ -1867,6 +1867,8 @@ export const WidgetsFeature = {
     _announceStatus('');
     _allWidgets = Array.isArray(widgets) ? [...widgets].map(w => ({ ...w, layout: { ...(w.position || {}), size: _widgetSize(w) } })) : [];
     _widgetGrid?.destroy();
+    _widgetGrid = null;
+    _applyWidgetFilter();
     _widgetGrid = new WidgetGrid({
       readOnly: Store.getUser()?.role === 'viewer',
       widgets$,
@@ -1883,7 +1885,6 @@ export const WidgetsFeature = {
       density:    _getDensity(),
     });
     _widgetGrid.mount(document.getElementById('dashboard-widgets'));
-    _applyWidgetFilter();
   },
 
   init() {

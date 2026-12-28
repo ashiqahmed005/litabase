@@ -551,7 +551,7 @@ errors return a generic `500` message; database details and credentials are
 not returned to clients.
 
 Login and registration are limited to 20 requests per 15 minutes by default;
-query runs and table draft inspection/preview to 60 per user per minute;
+query runs and table draft inspection/preview to 300 per user per minute;
 connection metadata operations to 120 per user per minute; alert mutations to
 20 per user per 15 minutes; MCP agent requests to 120 per grant per minute. The
 corresponding settings are `AUTH_RATE_LIMIT_MAX`, `QUERY_RATE_LIMIT_MAX`,
