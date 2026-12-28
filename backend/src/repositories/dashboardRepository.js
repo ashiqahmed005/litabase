@@ -126,9 +126,9 @@ function scope(user, param) {
 async function findAll(user, { projectId, legacy } = {}) {
   const params = [];
   const conditions = [];
+  if (user?.id) params.push(user.id);
   const scoped = user?.id ? scope(user, '$1') : null;
   if (scoped) {
-    params.push(user.id);
     conditions.push(`(${scoped})`);
   } else if (!user?.id) {
     conditions.push('d.project_id IS NULL');

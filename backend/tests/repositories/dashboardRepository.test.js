@@ -40,12 +40,21 @@ describe('findAll()', () => {
 });
 
 describe('findAll() scope filters', () => {
-  it('passes an explicit project filter for an administrator', async () => {
+  it('binds the caller before an explicit project filter for an administrator', async () => {
     db.query.mockResolvedValue({ rows: [dash] });
     await repo.findAll({ id: 'admin-1', role: 'admin' }, { projectId: 'p1' });
     const [sql, params] = db.query.mock.calls[0];
-    expect(sql).toContain('d.project_id = $1');
-    expect(params).toEqual(['p1']);
+    expect(sql).toContain('d.project_id = $2');
+    expect(sql).toContain('project_source_grants');
+    expect(params).toEqual(['admin-1', 'p1']);
+  });
+
+  it('binds the administrator for source names without a project filter', async () => {
+    db.query.mockResolvedValue({ rows: [dash] });
+    await repo.findAll({ id: 'admin-1', role: 'admin' });
+    const [sql, params] = db.query.mock.calls[0];
+    expect(sql).toContain('project_source_grants');
+    expect(params).toEqual(['admin-1']);
   });
 
   it('combines project or legacy filters with editor access', async () => {
