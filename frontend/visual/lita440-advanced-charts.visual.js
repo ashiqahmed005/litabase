@@ -164,7 +164,7 @@ test.beforeEach(async ({ page }) => {
     return route.fulfill({ status: 404, body: 'Not found' });
   });
   await page.goto('/');
-  await expect(page.locator('#logout-btn')).toBeVisible();
+  await expect(page.locator('#account-menu-btn')).toBeVisible();
 });
 
 async function openAdvancedDashboard(page) {

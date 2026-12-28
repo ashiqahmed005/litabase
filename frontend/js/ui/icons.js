@@ -22,6 +22,9 @@ const SHAPES = {
   close: [
     ['path', { d: 'm6 6 12 12M18 6 6 18' }],
   ],
+  chevron: [
+    ['path', { d: 'm6 9 6 6 6-6' }],
+  ],
   more: [
     ['circle', { cx: 5, cy: 12, r: 1.25 }],
     ['circle', { cx: 12, cy: 12, r: 1.25 }],

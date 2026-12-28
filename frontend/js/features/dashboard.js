@@ -386,6 +386,9 @@ export const DashboardFeature = {
         loadError$,
         emptyMessage,
         unavailable,
+        scopeLabel: unavailable ? '' : project ? project.name : 'Existing dashboards',
+        canCreate: ProjectFeature.canCreateDashboard(),
+        onCreate: () => _openNewModal(),
         onRetry: _loadPage,
         onOpen: id => _open(id),
       });

@@ -12,6 +12,7 @@ test('LITA-318 project access fits viewport and reviews sources before publicati
     const url = new URL(request.url());
     if (url.origin !== 'http://litabase.test') return route.abort();
     if (url.pathname === '/') return route.fulfill({ path: 'dist/index.html' });
+    if (url.pathname === '/js/theme-init.js') return route.fulfill({ path: 'dist/js/theme-init.js' });
     if (url.pathname.startsWith('/assets/')) return route.fulfill({ path: 'dist' + url.pathname });
     const responses = {
       'POST /api/auth/login': { token: 'visual-test', user: admin },

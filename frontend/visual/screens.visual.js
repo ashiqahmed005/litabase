@@ -253,17 +253,38 @@ test('accessibility: dashboard cards open with keyboard activation', async ({ pa
   await expect(dashboard).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(page.locator('#dashboard-title')).toHaveText('Revenue');
-  await expect(page.getByText('Revenue by region')).toBeVisible();
+  await expect(page.getByText('Revenue by region', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth))
     .toBeLessThanOrEqual(page.viewportSize().width);
 });
 
 test('accessibility: dashboard card padding activates its button', async ({ page }) => {
   await signIn(page);
-  const card = page.locator('.dashboard-card').first();
+  const card = page.locator('.dashboard-card').filter({ hasText: 'Revenue' }).first();
   const bounds = await card.boundingBox();
   await page.mouse.click(bounds.x + 5, bounds.y + 5);
   await expect(page.locator('#dashboard-title')).toHaveText('Revenue');
+});
+
+test('dashboard home searches and sorts dashboard rows', async ({ page }) => {
+  await signIn(page);
+  const search = page.getByRole('searchbox', { name: 'Search dashboards' });
+  const sort = page.getByRole('combobox', { name: 'Sort dashboards' });
+  const titles = page.locator('.dashboard-card .card-title');
+
+  await expect(titles).toHaveText(['Retention', 'Revenue']);
+  await expect(sort).toHaveValue('recent');
+  await sort.selectOption('name');
+  await expect(sort).toHaveValue('name');
+  await search.fill('monthly sales');
+  await expect(titles).toHaveText(['Revenue']);
+  await expect(page.locator('.dashboard-list-empty')).toBeHidden();
+  await search.fill('no such dashboard');
+  await expect(titles).toHaveCount(0);
+  await expect(page.locator('.dashboard-list-empty')).toHaveText('No dashboards match “no such dashboard”.');
+  await search.press('Escape');
+  await expect(search).toHaveValue('');
+  await expect(titles).toHaveText(['Retention', 'Revenue']);
 });
 
 test('accessibility: admin access dialog is named and returns focus to its opener', async ({ page }) => {
@@ -334,7 +355,7 @@ test('authorized schema browser shows table columns', async ({ page }) => {
   if (page.viewportSize().width < 700) await page.locator('#sidebar-toggle').click();
   await page.getByRole('button', { name: 'Connections' }).click();
   await expect(page.getByText('Warehouse')).toBeVisible();
-  await page.getByRole('button', { name: 'Tables', exact: true }).click();
+  await page.getByRole('button', { name: 'Browse tables', exact: true }).click();
   await expect(page.getByText('sales.orders')).toBeVisible();
   await page.getByRole('button', { name: 'Preview sales.orders' }).click();
   await page.getByRole('tab', { name: 'Columns' }).click();
@@ -391,7 +412,7 @@ test('dashboard detail renders its widget data', async ({ page }) => {
 
   await page.getByRole('button', { name: 'Open dashboard Revenue' }).click();
   await expect(page.locator('#dashboard-title')).toHaveText('Revenue');
-  await expect(page.getByText('Revenue by region')).toBeVisible();
+  await expect(page.getByText('Revenue by region', { exact: true })).toBeVisible();
   await expect(page.getByText('North')).toBeVisible();
   await capture(page, 'dashboard-detail');
 });

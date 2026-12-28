@@ -8,14 +8,14 @@
       <span id="dashboards-project-sep" class="panel-bc-sep hidden">/</span>
       <span id="heading-dashboards" class="panel-bc-current" tabindex="-1">Dashboards</span>
     </div>
-    <div class="panel-actions">
-      <button type="button" class="btn btn-secondary hidden" id="sample-project-btn">Open sample project</button>
-      <button type="button" class="btn btn-secondary hidden" id="setup-btn">Project setup</button>
-      <button type="button" class="btn btn-primary" id="new-dashboard-btn">+ New Dashboard</button>
+    <div class="panel-actions dashboard-list-actions">
+      <button type="button" class="btn btn-ghost btn-sm hidden" id="sample-project-btn">Open sample project</button>
+      <button type="button" class="btn btn-secondary btn-sm hidden" id="setup-btn">Project setup</button>
+      <button type="button" class="btn btn-primary" id="new-dashboard-btn"><span aria-hidden="true">+</span> New dashboard</button>
     </div>
   </div>
-  <div class="panel-body">
-    <div id="dashboards-grid" class="card-grid" role="list"></div>
+  <div class="panel-body dashboard-home-body">
+    <div id="dashboards-grid" class="dashboard-home-host" role="region" aria-label="Dashboards"></div>
   </div>
 </section>
 
@@ -34,8 +34,8 @@
     <div class="panel-actions">
       <button type="button" class="btn btn-secondary btn-sm" id="refresh-dashboard-btn">Refresh</button>
       <button type="button" class="btn btn-secondary btn-sm hidden" id="dashboard-history-btn">History</button>
-      <button type="button" class="btn btn-secondary" id="add-widget-btn">+ Add Widget</button>
-      <button type="button" class="btn btn-danger" id="delete-dashboard-btn">Delete</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="add-widget-btn"><span aria-hidden="true">+</span> Add widget</button>
+      <button type="button" class="btn btn-danger btn-sm" id="delete-dashboard-btn">Delete</button>
     </div>
   </div>
   <div class="panel-body">
