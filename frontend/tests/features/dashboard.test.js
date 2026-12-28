@@ -189,7 +189,7 @@ describe('DashboardFeature project-scoped list', () => {
     ]);
     Router.navigate('dashboards');
     await vi.waitFor(() => expect(document.getElementById('dashboards-grid').textContent)
-      .toContain('Could not load dashboards'));
+      .toContain('Dashboards could not load'));
     const retry = [...document.querySelectorAll('#dashboards-grid button')]
       .find(button => button.textContent === 'Retry');
     retry.click();

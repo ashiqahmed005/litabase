@@ -303,7 +303,7 @@ async function _loadPage() {
 }
 
 function _openNewModal() {
-  Modal.open('New Connection', _newConnectionFormEl());
+  Modal.open('New connection', _newConnectionFormEl());
   document.getElementById('conn-type').addEventListener('change', _toggleFields);
   document.getElementById('conn-tls').addEventListener('change', _toggleFields);
   _toggleFields();

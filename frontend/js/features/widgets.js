@@ -508,7 +508,7 @@ async function _openWidgetDrilldown(widget, point, dashboardFilters = []) {
           Modal.close();
           Events.emit('query:open-sql', { sql: filterSql, connectionId: query.connection_id });
         },
-      }, 'Open in Editor') : null,
+      }, 'Open in editor') : null,
     ),
   );
   Modal.open('Widget Drill-down', wrap);
@@ -1867,6 +1867,8 @@ export const WidgetsFeature = {
     _announceStatus('');
     _allWidgets = Array.isArray(widgets) ? [...widgets].map(w => ({ ...w, layout: { ...(w.position || {}), size: _widgetSize(w) } })) : [];
     _widgetGrid?.destroy();
+    _widgetGrid = null;
+    _applyWidgetFilter();
     _widgetGrid = new WidgetGrid({
       readOnly: Store.getUser()?.role === 'viewer',
       widgets$,
@@ -1883,7 +1885,6 @@ export const WidgetsFeature = {
       density:    _getDensity(),
     });
     _widgetGrid.mount(document.getElementById('dashboard-widgets'));
-    _applyWidgetFilter();
   },
 
   init() {

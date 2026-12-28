@@ -25,7 +25,7 @@ export class ModelList extends Component {
       ));
     }
     if (!items?.length) {
-      if (!loadError) ul.appendChild(emptyStateEl('model', 'No data models yet. Save one from the SQL Editor.'));
+      if (!loadError) ul.appendChild(emptyStateEl('model', 'No data models yet. Save one from the SQL editor.'));
       return ul;
     }
 
@@ -52,7 +52,7 @@ export class ModelList extends Component {
               class: 'btn btn-sm btn-secondary',
               'aria-label': `Open ${model.name} in Editor`,
               onClick: () => this.props.onOpen(model.id),
-            }, 'Open in Editor'),
+            }, 'Open in editor'),
             canManage ? h('button', {
               type: 'button',
               class: 'btn btn-sm btn-danger',

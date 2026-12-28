@@ -40,6 +40,10 @@ export const AuthFeature = {
         || (role !== 'admin' && page === 'admin');
       item.classList.toggle('hidden', hidden);
     });
+    document.querySelectorAll('.nav-group').forEach(group => {
+      const items = [...group.querySelectorAll('.nav-item')];
+      group.classList.toggle('hidden', items.length > 0 && items.every(item => item.classList.contains('hidden')));
+    });
     document.getElementById('add-widget-btn').classList.toggle('hidden', role === 'viewer');
     document.getElementById('delete-dashboard-btn').classList.toggle('hidden', role === 'viewer');
     document.getElementById('new-connection-btn').classList.toggle('hidden', role !== 'admin');
@@ -64,10 +68,29 @@ export const AuthFeature = {
   },
 
   init() {
-    // Reactively keep the username display in sync with Store.user$
-    Store.user$.subscribe(user => {
+    // Reactively keep the account display in sync with Store.user$
+    Store.user$.subscribe(() => {
+      const user = Store.getUser();
+      const name = user?.name ?? '';
       const el = document.getElementById('user-name');
-      if (el) el.textContent = user?.name ?? '';
+      if (el) el.textContent = name;
+      const fullName = document.getElementById('account-full-name');
+      if (fullName) fullName.textContent = name || user?.email || '';
+      const roleEl = document.getElementById('account-role');
+      if (roleEl) roleEl.textContent = user?.role
+        ? user.role.charAt(0).toUpperCase() + user.role.slice(1)
+        : '';
+      const avatar = document.getElementById('user-avatar');
+      if (avatar) {
+        const source = name || user?.email || '';
+        avatar.textContent = source
+          .trim()
+          .split(/\s+/)
+          .slice(0, 2)
+          .map(part => part.charAt(0))
+          .join('')
+          .toUpperCase() || '?';
+      }
     });
 
     document.querySelectorAll('.auth-tab').forEach(tab => {

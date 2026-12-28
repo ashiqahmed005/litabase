@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="description" content="Litabase — a lightweight SQL workbench for exploring and visualising database data." />
-  <meta name="theme-color" content="#f6f7f9" />
+  <meta name="theme-color" content="#f5f7f8" />
   <title>Litabase</title>
   <script src="/js/theme-init.js"></script>
   <link rel="stylesheet" href="css/tokens.css" />
@@ -23,13 +23,10 @@
     <header id="header">
       <div class="header-brand">
         <span class="header-logo" data-icon="logo" aria-hidden="true"></span>
-        <div>
-          <div class="header-app-name">Litabase</div>
-          <div class="header-tagline">SQL workbench &amp; data explorer</div>
-        </div>
+        <div class="header-wordmark">Litabase</div>
       </div>
       <div id="project-context" class="header-project hidden">
-        <label for="project-switcher" class="sr-only">Project</label>
+        <label for="project-switcher" class="header-project-label">Project</label>
         <select id="project-switcher" class="select select-sm header-project-select" aria-label="Active project"></select>
         <button type="button" id="new-project-btn" class="btn btn-secondary btn-sm header-project-new hidden" aria-label="New project"><span aria-hidden="true">+</span><span class="header-project-new-label"> New project</span></button>
       </div>
@@ -37,8 +34,21 @@
         <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch theme" aria-pressed="false">
           <span data-theme-icon aria-hidden="true"></span>
         </button>
-        <span id="user-name" class="user-name"></span>
-        <button type="button" id="logout-btn" class="btn-link">Logout</button>
+        <div class="account-menu">
+          <button type="button" id="account-menu-btn" class="account-trigger" aria-haspopup="menu"
+                  aria-expanded="false" aria-controls="account-menu-popover">
+            <span id="user-avatar" class="user-avatar" aria-hidden="true"></span>
+            <span id="user-name" class="user-name"></span>
+            <span class="account-caret" data-icon="chevron" aria-hidden="true"></span>
+          </button>
+          <div id="account-menu-popover" class="account-popover hidden" role="menu" aria-labelledby="account-menu-btn">
+            <div class="account-popover-header">
+              <span id="account-full-name" class="account-popover-name"></span>
+              <span id="account-role" class="account-popover-role"></span>
+            </div>
+            <button type="button" id="logout-btn" class="account-popover-item" role="menuitem">Sign out</button>
+          </div>
+        </div>
         <button type="button" id="sidebar-toggle" class="sidebar-toggle" aria-label="Toggle navigation"
                 aria-controls="sidebar" aria-expanded="false">
           <span data-icon="menu" aria-hidden="true"></span>

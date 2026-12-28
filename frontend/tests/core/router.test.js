@@ -110,6 +110,17 @@ describe('Router.navigate()', () => {
     expect(document.querySelector('.nav-item[data-page="connections"]').getAttribute('aria-current')).toBe('page');
     expect(document.getElementById('page-table-dashboard').classList.contains('hidden')).toBe(false);
   });
+
+  it('keeps the parent nav item active for secondary tool pages', () => {
+    buildDOM(['editor', 'builder', 'queries', 'models', 'schedules', 'alerts']);
+    for (const [page, parent] of [['builder', 'editor'], ['models', 'queries'], ['alerts', 'schedules']]) {
+      Router.navigate(page);
+      const nav = document.querySelector(`.nav-item[data-page="${parent}"]`);
+      expect(nav.classList.contains('active')).toBe(true);
+      expect(nav.getAttribute('aria-current')).toBe('page');
+      expect(document.querySelector('.nav-item.active')).toBe(nav);
+    }
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -1,21 +1,37 @@
+@font-face {
+  font-family: 'Instrument Sans';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('/fonts/instrument-sans-latin.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('/fonts/jetbrains-mono-latin.woff2') format('woff2');
+}
+
 @layer tokens, base, layout, components, utilities;
 
 @layer tokens {
   :root {
     color-scheme: light;
 
-    /* Neutral ramp: surface, raised, border, text, muted. */
+    /* Paper, Ink and Rule: cool neutral ramp for a light-first workspace. */
     --gray-0: #ffffff;
-    --gray-50: #f6f7f9;
-    --gray-100: #eef1f5;
-    --gray-150: #e6ebf2;
-    --gray-200: #cfd6e2;
-    --gray-300: #b6c0d0;
-    --gray-400: #8492a8;
-    --gray-500: #5d6b80;
-    --gray-600: #3e4c61;
-    --gray-800: #232c3a;
-    --gray-900: #151b26;
+    --gray-50: #f5f7f8;
+    --gray-100: #edf0f2;
+    --gray-150: #e3e8eb;
+    --gray-200: #d5dbe1;
+    --gray-300: #b8c2c9;
+    --gray-400: #87949e;
+    --gray-500: #5d6a74;
+    --gray-600: #3d4a54;
+    --gray-800: #26323b;
+    --gray-900: #1b2430;
 
     --bg: var(--gray-50);
     --bg-subtle: var(--gray-100);
@@ -30,21 +46,25 @@
     --text-muted: var(--gray-500);
     --text-placeholder: var(--gray-500);
 
-    --accent: #1f5fd6;
-    --accent-hover: #174db5;
+    --accent: #1c7c70;
+    --accent-hover: #17685e;
     --accent-contrast: #ffffff;
-    --accent-soft: rgba(31, 95, 214, 0.10);
-    --accent-text: #1b56c4;
+    --accent-soft: rgba(28, 124, 112, 0.10);
+    --accent-text: #17685e;
 
-    --success: #157347;
-    --success-soft: rgba(21, 115, 71, 0.10);
-    --warning: #8a5a00;
-    --warning-soft: rgba(138, 90, 0, 0.10);
+    --marker: #f2c230;
+    --marker-text: #1b2430;
+    --marker-soft: rgba(242, 194, 48, 0.22);
+
+    --success: #1a6b4a;
+    --success-soft: rgba(26, 107, 74, 0.10);
+    --warning: #6d4d00;
+    --warning-soft: rgba(242, 194, 48, 0.18);
     --danger: #b42318;
     --danger-soft: rgba(180, 35, 24, 0.08);
-    --overlay: rgba(15, 23, 38, 0.45);
+    --overlay: rgba(27, 36, 48, 0.45);
 
-    --focus-ring: #1f5fd6;
+    --focus-ring: #1c7c70;
     --focus-ring-width: 2px;
     --focus-ring-offset: 2px;
 
@@ -65,26 +85,25 @@
     --chart-diverging-negative: #b2182b;
     --chart-diverging-neutral: #f2f4f7;
     --chart-diverging-positive: #2166ac;
-    --chart-text: #151b26;
-    --chart-subtext: #5d6b80;
-    --chart-grid: rgba(21, 27, 38, 0.10);
+    --chart-text: #1b2430;
+    --chart-subtext: #5d6a74;
+    --chart-grid: rgba(27, 36, 48, 0.10);
     --chart-surface: #ffffff;
-    --chart-tooltip-bg: #151b26;
+    --chart-tooltip-bg: #1b2430;
     --chart-tooltip-title: #ffffff;
-    --chart-tooltip-text: #dbe3ef;
-    --chart-tooltip-border: #3e4c61;
+    --chart-tooltip-text: #d5dbe1;
+    --chart-tooltip-border: #3d4a54;
     --chart-line-fill: rgba(0, 114, 178, 0.16);
 
-    /* Type: 12, 14, 16, 20, 24, 32 px. */
+    /* Type: 12, 14, 16, 20, 28 px. Instrument Sans carries the UI; JetBrains Mono is for SQL. */
     --font-size-xs: 12px;
     --font-size-sm: 14px;
     --font-size-md: 16px;
     --font-size-lg: 20px;
-    --font-size-xl: 24px;
-    --font-size-2xl: 32px;
+    --font-size-xl: 28px;
     --font-numeric: tabular-nums;
-    --font: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
+    --font: 'Instrument Sans', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
 
     /* Spacing on a 4 px grid. */
     --space-1: 4px;
@@ -96,14 +115,14 @@
     --space-7: 28px;
     --space-8: 32px;
 
-    --radius-sm: 6px;
-    --radius: 8px;
-    --radius-lg: 8px;
+    --radius-sm: 4px;
+    --radius: 6px;
+    --radius-lg: 6px;
     --border-width: 1px;
 
     --elevation-0: none;
-    --elevation-card: 0 1px 2px rgba(21, 27, 38, 0.08), 0 1px 3px rgba(21, 27, 38, 0.06);
-    --elevation-popover: 0 8px 24px rgba(21, 27, 38, 0.14);
+    --elevation-card: 0 1px 0 rgba(27, 36, 48, 0.04);
+    --elevation-popover: 0 10px 24px rgba(27, 36, 48, 0.12);
     --shadow: var(--elevation-popover);
     --shadow-soft: var(--elevation-card);
 
@@ -113,41 +132,45 @@
     --ease-out: cubic-bezier(0.2, 0, 0, 1);
 
     --touch-target: 40px;
-    --sidebar-width: 232px;
-    --header-h: 60px;
+    --sidebar-width: 220px;
+    --header-h: 48px;
   }
 
   :root[data-theme="dark"] {
     color-scheme: dark;
 
-    --bg: #0b0f17;
-    --bg-subtle: #101623;
-    --surface: #151b28;
-    --surface-2: #1b2333;
-    --surface-3: #232d40;
-    --border: #2b364b;
-    --border-subtle: #1f293b;
-    --border-strong: #3a4a66;
-    --text: #edf2f7;
-    --text-secondary: #b8c4d9;
-    --text-muted: #95a4bb;
-    --text-placeholder: #8796ad;
+    --bg: #12181c;
+    --bg-subtle: #171f24;
+    --surface: #1b2329;
+    --surface-2: #222c33;
+    --surface-3: #2a353d;
+    --border: #35424b;
+    --border-subtle: #29343c;
+    --border-strong: #4a5a66;
+    --text: #eef2f4;
+    --text-secondary: #c2cbd1;
+    --text-muted: #98a5ae;
+    --text-placeholder: #8c9aa4;
 
-    --accent: #7aa2ff;
-    --accent-hover: #94b4ff;
-    --accent-contrast: #07101f;
-    --accent-soft: rgba(122, 162, 255, 0.14);
-    --accent-text: #9bb8ff;
+    --accent: #3fa99a;
+    --accent-hover: #55bbad;
+    --accent-contrast: #06120f;
+    --accent-soft: rgba(63, 169, 154, 0.14);
+    --accent-text: #7acfc2;
 
-    --success: #4ade80;
-    --success-soft: rgba(74, 222, 128, 0.12);
-    --warning: #fbbf24;
-    --warning-soft: rgba(251, 191, 36, 0.12);
+    --marker: #f2c230;
+    --marker-text: #1b2430;
+    --marker-soft: rgba(242, 194, 48, 0.18);
+
+    --success: #58c99b;
+    --success-soft: rgba(88, 201, 155, 0.12);
+    --warning: #f2c230;
+    --warning-soft: rgba(242, 194, 48, 0.14);
     --danger: #f87171;
     --danger-soft: rgba(248, 113, 113, 0.12);
-    --overlay: rgba(2, 6, 14, 0.65);
+    --overlay: rgba(4, 8, 10, 0.65);
 
-    --focus-ring: #9bb8ff;
+    --focus-ring: #7acfc2;
 
     --chart-1: #56b4e9;
     --chart-2: #f08a3c;
@@ -163,19 +186,19 @@
     --chart-sequential-4: #6ba7de;
     --chart-sequential-5: #b7d8f3;
     --chart-diverging-negative: #f08a8a;
-    --chart-diverging-neutral: #2b364b;
+    --chart-diverging-neutral: #35424b;
     --chart-diverging-positive: #7aa2ff;
-    --chart-text: #edf2f7;
-    --chart-subtext: #95a4bb;
-    --chart-grid: rgba(184, 196, 217, 0.14);
-    --chart-surface: #151b28;
-    --chart-tooltip-bg: #232d40;
-    --chart-tooltip-title: #edf2f7;
-    --chart-tooltip-text: #b8c4d9;
-    --chart-tooltip-border: #3a4a66;
+    --chart-text: #eef2f4;
+    --chart-subtext: #98a5ae;
+    --chart-grid: rgba(194, 203, 209, 0.14);
+    --chart-surface: #1b2329;
+    --chart-tooltip-bg: #2a353d;
+    --chart-tooltip-title: #eef2f4;
+    --chart-tooltip-text: #c2cbd1;
+    --chart-tooltip-border: #4a5a66;
     --chart-line-fill: rgba(86, 180, 233, 0.18);
 
-    --elevation-card: 0 1px 2px rgba(0, 0, 0, 0.24);
-    --elevation-popover: 0 8px 24px rgba(0, 0, 0, 0.36);
+    --elevation-card: 0 1px 0 rgba(0, 0, 0, 0.24);
+    --elevation-popover: 0 10px 24px rgba(0, 0, 0, 0.4);
   }
 }

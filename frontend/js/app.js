@@ -54,7 +54,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.querySelectorAll('.nav-item[data-page]').forEach(item => {
     item.addEventListener('click', (e) => { e.preventDefault(); ProjectFeature.navigateTo(item.dataset.page); });
   });
-  document.querySelectorAll('.back-btn[data-page]').forEach(btn => {
+  document.querySelectorAll('.back-btn[data-page], .page-nav-btn[data-page]').forEach(btn => {
     btn.addEventListener('click', (e) => { e.preventDefault(); ProjectFeature.navigateTo(btn.dataset.page); });
   });
 
@@ -214,6 +214,34 @@ document.addEventListener('DOMContentLoaded', () => {
     item.addEventListener('click', () => {
       if (_mobileMq.matches) _closeMobileSidebar();
     });
+  });
+
+  // Account menu — houses identity and sign-out without crowding the header.
+  const _accountBtn = document.getElementById('account-menu-btn');
+  const _accountMenu = document.getElementById('account-menu-popover');
+  const _accountWrap = _accountBtn?.closest('.account-menu');
+
+  function _setAccountMenu(open, { restoreFocus = false } = {}) {
+    if (!_accountBtn || !_accountMenu) return;
+    _accountMenu.classList.toggle('hidden', !open);
+    _accountBtn.setAttribute('aria-expanded', String(open));
+    if (!open && restoreFocus) _accountBtn.focus();
+    if (open) _accountMenu.querySelector('[role="menuitem"]')?.focus();
+  }
+
+  _accountBtn?.addEventListener('click', () => {
+    _setAccountMenu(_accountMenu?.classList.contains('hidden'));
+  });
+
+  document.addEventListener('click', event => {
+    if (!_accountMenu || _accountMenu.classList.contains('hidden')) return;
+    if (!_accountWrap?.contains(event.target)) _setAccountMenu(false);
+  });
+
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || _accountMenu?.classList.contains('hidden')) return;
+    event.preventDefault();
+    _setAccountMenu(false, { restoreFocus: true });
   });
 
   // Kick off auth check — this is the single entry point for the app.

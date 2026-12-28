@@ -26,7 +26,7 @@ export class QueryList extends Component {
             h('div', { class: 'list-item-sub' }, `${q.connection_name || ''} · ${Utils.formatDate(q.updated_at)}`),
           ),
           h('div', { class: 'list-item-actions' },
-            h('button', { type: 'button', class: 'btn btn-sm btn-secondary', onClick: () => this.props.onOpen(q.id) },   'Open in Editor'),
+            h('button', { type: 'button', class: 'btn btn-sm btn-secondary', onClick: () => this.props.onOpen(q.id) },   'Open in editor'),
             h('button', { type: 'button', class: 'btn btn-sm btn-danger',    onClick: () => this.props.onDelete(q.id) }, 'Delete'),
           ),
         ),

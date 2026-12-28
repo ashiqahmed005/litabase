@@ -39,8 +39,8 @@ function _newDashboardFormEl(destination) {
     h('p', { class: 'form-hint new-dashboard-privacy' },
       'This dashboard starts as a private draft. Share or publish it when you are ready for others to view it.'),
     h('div', { class: 'form-group' },
-      h('label', { for: 'new-dash-name' }, 'Dashboard Name'),
-      h('input', { class: 'form-input', id: 'new-dash-name', placeholder: 'e.g. Sales Overview' }),
+      h('label', { for: 'new-dash-name' }, 'Dashboard name'),
+      h('input', { class: 'form-input', id: 'new-dash-name', placeholder: 'Sales overview' }),
     ),
     h('div', { class: 'form-group' },
       h('label', { for: 'new-dash-desc' }, 'Description'),
@@ -48,7 +48,7 @@ function _newDashboardFormEl(destination) {
     ),
     h('div', { class: 'modal-footer' },
       h('button', { type: 'button', class: 'btn btn-secondary', 'data-dismiss': 'modal' }, 'Cancel'),
-      h('button', { type: 'button', class: 'btn btn-primary', id: 'create-dash-btn' }, 'Create'),
+      h('button', { type: 'button', class: 'btn btn-primary', id: 'create-dash-btn' }, 'New dashboard'),
     ),
   );
 }
@@ -183,7 +183,7 @@ async function _loadPage() {
   } catch {
     if (request !== _listRequest) return;
     items$.set([]);
-    loadError$.set('Could not load dashboards. Try again.');
+    loadError$.set('Dashboards could not load. Check your connection, then retry.');
   }
 }
 
@@ -301,7 +301,7 @@ function _openNewModal(options = {}) {
     : null;
   if (fixedProjectId && !project) return Toast.error('Project unavailable');
   const destination = project ? `Project: ${project.name}` : 'Existing dashboards';
-  Modal.open('New Dashboard', _newDashboardFormEl(destination));
+  Modal.open('New dashboard', _newDashboardFormEl(destination));
   document.getElementById('create-dash-btn').addEventListener('click', async () => {
     const name = document.getElementById('new-dash-name').value.trim();
     if (!name) return Toast.error('Enter a name');
@@ -312,7 +312,7 @@ function _openNewModal(options = {}) {
         ...(fixedProjectId ? { project_id: fixedProjectId } : {}),
       });
       Modal.close();
-      Toast.success('Dashboard created!');
+      Toast.success('Dashboard created');
       if (options.onCreated) options.onCreated(dash);
       else _open(dash.id);
     } catch (err) { Toast.error(err.message); }
@@ -376,16 +376,24 @@ export const DashboardFeature = {
       _grid?.destroy();
       const project = Store.getActiveProject();
       const unavailable = Store.isProjectUnavailable();
+      const isAdmin = Store.getUser()?.role === 'admin';
       const emptyMessage = unavailable
         ? 'This project is unavailable. Choose another project or existing dashboards.'
         : project
           ? `No dashboards in ${project.name} yet.`
-          : 'No dashboards yet. Create your first!';
+          : 'No dashboards yet.';
       _grid = new DashboardGrid({
         items$,
         loadError$,
         emptyMessage,
         unavailable,
+        scopeLabel: unavailable ? '' : project ? project.name : 'Existing dashboards',
+        canCreate: ProjectFeature.canCreateDashboard(),
+        onCreate: () => _openNewModal(),
+        canConnect: isAdmin,
+        onConnect: () => Events.emit('setup:open-connect'),
+        canTrySample: isAdmin,
+        onTrySample: () => document.getElementById('sample-project-btn')?.click(),
         onRetry: _loadPage,
         onOpen: id => _open(id),
       });

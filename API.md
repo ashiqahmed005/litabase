@@ -373,6 +373,14 @@ alongside affected cards because the card result is not narrowed by them.
 | PUT | `/api/alerts/:id` | Admin/Editor | Update an alert you own (admins can manage all) |
 | DELETE | `/api/alerts/:id` | Admin/Editor | Delete an alert you own (admins can manage all) |
 
+`GET /api/dashboards` returns each dashboard with `widget_count`,
+`created_by_name`, `published`, `publication_stale`, `shared`, and
+`source_names`. `source_names` includes only source connections the caller can
+read for that dashboard's widget revisions; callers without source access
+receive an empty array and the UI labels the source as restricted. Publication
+flags reflect project publication state and whether a stored publication
+snapshot differs from the current dashboard.
+
 Widget definitions accept `table`, `bar`, `line`, `pie`, `scatter`, `metric`,
 `text`, `area`, `area_stacked`, `area_percent_stacked`, `bar_grouped`,
 `bar_stacked`, `bar_horizontal`, `combo`, `histogram`, `waterfall`, `bubble`,
@@ -543,7 +551,7 @@ errors return a generic `500` message; database details and credentials are
 not returned to clients.
 
 Login and registration are limited to 20 requests per 15 minutes by default;
-query runs and table draft inspection/preview to 60 per user per minute;
+query runs and table draft inspection/preview to 300 per user per minute;
 connection metadata operations to 120 per user per minute; alert mutations to
 20 per user per 15 minutes; MCP agent requests to 120 per grant per minute. The
 corresponding settings are `AUTH_RATE_LIMIT_MAX`, `QUERY_RATE_LIMIT_MAX`,
