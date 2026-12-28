@@ -1,9 +1,9 @@
 // ===== DashboardGrid component =====
-// props: { items$, loadError$, onOpen, onRetry, emptyMessage, unavailable, scopeLabel, canCreate, onCreate }
+// props: { items$, loadError$, onOpen, onRetry, emptyMessage, unavailable, scopeLabel,
+//   canCreate, onCreate, canConnect, onConnect, canTrySample, onTrySample }
 //   items$ — signal<null | Dashboard[]>
 import { Component } from '../framework/component.js';
 import { loadingEl } from '../ui/states.js';
-import { icon } from '../ui/icons.js';
 import { Utils } from '../core/utils.js';
 import { h } from '../core/dom.js';
 
@@ -19,21 +19,27 @@ function _errorEl(message, onRetry) {
   return wrap;
 }
 
-function _emptyEl(message, { unavailable, canCreate, onCreate }) {
-  const wrap = h('div', { class: 'empty-state dashboard-empty', role: 'status', 'aria-live': 'polite' },
-    h('div', { class: 'empty-icon', 'aria-hidden': 'true' }, icon('dashboard', { size: 32 })),
-    h('p', { class: 'empty-state-title' }, message),
-    h('p', { class: 'empty-state-copy' },
-      unavailable
-        ? 'Choose another project or switch to existing dashboards in the project selector.'
-        : 'Connect a table or run a query, save it as a dashboard, and it will appear here with the rest of your work.'),
-  );
-  if (canCreate && !unavailable && onCreate) {
-    const button = h('button', { type: 'button', class: 'btn btn-primary' },
-      h('span', { 'aria-hidden': 'true' }, '+'), ' Create dashboard');
-    button.addEventListener('click', onCreate);
-    wrap.appendChild(button);
+function _emptyEl(message, { unavailable, canCreate, onCreate, canConnect, onConnect, canTrySample, onTrySample }) {
+  let copy = 'Nothing to show yet. Ask a project admin for access.';
+  if (unavailable) copy = 'Choose another project or switch to existing dashboards in the project selector.';
+  else if (canConnect) copy = 'Add a data source to start.';
+  else if (canCreate) copy = 'Create a dashboard to start.';
+
+  const actions = [];
+  if (canConnect && onConnect) {
+    actions.push(h('button', { type: 'button', class: 'btn btn-primary', onClick: onConnect }, 'Add data source'));
+  } else if (canCreate && !unavailable && onCreate) {
+    actions.push(h('button', { type: 'button', class: 'btn btn-primary', onClick: onCreate }, 'New dashboard'));
   }
+  if (canTrySample && onTrySample && !unavailable) {
+    actions.push(h('button', { type: 'button', class: 'link-btn', onClick: onTrySample }, 'Try the sample project'));
+  }
+
+  const wrap = h('div', { class: 'empty-state dashboard-empty', role: 'status', 'aria-live': 'polite' },
+    h('p', { class: 'empty-state-title' }, message),
+    h('p', { class: 'empty-state-copy' }, copy),
+  );
+  if (actions.length) wrap.appendChild(h('div', { class: 'empty-actions' }, ...actions));
   return wrap;
 }
 
@@ -47,6 +53,23 @@ function _sortItems(items, sort) {
     const right = b.updated_at ? new Date(b.updated_at).getTime() : 0;
     return right - left;
   });
+}
+
+function _status(d) {
+  if (d.published && d.publication_stale) return { label: 'Published · changed', tone: 'changed' };
+  if (d.published) return { label: 'Published', tone: 'published' };
+  if (d.shared) return { label: 'Shared', tone: 'shared' };
+  return { label: 'Draft', tone: 'draft' };
+}
+
+function _source(d) {
+  if (Array.isArray(d.source_names) && d.source_names.length) return d.source_names.join(', ');
+  return d.widget_count > 0 ? 'Restricted' : 'None';
+}
+
+function _updated(iso) {
+  if (!iso) return '—';
+  return Utils.fromNow(iso);
 }
 
 export class DashboardGrid extends Component {
@@ -74,28 +97,35 @@ export class DashboardGrid extends Component {
 
   _row(d) {
     const widgetLabel = `${d.widget_count} widget${d.widget_count !== 1 ? 's' : ''}`;
+    const status = _status(d);
+    const source = _source(d);
+    const owner = d.created_by_name || '—';
+    const updated = _updated(d.updated_at);
     const descriptionId = `dashboard-${d.id}-description`;
     const metadataId = `dashboard-${d.id}-metadata`;
-    return h('div', { class: 'dashboard-card', role: 'listitem' },
-      h('button', { type: 'button', class: 'dashboard-card-button',
+    const metaSummary = [
+      widgetLabel,
+      status.label,
+      source === 'None' ? 'No source' : source,
+      updated === '—' ? '' : `Updated ${Utils.formatDate(d.updated_at)}`,
+      owner === '—' ? '' : `Owner ${owner}`,
+    ].filter(Boolean).join('. ');
+    return h('div', { class: 'dashboard-row', role: 'listitem' },
+      h('button', { type: 'button', class: 'dashboard-row-button',
         'data-dashboard-id': d.id,
         'aria-label': `Open dashboard ${d.name}`,
         'aria-describedby': `${descriptionId} ${metadataId}`,
         onClick: () => this.props.onOpen(d.id) },
-        h('span', { class: 'dashboard-card-icon', 'aria-hidden': 'true' }, icon('dashboard', { size: 18 })),
-        h('span', { class: 'dashboard-card-main' },
+        h('span', { class: 'dashboard-row-name' },
           h('span', { class: 'card-title' }, d.name),
           h('span', { class: 'card-meta', id: descriptionId }, d.description || 'No description'),
         ),
-        h('span', { class: 'dashboard-card-meta', id: metadataId },
-          h('span', { class: 'badge badge-neutral card-widget-count' }, widgetLabel),
-          d.updated_at
-            ? h('span', { class: 'card-date' }, `Updated ${Utils.formatDate(d.updated_at)}`)
-            : null,
-        ),
-        h('span', { class: 'dashboard-card-chevron', 'aria-hidden': 'true' },
-          icon('chevron', { size: 16 }),
-        ),
+        h('span', { class: `dashboard-row-status dashboard-status--${status.tone}` }, status.label),
+        h('span', { class: 'dashboard-row-source' }, source),
+        h('span', { class: 'dashboard-row-updated', title: d.updated_at ? Utils.formatDate(d.updated_at) : '' },
+          updated),
+        h('span', { class: 'dashboard-row-owner' }, owner),
+        h('span', { class: 'sr-only', id: metadataId }, metaSummary),
       ),
     );
   }
@@ -109,7 +139,7 @@ export class DashboardGrid extends Component {
     if (!items.length) {
       return h('div', { class: 'dashboard-home' },
         this._header(0),
-        _emptyEl(this.props.emptyMessage || 'No dashboards yet. Create your first!', this.props),
+        _emptyEl(this.props.emptyMessage || 'No dashboards yet.', this.props),
       );
     }
 
@@ -121,7 +151,8 @@ export class DashboardGrid extends Component {
       const query = this._query.trim().toLowerCase();
       const visible = _sortItems(items, this._sort).filter(d => {
         if (!query) return true;
-        return `${d.name || ''} ${d.description || ''}`.toLowerCase().includes(query);
+        return `${d.name || ''} ${d.description || ''} ${d.created_by_name || ''} ${_source(d)} ${_status(d).label}`
+          .toLowerCase().includes(query);
       });
       list.replaceChildren(...visible.map(d => this._row(d)));
       list.classList.toggle('hidden', visible.length === 0);
@@ -178,7 +209,15 @@ export class DashboardGrid extends Component {
       ),
     );
 
+    const columns = h('div', { class: 'dashboard-list-head', 'aria-hidden': 'true' },
+      h('span', {}, 'Name'),
+      h('span', {}, 'Status'),
+      h('span', {}, 'Source'),
+      h('span', {}, 'Updated'),
+      h('span', {}, 'Owner'),
+    );
+
     paint();
-    return h('div', { class: 'dashboard-home' }, header, list, noMatches);
+    return h('div', { class: 'dashboard-home' }, header, columns, list, noMatches);
   }
 }

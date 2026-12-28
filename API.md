@@ -373,6 +373,14 @@ alongside affected cards because the card result is not narrowed by them.
 | PUT | `/api/alerts/:id` | Admin/Editor | Update an alert you own (admins can manage all) |
 | DELETE | `/api/alerts/:id` | Admin/Editor | Delete an alert you own (admins can manage all) |
 
+`GET /api/dashboards` returns each dashboard with `widget_count`,
+`created_by_name`, `published`, `publication_stale`, `shared`, and
+`source_names`. `source_names` includes only source connections the caller can
+read for that dashboard's widget revisions; callers without source access
+receive an empty array and the UI labels the source as restricted. Publication
+flags reflect project publication state and whether a stored publication
+snapshot differs from the current dashboard.
+
 Widget definitions accept `table`, `bar`, `line`, `pie`, `scatter`, `metric`,
 `text`, `area`, `area_stacked`, `area_percent_stacked`, `bar_grouped`,
 `bar_stacked`, `bar_horizontal`, `combo`, `histogram`, `waterfall`, `bubble`,

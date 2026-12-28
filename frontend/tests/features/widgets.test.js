@@ -202,7 +202,7 @@ describe('WidgetsFeature', () => {
     expect(content.textContent).toContain('region = 001');
     expect(content.querySelector('details.drilldown-sql summary').textContent).toBe('Inspect filtered SQL');
     expect(content.querySelector('details.drilldown-sql pre').textContent).toContain('LIMIT 200;');
-    [...content.querySelectorAll('button')].find(button => button.textContent.trim() === 'Open in Editor').click();
+    [...content.querySelectorAll('button')].find(button => button.textContent.trim() === 'Open in editor').click();
     await new Promise(resolve => requestAnimationFrame(resolve));
 
     await vi.waitFor(() => expect(emitSpy).toHaveBeenCalledWith('query:open-sql', expect.objectContaining({
@@ -220,7 +220,7 @@ describe('WidgetsFeature', () => {
     });
 
     const [, content] = Modal.open.mock.calls.at(-1);
-    [...content.querySelectorAll('button')].find(button => button.textContent.trim() === 'Open in Editor').click();
+    [...content.querySelectorAll('button')].find(button => button.textContent.trim() === 'Open in editor').click();
     await vi.waitFor(() => expect(emitSpy).toHaveBeenCalledWith('query:open-sql', expect.objectContaining({
       connectionId: 'connection-mysql',
       sql: expect.stringContaining("WHERE `region` = CONVERT(X'785c27204f5220313d31202d2d' USING utf8mb4)"),
@@ -234,7 +234,7 @@ describe('WidgetsFeature', () => {
     mocks.renderWidgetChart.mock.calls.at(-1).at(-1).onClick({ label: 1, value: 10, xCol: 'bucket', yCol: 'revenue' });
 
     const [, content] = Modal.open.mock.calls.at(-1);
-    [...content.querySelectorAll('button')].find(button => button.textContent.trim() === 'Open in Editor').click();
+    [...content.querySelectorAll('button')].find(button => button.textContent.trim() === 'Open in editor').click();
     await vi.waitFor(() => expect(emitSpy).toHaveBeenCalledWith('query:open-sql', expect.objectContaining({
       sql: expect.stringContaining('WHERE `bucket` = 1'),
     })));

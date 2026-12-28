@@ -33,7 +33,7 @@ export const Theme = {
     const next = theme === 'dark' ? 'dark' : 'light';
     document.documentElement.dataset.theme = next;
     document.querySelector('meta[name="theme-color"]')
-      ?.setAttribute('content', next === 'dark' ? '#0b0f17' : '#f6f7f9');
+      ?.setAttribute('content', next === 'dark' ? '#12181c' : '#f5f7f8');
     if (persist) {
       try { localStorage.setItem(STORAGE_KEY, next); } catch { /* storage unavailable */ }
     }

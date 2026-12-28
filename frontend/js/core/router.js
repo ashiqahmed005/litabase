@@ -58,7 +58,10 @@ function _activate(route) {
 
   const navPage = route.page === 'dashboard-view' ? 'dashboards'
     : route.page === 'tables' || route.page === 'table-dashboard' ? 'connections'
-      : route.page;
+      : route.page === 'builder' ? 'editor'
+        : route.page === 'models' ? 'queries'
+          : route.page === 'alerts' ? 'schedules'
+            : route.page;
   const nav = document.querySelector(`.nav-item[data-page="${navPage}"]`);
   if (nav) {
     nav.classList.add('active');

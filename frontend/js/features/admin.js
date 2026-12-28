@@ -606,7 +606,7 @@ async function load() {
     selected = 'System diagnostics';
     const runButton = render();
     document.getElementById('admin-content').prepend(
-      h('p', {role:'status'}, 'Administration data is unavailable. Run system diagnostics to check service status.'));
+      h('p', {role:'status'}, 'Settings data is unavailable. Run system diagnostics to check service status.'));
     runButton.click();
   }
 }

@@ -5,7 +5,7 @@ describe('Theme', () => {
   beforeEach(() => {
     localStorage.clear();
     document.documentElement.removeAttribute('data-theme');
-    document.head.innerHTML = '<meta name="theme-color" content="#f6f7f9">';
+    document.head.innerHTML = '<meta name="theme-color" content="#f5f7f8">';
     document.body.innerHTML = `
       <button type="button" data-theme-toggle aria-label="Switch theme" aria-pressed="false">
         <span data-theme-icon aria-hidden="true"></span>
@@ -19,7 +19,7 @@ describe('Theme', () => {
     expect(button.getAttribute('aria-pressed')).toBe('true');
     expect(button.getAttribute('aria-label')).toBe('Switch to light theme');
     expect(button.querySelector('[data-theme-icon] svg')?.getAttribute('data-icon')).toBe('sun');
-    expect(document.querySelector('meta[name="theme-color"]').getAttribute('content')).toBe('#0b0f17');
+    expect(document.querySelector('meta[name="theme-color"]').getAttribute('content')).toBe('#12181c');
   });
 
   it('toggles, persists the choice and announces the change', () => {

@@ -10,7 +10,7 @@ function runThemeInit({ saved = null, systemDark = false, storage = window.local
   if (saved) storage.setItem('litabase:theme', saved);
   else storage.clear();
   document.documentElement.removeAttribute('data-theme');
-  document.head.innerHTML = '<meta name="theme-color" content="#f6f7f9">';
+  document.head.innerHTML = '<meta name="theme-color" content="#f5f7f8">';
   try {
     new Function('window', 'document', 'localStorage', themeInit)(window, document, storage);
   } finally {
@@ -27,7 +27,7 @@ describe('theme-init', () => {
   it('applies a persisted dark theme before paint', () => {
     runThemeInit({ saved: 'dark' });
     expect(document.documentElement.dataset.theme).toBe('dark');
-    expect(document.querySelector('meta[name="theme-color"]').getAttribute('content')).toBe('#0b0f17');
+    expect(document.querySelector('meta[name="theme-color"]').getAttribute('content')).toBe('#12181c');
   });
 
   it('falls back to the system preference', () => {

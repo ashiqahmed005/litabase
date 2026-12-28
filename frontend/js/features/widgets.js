@@ -508,7 +508,7 @@ async function _openWidgetDrilldown(widget, point, dashboardFilters = []) {
           Modal.close();
           Events.emit('query:open-sql', { sql: filterSql, connectionId: query.connection_id });
         },
-      }, 'Open in Editor') : null,
+      }, 'Open in editor') : null,
     ),
   );
   Modal.open('Widget Drill-down', wrap);

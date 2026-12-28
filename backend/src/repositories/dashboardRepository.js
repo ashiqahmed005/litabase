@@ -152,9 +152,33 @@ async function findAll(user, { projectId, legacy } = {}) {
   let canAuthorSql = 'FALSE AS can_author';
   if (user?.id && user.role === 'admin') canAuthorSql = 'TRUE AS can_author';
   else if (user?.id && user.role === 'editor') canAuthorSql = `(${authoringScope(user, '$1')}) AS can_author`;
+  const sourceNamesSql = user?.id
+    ? `COALESCE((
+         SELECT jsonb_agg(name ORDER BY name)
+         FROM (
+           SELECT DISTINCT c.name
+           FROM widgets w
+           JOIN query_revisions r ON r.id = w.revision_id AND r.query_id = w.query_id
+           JOIN connections c ON c.id = r.connection_id
+           WHERE w.dashboard_id = d.id AND (${canReadSql('d', 'r', '$1')})
+         ) readable_sources
+       ), '[]'::jsonb) AS source_names`
+    : `'[]'::jsonb AS source_names`;
   const { rows } = await db.query(
     `SELECT d.*, ${visibleProject}, ${canAuthorSql}, u.name AS created_by_name,
-       (SELECT COUNT(*) FROM widgets w WHERE w.dashboard_id = d.id) AS widget_count
+       (SELECT COUNT(*) FROM widgets w WHERE w.dashboard_id = d.id) AS widget_count,
+       EXISTS (
+         SELECT 1 FROM project_dashboard_publications pdp WHERE pdp.dashboard_id = d.id
+       ) AS published,
+       EXISTS (
+         SELECT 1 FROM project_dashboard_publications pdp
+         WHERE pdp.dashboard_id = d.id
+           AND pdp.snapshot_hash <> (${shareSnapshotExpression()})
+       ) AS publication_stale,
+       EXISTS (
+         SELECT 1 FROM dashboard_grants dg WHERE dg.dashboard_id = d.id
+       ) AS shared,
+       ${sourceNamesSql}
      FROM dashboards d
      LEFT JOIN users u ON u.id = d.created_by
      ${where}

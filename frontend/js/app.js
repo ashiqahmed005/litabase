@@ -54,7 +54,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.querySelectorAll('.nav-item[data-page]').forEach(item => {
     item.addEventListener('click', (e) => { e.preventDefault(); ProjectFeature.navigateTo(item.dataset.page); });
   });
-  document.querySelectorAll('.back-btn[data-page]').forEach(btn => {
+  document.querySelectorAll('.back-btn[data-page], .page-nav-btn[data-page]').forEach(btn => {
     btn.addEventListener('click', (e) => { e.preventDefault(); ProjectFeature.navigateTo(btn.dataset.page); });
   });
 

@@ -14,6 +14,7 @@ test('LITA-318 project access fits viewport and reviews sources before publicati
     if (url.pathname === '/') return route.fulfill({ path: 'dist/index.html' });
     if (url.pathname === '/js/theme-init.js') return route.fulfill({ path: 'dist/js/theme-init.js' });
     if (url.pathname.startsWith('/assets/')) return route.fulfill({ path: 'dist' + url.pathname });
+    if (url.pathname.startsWith('/fonts/')) return route.fulfill({ path: 'dist' + url.pathname });
     const responses = {
       'POST /api/auth/login': { token: 'visual-test', user: admin },
       'GET /api/setup': { fresh: false },
@@ -24,6 +25,8 @@ test('LITA-318 project access fits viewport and reviews sources before publicati
       'GET /api/dashboards': [{
         id: 'existing-dashboard', name: 'Retention', description: 'Returning customers',
         widget_count: 1, updated_at: '2026-01-11T12:00:00Z',
+        published: false, publication_stale: false,
+        source_names: ['Orders warehouse'], created_by_name: 'Alex Rivera',
       }],
       'GET /api/admin': {
         accounts: [admin, { id: 'viewer-1', name: 'Jamie Chen', email: 'jamie@example.test', role: 'viewer', suspended: false }],
@@ -60,7 +63,7 @@ test('LITA-318 project access fits viewport and reviews sources before publicati
   await expect(page.getByText('Returning customers')).toBeVisible();
   const navToggle = page.getByRole('button', { name: 'Toggle navigation' });
   if (page.viewportSize().width <= 760) await navToggle.click();
-  await page.getByRole('button', { name: 'Administration' }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const projectTab = page.getByRole('button', { name: 'Project access' });
   await projectTab.click();
   await expect(projectTab).toBeFocused();

@@ -105,9 +105,9 @@ function mountEditorPage() {
       <option value="connection-2">Other connection</option>
     </select>
     <textarea id="query-parameters-input"></textarea>
-    <button id="run-query-btn">Run Query</button>
+    <button id="run-query-btn">Run query</button>
     <button id="save-query-btn">Save</button>
-    <button id="save-model-btn">Save as Model</button>
+    <button id="save-model-btn">Save as model</button>
     <button id="query-history-toggle" aria-expanded="false"></button>
     <section id="query-history-panel" class="hidden"><p id="query-history-status"></p><button id="query-history-refresh">Refresh</button><ol id="query-history-list"></ol></section>
     <button id="export-csv-btn">Export</button>

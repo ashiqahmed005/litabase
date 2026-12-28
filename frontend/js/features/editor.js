@@ -586,7 +586,7 @@ async function _run() {
     }
     if (current === activeQuery) {
       activeQuery = null;
-      btn.textContent = 'Run Query';
+      btn.textContent = 'Run query';
       btn.disabled = false;
     }
   }
@@ -633,7 +633,7 @@ function _openDrilldown({ label, value, xCol, yCol }) {
           Modal.close();
           await _run();
         },
-      }, 'Run in Editor'),
+      }, 'Run in editor'),
     ),
   );
   Modal.open('Drill Down', wrap);
@@ -682,7 +682,7 @@ function _resetProjectContext(change = {}) {
 
   const btn = document.getElementById('run-query-btn');
   if (btn) {
-    btn.textContent = 'Run Query';
+    btn.textContent = 'Run query';
     btn.disabled = false;
   }
   const select = document.getElementById('connection-select');
@@ -757,7 +757,7 @@ function _syncColumnSelectors(columns) {
 function _openSaveModal() {
   const sqlText = EditorFeature.getSql();
   if (!sqlText) return Toast.error('Write a query first');
-  Modal.open('Save Query', _saveQueryFormEl());
+  Modal.open('Save query', _saveQueryFormEl());
   document.getElementById('save-query-confirm-btn').addEventListener('click', async () => {
     const name = document.getElementById('save-query-name').value.trim();
     if (!name) return Toast.error('Enter a name');

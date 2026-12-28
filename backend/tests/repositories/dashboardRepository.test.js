@@ -14,6 +14,29 @@ describe('findAll()', () => {
     expect(db.query).toHaveBeenCalledWith(expect.stringContaining('widget_count'), []);
     expect(result[0].widget_count).toBe('2');
   });
+
+  it('adds publication status and access-filtered source names', async () => {
+    db.query.mockResolvedValue({ rows: [{
+      ...dash, widget_count: '1', published: true, publication_stale: true, shared: false, source_names: ['orders'],
+    }] });
+    const result = await repo.findAll({ id: 'viewer-1', role: 'viewer' });
+    const [sql, params] = db.query.mock.calls[0];
+    expect(sql).toContain('project_dashboard_publications');
+    expect(sql).toContain('publication_stale');
+    expect(sql).toContain('dashboard_grants');
+    expect(sql).toContain('source_names');
+    expect(sql).toContain('project_source_grants');
+    expect(params).toEqual(['viewer-1']);
+    expect(result[0]).toMatchObject({
+      published: true, publication_stale: true, shared: false, source_names: ['orders'],
+    });
+  });
+
+  it('does not query source names for unauthenticated callers', async () => {
+    db.query.mockResolvedValue({ rows: [dash] });
+    await repo.findAll();
+    expect(db.query.mock.calls[0][0]).not.toContain('project_source_grants');
+  });
 });
 
 describe('findAll() scope filters', () => {

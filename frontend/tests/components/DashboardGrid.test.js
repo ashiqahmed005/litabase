@@ -17,7 +17,7 @@ function mountGrid(props = {}) {
 }
 
 function titles() {
-  return [...document.querySelectorAll('.dashboard-card .card-title')].map(el => el.textContent);
+  return [...document.querySelectorAll('.dashboard-row .card-title')].map(el => el.textContent);
 }
 
 function search(value) {
@@ -28,8 +28,16 @@ function search(value) {
 
 describe('DashboardGrid', () => {
   const items = [
-    { id: 'd2', name: 'Retention', description: 'Returning customers', widget_count: 1, updated_at: '2026-01-11T12:00:00Z' },
-    { id: 'd1', name: 'Revenue', description: 'Monthly sales', widget_count: 4, updated_at: '2026-01-10T12:00:00Z' },
+    {
+      id: 'd2', name: 'Retention', description: 'Returning customers', widget_count: 1,
+      updated_at: '2026-01-11T12:00:00Z', published: true, publication_stale: false,
+      source_names: ['orders'], created_by_name: 'Alex Rivera',
+    },
+    {
+      id: 'd1', name: 'Revenue', description: 'Monthly sales', widget_count: 4,
+      updated_at: '2026-01-10T12:00:00Z', published: false, publication_stale: false,
+      source_names: ['orders', 'customers'], created_by_name: 'Maya Chen',
+    },
   ];
 
   it('renders dashboard rows with metadata accessible to the open button', () => {
@@ -42,8 +50,27 @@ describe('DashboardGrid', () => {
     expect(open.getAttribute('aria-describedby')).toBe('dashboard-d1-description dashboard-d1-metadata');
     expect(document.getElementById('dashboard-d1-description').textContent).toBe('Monthly sales');
     expect(document.getElementById('dashboard-d1-metadata').textContent).toContain('4 widgets');
+    const rows = [...document.querySelectorAll('.dashboard-row-button')];
+    expect(rows[0].querySelector('.dashboard-row-status').textContent).toBe('Published');
+    expect(rows[0].querySelector('.dashboard-row-source').textContent).toBe('orders');
+    expect(rows[0].querySelector('.dashboard-row-owner').textContent).toBe('Alex Rivera');
+    expect(rows[1].querySelector('.dashboard-row-status').textContent).toBe('Draft');
+    expect(rows[1].querySelector('.dashboard-row-source').textContent).toBe('orders, customers');
     open.click();
     expect(onOpen).toHaveBeenCalledWith('d1');
+    grid.destroy();
+  });
+
+  it('marks stale publications and hides sources the viewer cannot read', () => {
+    const grid = mountGrid({
+      items$: signal([{
+        id: 'd3', name: 'Published weekly', widget_count: 2, updated_at: '2026-01-11T12:00:00Z',
+        published: true, publication_stale: true, source_names: [],
+      }]),
+    });
+    expect(document.querySelector('.dashboard-row-status').textContent).toBe('Published · changed');
+    expect(document.querySelector('.dashboard-row-status').classList.contains('dashboard-status--changed')).toBe(true);
+    expect(document.querySelector('.dashboard-row-source').textContent).toBe('Restricted');
     grid.destroy();
   });
 
@@ -105,6 +132,26 @@ describe('DashboardGrid', () => {
     });
     expect(document.querySelector('.dashboard-empty .btn-primary')).toBeNull();
     unavailable.destroy();
+  });
+
+  it('offers adding a data source and the sample project to admins', () => {
+    const onConnect = vi.fn();
+    const onTrySample = vi.fn();
+    const grid = mountGrid({
+      items$: signal([]),
+      canConnect: true,
+      onConnect,
+      canTrySample: true,
+      onTrySample,
+      emptyMessage: 'No dashboards yet.',
+    });
+    expect(document.querySelector('.dashboard-empty .empty-state-copy').textContent)
+      .toBe('Add a data source to start.');
+    document.querySelector('.dashboard-empty .btn-primary').click();
+    expect(onConnect).toHaveBeenCalledOnce();
+    document.querySelector('.dashboard-empty .link-btn').click();
+    expect(onTrySample).toHaveBeenCalledOnce();
+    grid.destroy();
   });
 
   it('shows a retryable error instead of the empty state', () => {

@@ -8,6 +8,10 @@ const dashboard = {
   description: 'Monthly sales by region',
   widget_count: 2,
   updated_at: '2026-01-10T12:00:00Z',
+  published: false,
+  publication_stale: false,
+  source_names: ['orders'],
+  created_by_name: 'Alex Rivera',
 };
 const dashboardDetail = {
   id: 1,
@@ -94,9 +98,10 @@ async function openPage(page, name) {
   await page.getByRole('button', { name, exact: true }).click();
 }
 
-test('groups workspace navigation and exposes account actions through the menu', async ({ page }) => {
-  const labels = await page.locator('#sidebar .nav-group-label').allTextContents();
-  expect(labels).toEqual(['Workspace', 'Data', 'Automate', 'Integrate', 'Manage']);
+test('exposes flat navigation and account actions through the menu', async ({ page }) => {
+  const labels = await page.locator('#sidebar .nav-item:not(.hidden) .nav-label').allTextContents();
+  expect(labels).toEqual(['Dashboards', 'Explore', 'Library', 'Data', 'Automations', 'Agents', 'Settings']);
+  await expect(page.locator('#sidebar .nav-group-label')).toHaveCount(0);
 
   const trigger = page.locator('#account-menu-btn');
   const popover = page.locator('#account-menu-popover');
@@ -130,17 +135,17 @@ test('dashboard home filters dashboards, reports no matches and clears search', 
   const noMatches = page.locator('.dashboard-list-empty');
   await expect(search).toBeVisible();
   await search.fill('revenue');
-  await expect(page.locator('.dashboard-card')).toHaveCount(1);
+  await expect(page.locator('.dashboard-row')).toHaveCount(1);
   await expect(noMatches).toBeHidden();
 
   await search.fill('missing');
-  await expect(page.locator('.dashboard-card')).toHaveCount(0);
+  await expect(page.locator('.dashboard-row')).toHaveCount(0);
   await expect(noMatches).toBeVisible();
   await expect(noMatches).toHaveText('No dashboards match “missing”.');
 
   await search.press('Escape');
   await expect(search).toHaveValue('');
-  await expect(page.locator('.dashboard-card')).toHaveCount(1);
+  await expect(page.locator('.dashboard-row')).toHaveCount(1);
   await expect(noMatches).toBeHidden();
 });
 
@@ -148,7 +153,7 @@ test('hydrates authored SVG icons across the shell', async ({ page }) => {
   await expect(page.locator('.header-logo svg[data-icon="logo"]')).toBeVisible();
   await expect(page.locator('#sidebar-toggle svg[data-icon="menu"]')).toBeVisible();
   await expect(page.locator('#modal-close-btn svg[data-icon="close"]')).toBeAttached();
-  await expect(page.locator('#sidebar .nav-icon svg[data-icon]')).toHaveCount(10);
+  await expect(page.locator('#sidebar .nav-icon svg[data-icon]')).toHaveCount(7);
   await expect(page.locator('[data-theme-toggle] svg[data-icon="moon"]')).toBeVisible();
 });
 
@@ -160,7 +165,7 @@ test('toggles, announces and persists the light/dark theme', async ({ page }) =>
 
   await toggle.click();
   expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe('dark');
-  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#0b0f17');
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#12181c');
   await expect(toggle.locator('svg[data-icon="sun"]')).toBeAttached();
   expect(await page.evaluate(() => localStorage.getItem('litabase:theme'))).toBe('dark');
 
@@ -197,7 +202,7 @@ test('renders accessible chart alternatives and filters dashboard tables', async
 });
 
 test('shows authored SVG empty-state icons on list pages', async ({ page }) => {
-  await openPage(page, 'Saved Queries');
+  await openPage(page, 'Library');
   await expect(page.locator('#queries-list .empty-icon svg[data-icon="query"]')).toBeVisible();
   await expect(page.locator('#queries-list .empty-state p')).toHaveText('No saved queries yet.');
 });
