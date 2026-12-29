@@ -54,7 +54,7 @@ export class ScheduleList extends Component {
       }, 'Delete'));
 
       ul.appendChild(
-        h('li', { class: 'list-item', role: 'listitem' },
+        h('li', { class: 'list-item list-item-stack', role: 'listitem' },
           h('div', { class: 'list-item-main' },
             h('div', { class: 'list-item-title' },
               h('span', { class: 'sched-name' }, s.name),
