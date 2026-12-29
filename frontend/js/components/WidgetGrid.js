@@ -177,7 +177,9 @@ export class WidgetGrid extends Component {
         }
       },
     },
-      h('div', { class: 'widget-menu-size' }, h('span', {}, 'Size'), sizeSelect),
+      !this.props.density
+        ? h('div', { class: 'widget-menu-size' }, h('span', {}, 'Size'), sizeSelect)
+        : null,
       !isText && this.props.onRefresh ? item('Refresh', () => this.props.onRefresh(w.id)) : null,
       !isText && this.props.onReview ? item('Revisions', () => this.props.onReview(w)) : null,
       this.props.onEdit ? item('Edit', () => this.props.onEdit(w)) : null,

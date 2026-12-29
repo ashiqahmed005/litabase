@@ -108,6 +108,18 @@ describe('generateSelect()', () => {
     expect(sql).toBe('SELECT\n  *\nFROM "public"."orders"\nLIMIT 100;');
   });
 
+  it('generates valid SQL from the builder’s fresh state with no auto filter, sort, or aggregate', () => {
+    const { sql, notes } = generateSelect({
+      connectionType: 'postgres', schema: 'public', tableName: 'orders', columns: COLS,
+      state: {
+        selectedColumns: [], filters: [], aggregates: [], calculatedMetrics: [],
+        having: [], orderBy: [], groupBy: [], limit: '100',
+      },
+    });
+    expect(sql).toBe('SELECT\n  *\nFROM "public"."orders"\nLIMIT 100;');
+    expect(notes).toHaveLength(0);
+  });
+
   it('selects chosen columns with DISTINCT', () => {
     const { sql } = generateSelect({
       connectionType: 'postgres', tableName: 'orders', columns: COLS,

@@ -29,7 +29,7 @@
       <span id="dashboard-project-sep" class="panel-bc-sep hidden">/</span>
       <button type="button" class="panel-bc-link back-btn" data-page="dashboards">Dashboards</button>
       <span class="panel-bc-sep">/</span>
-      <span id="dashboard-title" class="panel-bc-current" tabindex="-1">Dashboard</span>
+      <h2 id="dashboard-title" class="panel-bc-current" tabindex="-1">Dashboard</h2>
     </div>
     <div class="panel-actions">
       <button type="button" class="btn btn-secondary btn-sm" id="refresh-dashboard-btn">Refresh</button>
@@ -56,13 +56,15 @@
         <input type="search" id="dashboard-widget-filter" class="search-input dashboard-filter-input"
                placeholder="Search card titles or content…" aria-label="Search dashboard cards" />
       </div>
-      <label for="dashboard-density" class="sr-only">Widget columns</label>
-      <select id="dashboard-density" class="select select-sm dashboard-density-select" aria-label="Widget columns">
-        <option value="">Auto layout</option>
-        <option value="2">2 columns</option>
-        <option value="3">3 columns</option>
-        <option value="4">4 columns</option>
-      </select>
+      <div class="dashboard-control dashboard-control--density">
+        <label for="dashboard-density" class="dashboard-control-label">Columns</label>
+        <select id="dashboard-density" class="select select-sm dashboard-density-select">
+          <option value="">Auto layout</option>
+          <option value="2">2 columns</option>
+          <option value="3">3 columns</option>
+          <option value="4">4 columns</option>
+        </select>
+      </div>
       <div class="dashboard-control dashboard-control--grow">
         <label for="dashboard-data-filter" class="dashboard-control-label">Data filter</label>
         <div class="dashboard-filter-form">
@@ -89,6 +91,8 @@
     <div class="panel-breadcrumb">
       <span class="panel-bc-root"><span data-icon="logo" aria-hidden="true"></span>Litabase</span>
       <span class="panel-bc-sep">/</span>
+      <span class="panel-bc-context">Explore</span>
+      <span class="panel-bc-sep">/</span>
       <span id="heading-editor" class="panel-bc-current">SQL editor</span>
     </div>
     <div class="panel-actions">
@@ -96,8 +100,8 @@
       <label for="connection-select" class="sr-only">Connection</label>
       <select id="connection-select" class="select select-sm"></select>
       <button type="button" class="btn btn-primary btn-sm" id="run-query-btn">Run query</button>
-      <button type="button" class="btn btn-secondary btn-sm" id="save-query-btn">Save</button>
-      <button type="button" class="btn btn-secondary btn-sm" id="save-model-btn">Save as model</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="save-query-btn" title="Save this SQL as a reusable query in Library">Save query</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="save-model-btn" title="Save this SQL as a data model with named fields">Save as model</button>
       <button type="button" class="btn btn-secondary btn-sm" id="query-history-toggle" aria-expanded="false" aria-controls="query-history-panel">History</button>
       <span id="exec-time" class="exec-time" aria-live="polite"></span>
     </div>
@@ -108,14 +112,15 @@
       <div id="schema-autocomplete-status" class="form-hint hidden" role="status" aria-live="polite"></div>
       <div id="sql-editor" class="sql-editor-wrap" role="textbox" aria-multiline="true"
            aria-label="SQL editor"></div>
-      <div class="query-parameters">
-        <label for="query-parameters-input">Bound parameter values</label>
+      <details class="query-parameters" id="query-parameters-panel">
+        <summary>Bound parameter values <span class="form-hint">(optional)</span></summary>
+        <label for="query-parameters-input" class="sr-only">Bound parameter values</label>
         <textarea id="query-parameters-input" class="form-textarea" rows="2"
           aria-describedby="query-parameters-hint" placeholder='["North", 100, true, null]'></textarea>
         <div id="query-parameters-hint" class="form-hint">
           Optional JSON array in placeholder order. Use PostgreSQL $1, $2 placeholders; use ? for MySQL and SQLite.
         </div>
-      </div>
+      </details>
       <section id="query-history-panel" class="query-history hidden" aria-label="Recent query history" aria-live="polite">
         <div class="query-history-header">
           <div>
@@ -163,12 +168,14 @@
     <div class="panel-breadcrumb">
       <span class="panel-bc-root"><span data-icon="logo" aria-hidden="true"></span>Litabase</span>
       <span class="panel-bc-sep">/</span>
+      <span class="panel-bc-context">Explore</span>
+      <span class="panel-bc-sep">/</span>
       <span id="heading-builder" class="panel-bc-current">Query builder</span>
     </div>
     <div class="panel-actions">
       <button type="button" class="btn btn-secondary btn-sm page-nav-btn" data-page="editor">SQL editor</button>
       <button type="button" class="btn btn-secondary btn-sm" id="builder-copy-btn" disabled>Copy SQL</button>
-      <button type="button" class="btn btn-primary btn-sm" id="builder-run-btn" disabled>Run in editor</button>
+      <button type="button" class="btn btn-primary btn-sm" id="builder-run-btn" disabled title="Open the generated SQL in the SQL editor and run it immediately">Run in editor</button>
     </div>
   </div>
   <div class="panel-body" id="builder-body"></div>
@@ -180,6 +187,8 @@
     <div class="panel-breadcrumb">
       <span class="panel-bc-root"><span data-icon="logo" aria-hidden="true"></span>Litabase</span>
       <span class="panel-bc-sep">/</span>
+      <span class="panel-bc-context">Library</span>
+      <span class="panel-bc-sep">/</span>
       <span id="heading-queries" class="panel-bc-current">Saved queries</span>
     </div>
     <div class="panel-actions">
@@ -187,6 +196,7 @@
     </div>
   </div>
   <div class="panel-body">
+    <p id="queries-summary" class="page-summary" role="status">Saved SQL queries you can reopen in the editor or use in dashboard cards.</p>
     <input type="search" id="queries-search" class="search-input"
            placeholder="Search queries…" aria-label="Search saved queries" />
     <div id="queries-list" class="list-view" role="list"></div>
@@ -199,6 +209,8 @@
     <div class="panel-breadcrumb">
       <span class="panel-bc-root"><span data-icon="logo" aria-hidden="true"></span>Litabase</span>
       <span class="panel-bc-sep">/</span>
+      <span class="panel-bc-context">Library</span>
+      <span class="panel-bc-sep">/</span>
       <span id="heading-models" class="panel-bc-current">Data models</span>
     </div>
     <div class="panel-actions">
@@ -206,7 +218,7 @@
     </div>
   </div>
   <div class="panel-body">
-    <p class="form-hint">Save reusable SQL datasets from the editor. Only people with access to a model's connection can see it.</p>
+    <p id="models-summary" class="page-summary" role="status">Save reusable SQL datasets from the editor. Only people with access to a model's connection can see it.</p>
     <input type="search" id="models-search" class="search-input"
            placeholder="Search data models…" aria-label="Search data models" />
     <div id="models-list" class="list-view"></div>
@@ -219,6 +231,8 @@
     <div class="panel-breadcrumb">
       <span class="panel-bc-root"><span data-icon="logo" aria-hidden="true"></span>Litabase</span>
       <span class="panel-bc-sep">/</span>
+      <span class="panel-bc-context">Data</span>
+      <span class="panel-bc-sep">/</span>
       <span id="heading-connections" class="panel-bc-current">Connections</span>
     </div>
     <div class="panel-actions">
@@ -226,6 +240,7 @@
     </div>
   </div>
   <div class="panel-body">
+    <p id="connections-summary" class="page-summary" role="status">Data sources available in this scope. Browse tables, inspect columns, or hide sensitive data.</p>
     <input type="search" id="connections-search" class="search-input"
            placeholder="Search connections…" aria-label="Search connections" />
     <div id="connections-list" class="list-view" role="list"></div>
@@ -240,6 +255,8 @@
       <span class="panel-bc-sep">/</span>
       <span id="tables-project-crumb" class="panel-bc-context hidden"></span>
       <span id="tables-project-sep" class="panel-bc-sep hidden">/</span>
+      <span class="panel-bc-context">Data</span>
+      <span class="panel-bc-sep">/</span>
       <button type="button" class="panel-bc-link back-btn" data-page="connections">Connections</button>
       <span class="panel-bc-sep">/</span>
       <span id="heading-tables" class="panel-bc-current" tabindex="-1">Tables</span>
@@ -259,6 +276,8 @@
       <span class="panel-bc-sep">/</span>
       <span id="table-dashboard-project-crumb" class="panel-bc-context hidden"></span>
       <span id="table-dashboard-project-sep" class="panel-bc-sep hidden">/</span>
+      <span class="panel-bc-context">Data</span>
+      <span class="panel-bc-sep">/</span>
       <button type="button" id="table-dashboard-back" class="panel-bc-link">Tables</button>
       <span class="panel-bc-sep">/</span>
       <span id="heading-table-dashboard" class="panel-bc-current" tabindex="-1">New dashboard draft</span>
@@ -276,6 +295,8 @@
     <div class="panel-breadcrumb">
       <span class="panel-bc-root"><span data-icon="logo" aria-hidden="true"></span>Litabase</span>
       <span class="panel-bc-sep">/</span>
+      <span class="panel-bc-context">Automations</span>
+      <span class="panel-bc-sep">/</span>
       <span id="heading-schedules" class="panel-bc-current">Scheduled reports</span>
     </div>
     <div class="panel-actions">
@@ -284,6 +305,7 @@
     </div>
   </div>
   <div class="panel-body">
+    <p class="page-summary">Email a dashboard snapshot on a recurring schedule. Times follow the server timezone.</p>
     <div id="schedules-list" class="list-view" role="list"></div>
   </div>
 </section>
@@ -293,6 +315,8 @@
   <div class="panel-topbar">
     <div class="panel-breadcrumb">
       <span class="panel-bc-root"><span data-icon="logo" aria-hidden="true"></span>Litabase</span>
+      <span class="panel-bc-sep">/</span>
+      <span class="panel-bc-context">Automations</span>
       <span class="panel-bc-sep">/</span>
       <span id="heading-alerts" class="panel-bc-current">Threshold alerts</span>
     </div>
@@ -313,28 +337,36 @@
     <div class="panel-breadcrumb">
       <span class="panel-bc-root"><span data-icon="logo" aria-hidden="true"></span>Litabase</span>
       <span class="panel-bc-sep">/</span>
+      <span class="panel-bc-context">Agents</span>
+      <span class="panel-bc-sep">/</span>
       <span id="heading-agents" class="panel-bc-current" tabindex="-1">Connected agents</span>
     </div>
   </div>
   <div class="panel-body agent-page">
     <p class="admin-summary">Connect an external agent to one project with read-only, scoped tools. Access stays disabled until you review the selected project, allowed tools, and data sent, then authorize it.</p>
     <div id="agents-context"></div>
-    <section class="agent-section" aria-labelledby="agents-create-title">
-      <h2 id="agents-create-title" class="agent-section-title">Add agent connection</h2>
-      <div id="agents-create"></div>
-    </section>
     <section class="agent-section" aria-labelledby="agents-list-title">
       <h2 id="agents-list-title" class="agent-section-title">Agent connections</h2>
       <p class="form-hint">Connections stay pinned to their project. Disconnect any connection to deny its token immediately.</p>
       <div id="agents-list" class="admin-list" role="list" aria-live="polite"></div>
+    </section>
+    <section class="agent-section" aria-labelledby="agents-create-title">
+      <h2 id="agents-create-title" class="agent-section-title">Add agent connection</h2>
+      <div id="agents-create"></div>
     </section>
   </div>
 </section>
 
 <section id="page-admin" class="page hidden" aria-labelledby="admin-title">
   <div class="panel-topbar">
-    <h1 id="admin-title" class="panel-bc-current">Settings</h1>
-    <button class="btn btn-primary" type="button" id="invite-member">Invite member</button>
+    <div class="panel-breadcrumb">
+      <span class="panel-bc-root"><span data-icon="logo" aria-hidden="true"></span>Litabase</span>
+      <span class="panel-bc-sep">/</span>
+      <h1 id="admin-title" class="panel-bc-current" tabindex="-1">Settings</h1>
+    </div>
+    <div class="panel-actions">
+      <button class="btn btn-primary" type="button" id="invite-member">Invite member</button>
+    </div>
   </div>
   <div class="panel-body">
     <div id="admin-tabs" class="admin-tabs" role="group" aria-label="Settings views"></div>

@@ -9,6 +9,11 @@ import { ProjectService } from '../services/project.service.js';
 import { DashboardService } from '../services/dashboard.service.js';
 
 const views = ['Members', 'Project access', 'Invitations', 'Embeds', 'Audit log', 'System diagnostics'];
+const tabSlugs = {
+  'Members': 'members', 'Project access': 'project-access', 'Invitations': 'invitations',
+  'Embeds': 'embeds', 'Audit log': 'audit-log', 'System diagnostics': 'diagnostics',
+};
+const slugTabs = Object.fromEntries(Object.entries(tabSlugs).map(([view, slug]) => [slug, view]));
 let selected = 'Members';
 let snapshot;
 let generation = 0;
@@ -63,7 +68,7 @@ function invite() {
       await load();
     } catch (err) { error.textContent = err.message; submit.disabled = false; }
   } }, h('label', {for:'invite-email'}, 'Email address'), email, role,
-  h('p', {class:'admin-meta'}, 'Creating a new code replaces any previous invitation. No email will be sent.'), error, submit);
+  h('p', {class:'admin-meta'}, 'Litabase sends no email. The one-time code is shown once — copy it and share it privately. It expires in 24 hours and replaces any previous invitation.'), error, submit);
   Modal.open('Invite member', form);
 }
 
@@ -464,11 +469,13 @@ function downloadDiagnostics() {
 function renderDiagnosticReport(results, report, adminPending) {
   const {checks, application, process: runtime} = report;
   results.replaceChildren(
+    h('h3', {class:'admin-group-title'}, 'Service checks'),
     row('API liveness', checks.liveness),
     row('API readiness', checks.readiness),
     row('Metadata database', checks.metadata),
     row('Migration history', checks.migrations.status + ' · ' +
       (checks.migrations.applied ?? 'unknown') + ' of ' + (checks.migrations.expected ?? 'unknown')),
+    h('h3', {class:'admin-group-title'}, 'Application runtime'),
     row('Application version', application.version),
     row('Node.js version', application.node),
     row('Process uptime', runtime.uptimeSeconds === null
@@ -539,14 +546,21 @@ function boundedReadiness(timeoutMs = 1500) {
 
 function render({ focusTab = false } = {}) {
   const tabs = document.getElementById('admin-tabs');
+  if (!tabs) return;
   tabs.replaceChildren(...views.map(view => {
-    const el = button(view, () => { selected = view; render({ focusTab:true }); });
+    const el = button(view, () => {
+      selected = view;
+      Router.updateQuery({ tab: tabSlugs[view] });
+      render({ focusTab:true });
+    });
     el.setAttribute('aria-pressed', String(selected === view));
     return el;
   }));
   if (focusTab) tabs.querySelector('[aria-pressed="true"]')?.focus();
   const inviteButton = document.getElementById('invite-member');
-  if (inviteButton) inviteButton.hidden = selected === 'System diagnostics';
+  if (inviteButton) {
+    inviteButton.hidden = selected !== 'Members' && selected !== 'Invitations';
+  }
   if (selected === 'System diagnostics') {
     return diagnostics();
   }
@@ -584,7 +598,7 @@ async function load() {
   const current = ++generation;
   const target = document.getElementById('admin-content');
   target.textContent = 'Loading…';
-  document.getElementById('admin-tabs').replaceChildren();
+  document.getElementById('admin-tabs')?.replaceChildren();
   if (await boundedReadiness() !== 'ready') {
     if (current !== generation || Store.getUser()?.role !== 'admin') return;
     snapshot = {accounts:[],invites:[],resources:[],grants:[],events:[]};
@@ -615,9 +629,9 @@ export const AdminFeature = {
   init() {
     selected = 'Members';
     diagnosticReport = undefined;
-    Router.onEnter('admin', () => {
+    Router.onEnter('admin', route => {
       diagnosticReport = undefined;
-      selected = 'Members';
+      selected = slugTabs[route?.query?.tab] || 'Members';
       if (Store.getUser()?.role !== 'admin') return Router.navigate('dashboards', { replace:true });
       load();
     });

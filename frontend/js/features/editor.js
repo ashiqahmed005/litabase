@@ -80,10 +80,11 @@ function _saveQueryFormEl() {
     h('div', { class: 'form-group' },
       h('label', { for: 'save-query-desc' }, 'Description'),
       h('textarea', { class: 'form-textarea', id: 'save-query-desc', placeholder: 'Optional description' }),
+      h('span', { class: 'form-hint' }, 'Saved queries appear in Library and can power dashboard cards. Save as model instead if you want a reusable dataset with named fields.'),
     ),
     h('div', { class: 'modal-footer' },
       h('button', { type: 'button', class: 'btn btn-secondary', 'data-dismiss': 'modal' }, 'Cancel'),
-      h('button', { type: 'button', class: 'btn btn-primary', id: 'save-query-confirm-btn' }, 'Save'),
+      h('button', { type: 'button', class: 'btn btn-primary', id: 'save-query-confirm-btn' }, 'Save query'),
     ),
   );
 }
@@ -102,7 +103,7 @@ function _saveModelFormEl() {
     h('div', { class: 'form-group' },
       h('label', { for: 'save-model-fields' }, 'Fields'),
       h('input', { class: 'form-input', id: 'save-model-fields', value: defaultFields, placeholder: 'month, revenue' }),
-      h('span', { class: 'form-hint' }, 'Optional comma-separated column names. Prefilled from your latest result when available.'),
+      h('span', { class: 'form-hint' }, 'Optional comma-separated column names. Prefilled from your latest result when available. Data models are reusable datasets listed in Library; saved queries are SQL scripts for the editor and dashboard cards.'),
     ),
     h('div', { class: 'modal-footer' },
       h('button', { type: 'button', class: 'btn btn-secondary', 'data-dismiss': 'modal' }, 'Cancel'),

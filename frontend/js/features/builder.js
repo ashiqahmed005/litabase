@@ -465,8 +465,10 @@ function _renderFiltersCard() {
 
   const resetRows = () => {
     rowsBox.replaceChildren();
-    if (!_state.filters.length && _tableContext) addRow();
-    else _state.filters.forEach(filter => addRow(filter));
+    _state.filters.forEach(filter => addRow(filter));
+    if (!_tableContext) {
+      rowsBox.appendChild(h('div', { class: 'builder-hint' }, 'Pick a table first.'));
+    }
   };
 
   const conjunction = h('select', { class: 'select select-sm', 'aria-label': 'Filter conjunction' },
@@ -481,11 +483,12 @@ function _renderFiltersCard() {
   _els.resetFilterRows = resetRows;
 
   return h('div', { class: 'builder-card' },
-    h('div', { class: 'builder-card-title' }, '2 · Filters'),
+    h('div', { class: 'builder-card-title' }, '4 · Filters'),
     h('div', { class: 'builder-toolbar-row' }, conjunction,
       h('button', { type: 'button', class: 'btn btn-sm btn-secondary', onClick: () => addRow() }, '+ Add filter'),
     ),
     rowsBox,
+    h('div', { class: 'builder-hint' }, 'No filters are applied until you add one. Incomplete filters are skipped and called out in the preview.'),
   );
 }
 
@@ -494,7 +497,6 @@ function _renderGroupCard() {
   const box = _els.groupBox;
   box.replaceChildren();
   if (!_tableContext) return;
-  if (!_state.aggregates.length) _state.aggregates.push({ fn: 'COUNT', col: '*' });
 
   const rowsBox = h('div', { class: 'builder-rows' });
   const havingRefreshers = new Set();
@@ -697,10 +699,23 @@ function _renderSortCard() {
     const order = o || { col: (_state.join && _columns[0]?.name ? `base:${_columns[0].name}` : _columns[0]?.name) || '', dir: 'asc' };
     if (!o) _state.orderBy.push(order);
     const colSel = h('select', { class: 'select select-sm' });
+    const aggregating = _state.aggregates.length > 0;
+    const isGrouped = (name, value) => _state.groupBy.has(value) || _state.groupBy.has(name);
     const rebuild = () => {
       colSel.replaceChildren();
-      _columns.forEach(c => colSel.appendChild(h('option', { value: _state.join ? `base:${c.name}` : c.name }, c.name)));
-      (_state.join?.columns || []).forEach(c => colSel.appendChild(h('option', { value: `joined:${c.name}` }, `${_state.join.tableName}.${c.name}`)));
+      const baseOptions = aggregating
+        ? _columns.filter(c => {
+          const value = _state.join ? `base:${c.name}` : c.name;
+          return isGrouped(c.name, value) || _state.columns.has(value) || _state.columns.has(c.name);
+        })
+        : _columns;
+      baseOptions.forEach(c => colSel.appendChild(h('option', { value: _state.join ? `base:${c.name}` : c.name }, c.name)));
+      (_state.join?.columns || []).forEach(c => {
+        const value = `joined:${c.name}`;
+        if (!aggregating || isGrouped(c.name, value) || _state.columns.has(value)) {
+          colSel.appendChild(h('option', { value }, `${_state.join.tableName}.${c.name}`));
+        }
+      });
       _state.aggregates.forEach(a => {
         const alias = _aggregateSortAlias(a);
         colSel.appendChild(h('option', { value: alias }, `↩ ${alias}`));
@@ -708,6 +723,9 @@ function _renderSortCard() {
       _state.calculatedMetrics.forEach(metric => {
         if (metric.alias) colSel.appendChild(h('option', { value: metric.alias }, `↩ ${metric.alias}`));
       });
+      if (order.col && ![...colSel.options].some(option => option.value === order.col)) {
+        colSel.appendChild(h('option', { value: order.col }, order.col));
+      }
       colSel.value = order.col;
     };
     rebuild();
@@ -730,8 +748,10 @@ function _renderSortCard() {
 
   const resetRows = () => {
     rowsBox.replaceChildren();
-    if (!_state.orderBy.length && _tableContext) addRow();
-    else _state.orderBy.forEach(order => addRow(order));
+    _state.orderBy.forEach(order => addRow(order));
+    if (!_tableContext) {
+      rowsBox.appendChild(h('div', { class: 'builder-hint' }, 'Pick a table first.'));
+    }
   };
 
   const limitInput = h('input', { class: 'form-input builder-limit-input', type: 'number', min: '1', placeholder: 'LIMIT' });
@@ -742,12 +762,13 @@ function _renderSortCard() {
   _els.resetSortRows = resetRows;
 
   return h('div', { class: 'builder-card' },
-    h('div', { class: 'builder-card-title' }, '4 · Sort & Limit'),
+    h('div', { class: 'builder-card-title' }, '6 · Sort & Limit'),
     h('div', { class: 'builder-toolbar-row' },
       h('button', { type: 'button', class: 'btn btn-sm btn-secondary', onClick: () => addRow() }, '+ Add sort'),
       h('div', { class: 'builder-limit' }, h('span', {}, 'LIMIT'), limitInput),
     ),
     rowsBox,
+    h('div', { class: 'builder-hint' }, 'Sort is optional. When aggregating, sort by a grouped column or an aggregate alias.'),
   );
 }
 
@@ -821,7 +842,7 @@ function _renderPage() {
   const left = h('div', { class: 'builder-col' },
     _renderSourceCard(),
     h('div', { class: 'builder-card' },
-      h('div', { class: 'builder-card-title' }, 'Join one table'),
+      h('div', { class: 'builder-card-title' }, '2 · Join'),
       _els.joinBox,
     ),
     h('div', { class: 'builder-card' },
@@ -830,7 +851,7 @@ function _renderPage() {
     ),
     _renderFiltersCard(),
     h('div', { class: 'builder-card' },
-      h('div', { class: 'builder-card-title' }, 'Group & Aggregate'),
+      h('div', { class: 'builder-card-title' }, '5 · Group & Aggregate'),
       _els.groupBox,
     ),
     _renderSortCard(),
@@ -843,7 +864,7 @@ function _renderPage() {
       h('div', { class: 'builder-card-title' }, 'Generated SQL'),
       _els.preview,
       h('p', { class: 'builder-hint' },
-        'SQL is generated from the options on the left and opens fully editable in the SQL editor.'),
+        'SQL is generated from the options on the left and stays editable in the SQL editor. Run in editor opens and runs it immediately; Copy SQL lets you review or paste it first.'),
     ),
   );
 

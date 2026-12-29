@@ -6,8 +6,14 @@ import { AlertService } from '../services/alert.service.js';
 import { Store } from '../core/store.js';
 import { h } from '../core/dom.js';
 import { loadingEl, emptyStateEl } from '../ui/states.js';
+import { describeCron, cronHint } from '../core/cron.js';
 
 let alerts = null;
+
+function _cronText(expression) {
+  const description = describeCron(expression);
+  return description ? `${description} (${expression})` : expression;
+}
 
 async function _loadPage() {
   const root = document.getElementById('alerts-list');
@@ -43,7 +49,10 @@ function _render() {
           h('span', { class: `badge badge--inline ${active ? 'badge-success' : 'badge-danger'}` }, active ? 'Active' : 'Paused'),
         ),
         h('div', { class: 'list-item-sub' },
-          `${alert.query_name} · ${alert.column_name} ${operatorLabel} ${alert.threshold} · ${alert.cron_expression} · ${lastRun}`,
+          `${alert.query_name} · ${alert.column_name} ${operatorLabel} ${alert.threshold}`,
+        ),
+        h('div', { class: 'list-item-sub' },
+          `Checks: ${_cronText(alert.cron_expression)} · ${lastRun}`,
         ),
       ),
       h('div', { class: 'list-item-actions' },
@@ -94,12 +103,24 @@ async function _openNewModal() {
       h('input', { class: 'form-input', id: 'alert-threshold', type: 'number', step: 'any', required: 'required' })),
     _field(h('label', { for: 'alert-cron' }, 'Check schedule (cron)'),
       h('input', { class: 'form-input', id: 'alert-cron', value: '0 * * * *', required: 'required' }),
-      h('span', { class: 'form-hint' }, 'Uses the server timezone. Email goes to your account when the condition first becomes true.')),
+      h('span', { class: 'form-hint', id: 'alert-cron-hint', role: 'status' },
+        'Five fields: minute hour day month weekday. Uses the server timezone.'),
+      h('span', { class: 'form-hint' }, 'Email goes to your account when the condition first becomes true.')),
     h('div', { class: 'modal-footer' },
       h('button', { type: 'button', class: 'btn btn-secondary', 'data-dismiss': 'modal' }, 'Cancel'),
       h('button', { type: 'button', class: 'btn btn-primary', id: 'create-alert-btn' }, 'Create Alert'),
     ),
   ));
+  const cronInput = document.getElementById('alert-cron');
+  const cronHintEl = document.getElementById('alert-cron-hint');
+  const updateCronHint = () => {
+    const hint = cronHint(cronInput.value);
+    cronHintEl.textContent = !hint.valid
+      ? 'Invalid cron expression. Use five fields: minute hour day month weekday.'
+      : `${hint.description || cronInput.value.trim()} · Runs in the server timezone.`;
+  };
+  cronInput.addEventListener('input', updateCronHint);
+  updateCronHint();
   document.getElementById('create-alert-btn').addEventListener('click', _create);
 }
 
@@ -108,11 +129,17 @@ async function _create() {
   if (!rawThreshold) return Toast.error('Enter a finite numeric threshold');
   const threshold = Number(rawThreshold);
   if (!Number.isFinite(threshold)) return Toast.error('Enter a finite numeric threshold');
+  const columnName = document.getElementById('alert-column').value.trim();
+  if (!columnName) return Toast.error('Enter the numeric result column to watch');
+  const name = document.getElementById('alert-name').value.trim();
+  if (!name) return Toast.error('Enter a name for this alert');
+  const queryId = document.getElementById('alert-query').value;
+  if (!queryId) return Toast.error('Select a saved query');
   try {
     await AlertService.create({
-      name: document.getElementById('alert-name').value.trim(),
-      query_id: document.getElementById('alert-query').value,
-      column_name: document.getElementById('alert-column').value.trim(),
+      name,
+      query_id: queryId,
+      column_name: columnName,
       operator: document.getElementById('alert-operator').value,
       threshold,
       cron_expression: document.getElementById('alert-cron').value.trim(),

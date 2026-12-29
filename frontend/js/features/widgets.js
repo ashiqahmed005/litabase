@@ -1780,6 +1780,7 @@ export const WidgetsFeature = {
     else localStorage.removeItem(DENSITY_KEY);
     const select = document.getElementById('dashboard-density');
     if (select) select.value = _getDensity();
+    if (_widgetGrid) _widgetGrid.props.density = _getDensity();
     _refreshCycle = null;
     this.refresh({ reason: 'layout' });
     _announceStatus(d ? `Layout set to ${d} columns.` : 'Layout set to auto.');

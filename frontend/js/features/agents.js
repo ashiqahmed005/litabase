@@ -61,9 +61,11 @@ function _toolMeta(tool) {
     ? tool.permissions.join('; ') : 'Not specified';
   const dataSent = Array.isArray(tool.data_sent) && tool.data_sent.length
     ? tool.data_sent.join('; ') : 'Not specified';
-  return h('dl', { class: 'agent-tool-meta' },
-    h('div', {}, h('dt', {}, 'Permissions'), h('dd', {}, permissions)),
-    h('div', {}, h('dt', {}, 'Data sent'), h('dd', {}, dataSent)));
+  return h('details', { class: 'agent-tool-meta-details' },
+    h('summary', {}, 'Permissions & data sent'),
+    h('dl', { class: 'agent-tool-meta' },
+      h('div', {}, h('dt', {}, 'Permissions'), h('dd', {}, permissions)),
+      h('div', {}, h('dt', {}, 'Data sent'), h('dd', {}, dataSent))));
 }
 
 function _toolOption(tool) {

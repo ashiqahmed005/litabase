@@ -95,6 +95,19 @@ export const Router = {
     return { ..._current, query: { ..._current.query } };
   },
 
+  // Update the current route's query string without re-activating the page or
+  // adding a history entry. Used for in-page tabs such as Settings views.
+  updateQuery(patch = {}) {
+    if (!_current) return;
+    const query = { ..._current.query, ...(patch || {}) };
+    Object.keys(query).forEach(key => {
+      if (query[key] === undefined || query[key] === null || query[key] === '') delete query[key];
+    });
+    _current = { ..._current, query };
+    const nextHash = _hashFor(_current.page, _current.id, query);
+    if (location.hash !== nextHash) history.replaceState(null, '', nextHash);
+  },
+
   // Navigate to a page, updating the browser URL.
   // Context-dependent dashboard navigation without an id never writes history.
   navigate(page, { replace = false, id = null, query = {} } = {}) {

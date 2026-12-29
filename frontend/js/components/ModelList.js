@@ -25,7 +25,13 @@ export class ModelList extends Component {
       ));
     }
     if (!items?.length) {
-      if (!loadError) ul.appendChild(emptyStateEl('model', 'No data models yet. Save one from the SQL editor.'));
+      if (!loadError) {
+        const term = String((typeof this.props.getSearchTerm === 'function'
+          ? this.props.getSearchTerm() : this.props.searchTerm) || '').trim();
+        ul.appendChild(emptyStateEl('model', term
+          ? `No data models match “${term}”. Try a different search or clear it to see all models.`
+          : 'No data models yet. Save one from the SQL editor.'));
+      }
       return ul;
     }
 

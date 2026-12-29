@@ -18,8 +18,28 @@ let _list = null;
 let _listRequest = 0;
 let _hasLoadedModels = false;
 
+let _searchTerm = '';
+
+function _updateSummary(shown) {
+  const summary = document.getElementById('models-summary');
+  if (!summary) return;
+  const total = _allModels.length;
+  if (_searchTerm && total) {
+    summary.textContent = `${shown} of ${total} data model${total === 1 ? '' : 's'} match “${_searchTerm}”.`;
+  } else if (total) {
+    summary.textContent = `${total} data model${total === 1 ? '' : 's'} · Reusable SQL datasets scoped to connection access.`;
+  } else {
+    summary.textContent = 'Save reusable SQL datasets from the editor. Only people with access to a model\'s connection can see it.';
+  }
+}
+
 function _applySearch(term = document.getElementById('models-search').value.trim()) {
-  items$.set(term && _fuse ? _fuse.search(term).map(result => result.item) : _allModels);
+  _searchTerm = String(term || '').trim();
+  const results = _searchTerm && _fuse
+    ? _fuse.search(_searchTerm).map(result => result.item)
+    : _allModels;
+  items$.set(results);
+  _updateSummary(results.length);
 }
 
 function _resetScope() {
@@ -27,10 +47,12 @@ function _resetScope() {
   _allModels = [];
   _fuse = null;
   _hasLoadedModels = false;
+  _searchTerm = '';
   loadError$.set(null);
   const input = document.getElementById('models-search');
   if (input) input.value = '';
   items$.set(null);
+  _updateSummary(0);
 }
 
 async function _loadPage() {
@@ -82,6 +104,7 @@ export const ModelsFeature = {
       _list = new ModelList({
         items$,
         loadError$,
+        getSearchTerm: () => _searchTerm,
         currentUserId: user?.id,
         isAdmin: user?.role === 'admin',
         onOpen: id => _openInEditor(id),

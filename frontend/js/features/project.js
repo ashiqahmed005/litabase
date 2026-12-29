@@ -46,7 +46,7 @@ function _renderPicker() {
 
   const activeId = Store.getActiveProjectId();
   const unavailable = Store.isProjectUnavailable();
-  const options = [new Option('Existing dashboards', '')];
+  const options = [new Option('Existing dashboards (no project)', '')];
   const activeKnown = activeId && projects.some(project => project.id === activeId);
   if (activeId && !activeKnown && unavailable) {
     options.push(new Option('Project unavailable', '__unavailable__'));
