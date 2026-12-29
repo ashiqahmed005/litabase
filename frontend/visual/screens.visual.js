@@ -464,21 +464,32 @@ test('query builder renders source metadata and generated SQL', async ({ page })
   await page.getByRole('combobox', { name: 'Join table' }).selectOption({ label: 'sales.line_items' });
   await expect(page.locator('.builder-sql')).toContainText('INNER JOIN "sales"."line_items" AS "joined"');
   await expect(page.locator('.builder-sql')).toContainText('ON "base"."order_id" = "joined"."order_id"');
-  await expect(page.locator('.builder-card').filter({ hasText: '2 · Filters' }).locator('.builder-row')).toHaveCount(1);
-  await expect(page.locator('.builder-card').filter({ hasText: '2 · Filters' }).locator('.builder-row select').first()).toHaveValue('base:order_id');
-  await expect(page.locator('.builder-card').filter({ hasText: '4 · Sort & Limit' }).locator('.builder-row')).toHaveCount(1);
-  await page.getByRole('button', { name: '+ Add HAVING filter' }).click();
+  const filtersCard = page.locator('.builder-card').filter({ hasText: '4 · Filters' });
+  const sortCard = page.locator('.builder-card').filter({ hasText: '6 · Sort & Limit' });
+  const groupCard = page.locator('.builder-card').filter({ hasText: 'Group & Aggregate' });
+  await expect(filtersCard.locator('.builder-row')).toHaveCount(0);
+  await expect(sortCard.locator('.builder-row')).toHaveCount(0);
+  await filtersCard.getByRole('button', { name: '+ Add filter' }).click();
+  await expect(filtersCard.locator('.builder-row')).toHaveCount(1);
+  await expect(filtersCard.locator('.builder-row select').first()).toHaveValue('base:order_id');
+  await sortCard.getByRole('button', { name: '+ Add sort' }).click();
+  await expect(sortCard.locator('.builder-row')).toHaveCount(1);
+  await sortCard.getByRole('button', { name: 'Remove sort' }).click();
+  await expect(sortCard.locator('.builder-row')).toHaveCount(0);
+
+  await groupCard.getByRole('button', { name: '+ Add aggregate' }).click();
+  const countAggregate = groupCard.locator('.builder-rows').first().locator('.builder-row').first();
+  await countAggregate.locator('select').nth(1).selectOption('*');
+  await groupCard.getByRole('button', { name: '+ Add HAVING filter' }).click();
   await page.getByRole('textbox', { name: 'HAVING value' }).fill('2');
   await expect(page.locator('.builder-sql')).toContainText('HAVING COUNT(*) > 2');
   await capture(page, 'query-builder');
 
-  const filtersCard = page.locator('.builder-card').filter({ hasText: '2 · Filters' });
   await filtersCard.getByRole('button', { name: '+ Add filter' }).click();
   const addedFilter = filtersCard.locator('.builder-row').nth(1);
   await expect(addedFilter.locator('select').first()).toHaveValue('base:order_id');
   await addedFilter.getByRole('button', { name: 'Remove filter' }).click();
 
-  const groupCard = page.locator('.builder-card').filter({ hasText: 'Group & Aggregate' });
   await groupCard.getByRole('button', { name: '+ Add aggregate' }).click();
   const secondAggregate = groupCard.locator('.builder-rows').first().locator('.builder-row').nth(1);
   await secondAggregate.locator('select').first().selectOption('SUM');
@@ -512,6 +523,7 @@ test('query builder keeps HAVING and aggregate sorts attached through edits and 
   await page.locator('#builder-table').selectOption({ label: 'sales.orders' });
 
   const groupCard = page.locator('.builder-card').filter({ hasText: 'Group & Aggregate' });
+  await groupCard.getByRole('button', { name: '+ Add aggregate' }).click();
   const aggregates = groupCard.locator('.builder-rows').first();
   const firstAggregate = aggregates.locator('.builder-row').first();
   await firstAggregate.locator('select').first().selectOption('SUM');
@@ -521,10 +533,10 @@ test('query builder keeps HAVING and aggregate sorts attached through edits and 
   await having.locator('select').first().selectOption('SUM::amount');
   await having.getByRole('textbox', { name: 'HAVING value' }).fill('100');
 
-  await page.locator('.builder-card').filter({ hasText: '4 · Sort & Limit' })
-    .getByRole('button', { name: '+ Add sort' }).click();
-  const sortRows = page.locator('.builder-card').filter({ hasText: '4 · Sort & Limit' }).locator('.builder-row');
-  const aggregateSort = sortRows.nth(1);
+  const sortCard = page.locator('.builder-card').filter({ hasText: '6 · Sort & Limit' });
+  await sortCard.getByRole('button', { name: '+ Add sort' }).click();
+  const sortRows = sortCard.locator('.builder-row');
+  const aggregateSort = sortRows.first();
   await aggregateSort.locator('select').first().selectOption('sum_amount');
   await aggregateSort.locator('select').nth(1).selectOption('desc');
 
@@ -543,7 +555,7 @@ test('query builder keeps HAVING and aggregate sorts attached through edits and 
   const joinedAggregate = aggregates.locator('.builder-row').last();
   await joinedAggregate.locator('select').first().selectOption('SUM');
   await joinedAggregate.locator('select').nth(1).selectOption('joined:price');
-  await page.locator('.builder-card').filter({ hasText: '4 · Sort & Limit' })
+  await page.locator('.builder-card').filter({ hasText: '6 · Sort & Limit' })
     .getByRole('button', { name: '+ Add sort' }).click();
   const joinedSort = sortRows.last();
   await joinedSort.locator('select').first().selectOption('sum_price');
@@ -562,9 +574,11 @@ test('query builder uses final and unique aggregate aliases for sorts', async ({
   await page.getByRole('combobox', { name: 'Join table' }).selectOption({ label: 'sales.line_items' });
 
   const groupCard = page.locator('.builder-card').filter({ hasText: 'Group & Aggregate' });
+  await groupCard.getByRole('button', { name: '+ Add aggregate' }).click();
   const aggregateRows = groupCard.locator('.builder-rows').first();
   const firstAggregate = aggregateRows.locator('.builder-row').first();
-  const sortCard = page.locator('.builder-card').filter({ hasText: '4 · Sort & Limit' });
+  await firstAggregate.locator('select').nth(1).selectOption('*');
+  const sortCard = page.locator('.builder-card').filter({ hasText: '6 · Sort & Limit' });
   const sortRows = sortCard.locator('.builder-row');
   await sortCard.getByRole('button', { name: '+ Add sort' }).click();
   await sortRows.last().locator('select').first().selectOption('count_all');
@@ -606,8 +620,10 @@ test('query builder creates validated calculated metrics over aggregate results'
   await page.locator('#builder-table').selectOption({ label: 'sales.orders' });
 
   const groupCard = page.locator('.builder-card').filter({ hasText: 'Group & Aggregate' });
-  await groupCard.getByRole('button', { name: '+ Add aggregate' }).click();
   const aggregates = groupCard.locator('.builder-rows').first();
+  await groupCard.getByRole('button', { name: '+ Add aggregate' }).click();
+  await aggregates.locator('.builder-row').first().locator('select').nth(1).selectOption('*');
+  await groupCard.getByRole('button', { name: '+ Add aggregate' }).click();
   const sumAggregate = aggregates.locator('.builder-row').last();
   await sumAggregate.locator('select').first().selectOption('SUM');
   await sumAggregate.locator('select').nth(1).selectOption('amount');
@@ -620,7 +636,7 @@ test('query builder creates validated calculated metrics over aggregate results'
   await expect(page.locator('.builder-sql')).toContainText('CASE WHEN (COUNT(*)) = 0 THEN NULL');
   await expect(page.locator('.builder-sql')).toContainText('AS "completion_rate"');
 
-  const sortCard = page.locator('.builder-card').filter({ hasText: '4 · Sort & Limit' });
+  const sortCard = page.locator('.builder-card').filter({ hasText: '6 · Sort & Limit' });
   await sortCard.getByRole('button', { name: '+ Add sort' }).click();
   await sortCard.locator('.builder-row').last().locator('select').first().selectOption('completion_rate');
   await expect(page.locator('.builder-sql')).toContainText('"completion_rate" ASC');
