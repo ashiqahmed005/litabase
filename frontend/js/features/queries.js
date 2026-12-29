@@ -19,17 +19,39 @@ let _listRequest = 0;
 
 // ── Private ───────────────────────────────────────────────────────────────────
 
+let _searchTerm = '';
+
+function _updateSummary(shown) {
+  const summary = document.getElementById('queries-summary');
+  if (!summary) return;
+  const total = _allQueries.length;
+  if (_searchTerm && total) {
+    summary.textContent = `${shown} of ${total} saved quer${total === 1 ? 'y' : 'ies'} match “${_searchTerm}”.`;
+  } else if (total) {
+    summary.textContent = `${total} saved quer${total === 1 ? 'y' : 'ies'} · Reopen in the editor or use in dashboard cards.`;
+  } else {
+    summary.textContent = 'Saved SQL queries you can reopen in the editor or use in dashboard cards.';
+  }
+}
+
 function _applySearch(term = document.getElementById('queries-search').value.trim()) {
-  items$.set(term && _fuse ? _fuse.search(term).map(r => r.item) : _allQueries);
+  _searchTerm = String(term || '').trim();
+  const results = _searchTerm && _fuse
+    ? _fuse.search(_searchTerm).map(r => r.item)
+    : _allQueries;
+  items$.set(results);
+  _updateSummary(results.length);
 }
 
 function _resetScope() {
   _listRequest++;
   _allQueries = [];
   _fuse = null;
+  _searchTerm = '';
   const input = document.getElementById('queries-search');
   if (input) input.value = '';
   items$.set(null);
+  _updateSummary(0);
 }
 
 async function _loadPage() {
@@ -83,6 +105,7 @@ export const QueriesFeature = {
       _list?.destroy();
       _list = new QueryList({
         items$,
+        getSearchTerm: () => _searchTerm,
         onOpen:   id => _openInEditor(id),
         onDelete: id => _delete(id),
       });

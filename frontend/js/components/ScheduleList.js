@@ -1,9 +1,10 @@
 // ===== ScheduleList component =====
-// props: { items$, onTrigger, onDelete }
+// props: { items$, onTrigger, onEdit, onToggle, onDelete }
 //   items$ — signal<null | Schedule[]>
 import { Component } from '../framework/component.js';
 import { loadingEl, emptyStateEl } from '../ui/states.js';
 import { h } from '../core/dom.js';
+import { describeCron, formatCronDateTime, nextCronRun } from '../core/cron.js';
 
 export class ScheduleList extends Component {
   onMount() {
@@ -18,7 +19,40 @@ export class ScheduleList extends Component {
     if (!items.length)  { ul.appendChild(emptyStateEl('schedule', 'No scheduled reports yet.')); return ul; }
 
     items.forEach(s => {
-      const recipientsSub = `Dashboard: ${s.dashboard_name || ''} · Cron: ${s.cron_expression} · Recipients: ${s.recipients.join(', ')}`;
+      const recipients = Array.isArray(s.recipients) ? s.recipients : [];
+      const description = describeCron(s.cron_expression);
+      const scheduleText = description
+        ? `${description} · ${s.cron_expression}`
+        : s.cron_expression;
+      const next = s.is_active ? nextCronRun(s.cron_expression) : null;
+      const nextText = !s.is_active
+        ? 'Paused — no scheduled delivery'
+        : next
+          ? `Next run ${formatCronDateTime(next)}`
+          : 'No run scheduled within two years';
+      const actions = [
+        h('button', { type: 'button', class: 'btn btn-sm btn-secondary', onClick: () => this.props.onTrigger(s.id) }, 'Run Now'),
+      ];
+      if (typeof this.props.onEdit === 'function') {
+        actions.push(h('button', {
+          type: 'button', class: 'btn btn-sm btn-secondary',
+          'aria-label': `Edit ${s.name}`,
+          onClick: () => this.props.onEdit(s),
+        }, 'Edit'));
+      }
+      if (typeof this.props.onToggle === 'function') {
+        actions.push(h('button', {
+          type: 'button', class: 'btn btn-sm btn-secondary',
+          'aria-label': `${s.is_active ? 'Pause' : 'Resume'} ${s.name}`,
+          onClick: () => this.props.onToggle(s),
+        }, s.is_active ? 'Pause' : 'Resume'));
+      }
+      actions.push(h('button', {
+        type: 'button', class: 'btn btn-sm btn-danger',
+        'aria-label': `Delete ${s.name}`,
+        onClick: () => this.props.onDelete(s.id),
+      }, 'Delete'));
+
       ul.appendChild(
         h('li', { class: 'list-item', role: 'listitem' },
           h('div', { class: 'list-item-main' },
@@ -28,12 +62,12 @@ export class ScheduleList extends Component {
                 s.is_active ? 'Active' : 'Paused',
               ),
             ),
-            h('div', { class: 'list-item-sub' }, recipientsSub),
+            h('div', { class: 'list-item-sub' },
+              `Dashboard: ${s.dashboard_name || ''} · ${scheduleText}`),
+            h('div', { class: 'list-item-sub sched-meta' },
+              `${nextText} · Recipients: ${recipients.join(', ')}`),
           ),
-          h('div', { class: 'list-item-actions' },
-            h('button', { type: 'button', class: 'btn btn-sm btn-secondary', onClick: () => this.props.onTrigger(s.id) }, 'Run Now'),
-            h('button', { type: 'button', class: 'btn btn-sm btn-danger',    onClick: () => this.props.onDelete(s.id) },  'Delete'),
-          ),
+          h('div', { class: 'list-item-actions' }, actions),
         ),
       );
     });

@@ -20,6 +20,29 @@ let _fuse     = null;
 let _list     = null;
 let _listRequest = 0;
 let _scopeEpoch = 0;
+let _searchTerm = '';
+
+function _updateSummary(shown) {
+  const summary = document.getElementById('connections-summary');
+  if (!summary) return;
+  const total = _allConns.length;
+  if (_searchTerm && total) {
+    summary.textContent = `${shown} of ${total} connection${total === 1 ? '' : 's'} match “${_searchTerm}”.`;
+  } else if (total) {
+    summary.textContent = `${total} connection${total === 1 ? '' : 's'} · Browse tables, inspect columns, or hide sensitive data.`;
+  } else {
+    summary.textContent = 'Data sources available in this scope. Browse tables, inspect columns, or hide sensitive data.';
+  }
+}
+
+function _applySearch(term = document.getElementById('connections-search').value.trim()) {
+  _searchTerm = String(term || '').trim();
+  const results = _searchTerm && _fuse
+    ? _fuse.search(_searchTerm).map(result => result.item)
+    : _allConns;
+  items$.set(results);
+  _updateSummary(results.length);
+}
 
 // ── Form factory ──────────────────────────────────────────────────────────────
 function _newConnectionFormEl() {
@@ -150,9 +173,11 @@ function _resetScope() {
   _scopeEpoch++;
   _allConns = [];
   _fuse = null;
+  _searchTerm = '';
   const search = document.getElementById('connections-search');
   if (search) search.value = '';
   items$.set(null);
+  _updateSummary(0);
 }
 
 function _openTables(id) {
@@ -283,6 +308,7 @@ async function _loadPage() {
   const request = ++_listRequest;
   const scopeId = Store.getActiveProjectId();
   document.getElementById('connections-search').value = '';
+  _searchTerm = '';
   items$.set(null);
   try {
     const connections = await ConnectionService.list();
@@ -292,12 +318,14 @@ async function _loadPage() {
       keys: ['name', 'type', 'host', 'database_name'],
       threshold: 0.35,
     });
-    items$.set(_allConns);
+    _applySearch('');
   } catch(err) {
     if (request !== _listRequest) return;
     _allConns = [];
     _fuse = null;
+    _searchTerm = '';
     items$.set([]);
+    _updateSummary(0);
     Toast.error(err.message);
   }
 }
@@ -338,6 +366,7 @@ export const ConnectionsFeature = {
       _list?.destroy();
       _list = new ConnectionList({
         items$,
+        getSearchTerm: () => _searchTerm,
         onTest:       id => _test(id),
         onBrowseTables: id => _openTables(id),
         onManageHidden: Store.getUser()?.role === 'admin' ? id => _manageHidden(id) : null,
@@ -348,8 +377,7 @@ export const ConnectionsFeature = {
     });
 
     document.getElementById('connections-search').addEventListener('input', Utils.debounce((e) => {
-      const term = e.target.value.trim();
-      items$.set(term && _fuse ? _fuse.search(term).map(r => r.item) : _allConns);
+      _applySearch(e.target.value);
     }, 200));
 
     document.getElementById('new-connection-btn').addEventListener('click', _openNewModal);

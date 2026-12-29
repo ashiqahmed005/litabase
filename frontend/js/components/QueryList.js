@@ -15,8 +15,15 @@ export class QueryList extends Component {
     const items = this.props.items$.get();
     const ul = h('ul', { class: 'list', role: 'list' });
 
+    const term = String((typeof this.props.getSearchTerm === 'function'
+      ? this.props.getSearchTerm() : this.props.searchTerm) || '').trim();
     if (items === null) { ul.appendChild(loadingEl()); return ul; }
-    if (!items.length)  { ul.appendChild(emptyStateEl('query', 'No saved queries yet.')); return ul; }
+    if (!items.length)  {
+      ul.appendChild(emptyStateEl('query', term
+        ? `No saved queries match “${term}”. Try a different search or clear it to see all saved queries.`
+        : 'No saved queries yet.'));
+      return ul;
+    }
 
     items.forEach(q => {
       ul.appendChild(

@@ -85,7 +85,7 @@ export class TablePreview extends Component {
           }, 'Open in SQL editor'),
           isAdmin ? h('button', {
             type: 'button',
-            class: 'btn btn-sm btn-danger',
+            class: 'btn btn-sm btn-secondary',
             'aria-label': `Hide ${label} from previews and metadata`,
             onClick: () => this._hideTable(),
           }, 'Hide table') : null,
@@ -264,7 +264,7 @@ export class TablePreview extends Component {
           : null,
         isAdmin ? h('button', {
           type: 'button',
-          class: 'btn btn-sm btn-danger conn-column-hide',
+          class: 'btn btn-sm btn-secondary conn-column-hide',
           'aria-label': `Hide column ${column.name}`,
           onClick: () => this._hideColumn(column),
         }, 'Hide') : null,

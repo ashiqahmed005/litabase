@@ -63,6 +63,37 @@ it('keeps keyboard focus on the selected Admin tab after rendering its view', as
   expect(document.activeElement).toBe(selectedTab);
 });
 
+it('restores the settings tab from the URL query and updates the query on tab clicks', async () => {
+  Store.setUser({id:'one',role:'admin'});
+  const updateQuery = vi.spyOn(Router, 'updateQuery').mockImplementation(() => {});
+  enter({ page:'admin', query:{ tab:'audit-log' } });
+  await vi.waitFor(() => expect(document.querySelectorAll('#admin-tabs button')).toHaveLength(6));
+  expect([...document.querySelectorAll('#admin-tabs button')]
+    .find(button => button.getAttribute('aria-pressed') === 'true').textContent)
+    .toBe('Audit log');
+
+  clickAdminTab('Members');
+  await vi.waitFor(() => expect(updateQuery).toHaveBeenCalledWith({ tab:'members' }));
+  expect([...document.querySelectorAll('#admin-tabs button')]
+    .find(button => button.getAttribute('aria-pressed') === 'true').textContent)
+    .toBe('Members');
+});
+
+it('shows the invite action only on member-related tabs', async () => {
+  Store.setUser({id:'one',role:'admin'});
+  enter();
+  const inviteButton = document.getElementById('invite-member');
+  await vi.waitFor(() => expect(document.querySelectorAll('#admin-tabs button')).toHaveLength(6));
+  expect(inviteButton.hidden).toBe(false);
+
+  clickAdminTab('Embeds');
+  expect(inviteButton.hidden).toBe(true);
+  clickAdminTab('Project access');
+  expect(inviteButton.hidden).toBe(true);
+  clickAdminTab('Invitations');
+  expect(inviteButton.hidden).toBe(false);
+});
+
 it('lets an admin grant and revoke viewer dashboard access from member access', async () => {
   Store.setUser({id:'one',role:'admin'});
   let dashboardGranted = false;

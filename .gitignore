@@ -26,3 +26,6 @@ dist/
 /tools/reviewer/REVIEW.md
 /tools/reviewer/baseline.json
 /tools/reviewer/guardrails.md
+qa-artifacts/*
+screenshots/*
+screenshot/*
